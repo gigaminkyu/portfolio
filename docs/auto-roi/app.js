@@ -105,6 +105,23 @@
     return isFinite(n) && n >= 0 ? n : (fallback || 0);
   }
 
+  var WAGE_MAX = 1000000;
+
+  /* 시급 입력: 숫자만 남기고 천 단위 쉼표 */
+  function readWageInput() {
+    var digits = String(el.wage.value).replace(/[^0-9]/g, "");
+    var v = digits === "" ? 0 : Math.min(parseInt(digits, 10), WAGE_MAX);
+    el.wage.value = digits === "" ? "" : v.toLocaleString("ko-KR");
+    return v;
+  }
+
+  function setWage(v) {
+    var n = Math.min(Math.max(Math.round(v) || 0, 0), WAGE_MAX);
+    el.wage.value = n.toLocaleString("ko-KR");
+    el.wageRange.value = Math.min(Math.max(n, 10000), 100000);
+    return n;
+  }
+
   function won(n) {
     return Math.round(n).toLocaleString("ko-KR");
   }
@@ -210,6 +227,9 @@
     el.monthlyHoursSub.textContent = s.hours > 0
       ? "주 5일 기준 하루 " + duration((s.hours / 5) * 60)
       : "주당 반복 시간을 입력하세요";
+    el.hoursNote.textContent = s.hours > 0
+      ? "주 5일 기준 하루 약 " + duration((s.hours / 5) * 60) + "입니다."
+      : "주당 반복 시간을 입력하면 하루 기준으로도 보여 드립니다.";
 
     var p = priorityOf(c.annualLoss);
     el.priority.textContent = p ? p.label : "—";
@@ -332,8 +352,7 @@
     var t = TASKS[key];
     el.hours.value = t.hours;
     el.hoursRange.value = Math.min(t.hours, 40);
-    el.wage.value = t.wage;
-    el.wageRange.value = Math.min(t.wage, 100000);
+    setWage(t.wage);
     el.items.value = t.items;
   }
 
@@ -358,15 +377,16 @@
     render();
   });
   el.wage.addEventListener("input", function () {
-    el.wageRange.value = Math.min(Math.max(num(el.wage.value), 10000), 100000);
+    var v = readWageInput();
+    el.wageRange.value = Math.min(Math.max(v, 10000), 100000);
     render();
   });
   el.wage.addEventListener("blur", function () {
-    el.wage.value = clampNumber(el.wage);
+    setWage(num(el.wage.value));
     render();
   });
   el.wageRange.addEventListener("input", function () {
-    el.wage.value = el.wageRange.value;
+    setWage(Number(el.wageRange.value));
     render();
   });
   el.items.addEventListener("input", render);
@@ -381,8 +401,7 @@
       var t = TASKS[input.value];
       el.hours.value = t.hours;
       el.hoursRange.value = Math.min(t.hours, 40);
-      el.wage.value = t.wage;
-      el.wageRange.value = Math.min(t.wage, 100000);
+      setWage(t.wage);
       el.items.value = t.items;
       render();
     });
@@ -390,8 +409,7 @@
 
   document.querySelectorAll(".chip").forEach(function (chip) {
     chip.addEventListener("click", function () {
-      el.wage.value = chip.getAttribute("data-wage");
-      el.wageRange.value = chip.getAttribute("data-wage");
+      setWage(Number(chip.getAttribute("data-wage")));
       render();
     });
   });
@@ -465,11 +483,9 @@
       el.hours.value = restored.hours;
       el.hoursRange.value = Math.min(restored.hours, 40);
     }
-    if (typeof restored.wage === "number") {
-      el.wage.value = restored.wage;
-      el.wageRange.value = Math.min(Math.max(restored.wage, 10000), 100000);
-    }
+    if (typeof restored.wage === "number") setWage(restored.wage);
     if (typeof restored.items === "number") el.items.value = restored.items;
   }
+  setWage(num(el.wage.value));
   render();
 })();
