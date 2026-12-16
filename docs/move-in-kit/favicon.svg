@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="입주 전 확인서">
+  <rect width="64" height="64" rx="3" fill="#111827"/>
+  <path d="M13 32.5 32 15l19 17.5" fill="none" stroke="#F8F7F4" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M19.5 30.5V49h25V30.5" fill="none" stroke="#F8F7F4" stroke-width="4" stroke-linejoin="miter"/>
+  <rect x="28.5" y="36" width="7" height="13" fill="#0F766E"/>
+</svg>
