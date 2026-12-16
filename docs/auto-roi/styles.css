@@ -351,6 +351,7 @@ input:focus-visible, textarea:focus-visible {
   resize: vertical; letter-spacing: -0.005em;
 }
 .request-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.request-print { display: none; }
 
 .cta {
   border: 1px solid var(--ink); border-radius: var(--radius);
@@ -462,14 +463,25 @@ input:focus-visible, textarea:focus-visible {
 
 @media print {
   :root { --bg: #fff; }
-  body { background: #fff; padding-bottom: 0; font-size: 11.5px; }
+  body { background: #fff; padding-bottom: 0; font-size: 11px; }
   .site-header, .site-nav, .form-panel, .mobile-bar, .request-actions,
-  .cta-actions, .btn, .hero-facts, .site-footer .footer-fine { display: none !important; }
-  .workspace { grid-template-columns: 1fr; }
+  .cta-actions, .btn, .hero, .site-footer .footer-fine { display: none !important; }
+  .workspace { grid-template-columns: 1fr; gap: 0; }
   .results { border: 0; padding: 0; }
   .metric-strong { background: #fff !important; color: var(--ink) !important; border: 1px solid var(--ink); }
   .metric-strong .metric-label, .metric-strong .metric-sub { color: var(--muted) !important; }
-  .section { padding-top: 18px; page-break-inside: avoid; }
-  .rx, .request-grid { grid-template-columns: 1fr; }
+  .section { padding-top: 16px; page-break-inside: auto; break-inside: auto; }
+  .section-head { margin-bottom: 10px; padding-bottom: 7px; break-after: avoid; page-break-after: avoid; }
+  .section-desc { font-size: 10.5px; }
+  .metrics, .kv, .payback, .recommend, .rx-side, .cta { page-break-inside: avoid; break-inside: avoid; }
+  .rx-row, .method-list > div { page-break-inside: avoid; break-inside: avoid; padding: 9px 0; }
+  .request-grid { grid-template-columns: 1fr; gap: 14px; }
+  .request-text { display: none; }
+  .request-print {
+    display: block; margin-top: 8px; padding: 9px 11px;
+    border: 1px solid var(--line-strong); background: #fff;
+    font-family: inherit; font-size: 10.5px; line-height: 1.65;
+    white-space: pre-wrap; word-break: keep-all;
+  }
   a { text-decoration: none; }
 }

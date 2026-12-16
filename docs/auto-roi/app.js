@@ -96,6 +96,7 @@
     rxFirst: $("rxFirst"), rxKeep: $("rxKeep"), rxMethod: $("rxMethod"),
     rxPrepare: $("rxPrepare"), rxRisk: $("rxRisk"), prescriptionDesc: $("prescriptionDesc"),
     requestText: $("requestText"),
+    requestPrint: $("requestPrint"),
     copyBtn: $("copyBtn"), linkBtn: $("linkBtn"), printBtn: $("printBtn"),
     mbValue: $("mbValue")
   };
@@ -275,6 +276,7 @@
 
     /* 의뢰 문구 */
     el.requestText.value = requestText(t, s, c, rec);
+    el.requestPrint.textContent = el.requestText.value;
 
     /* 모바일 요약 바 */
     el.mbValue.textContent = won(c.annualLoss);
