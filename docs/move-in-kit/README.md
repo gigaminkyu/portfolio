@@ -2,7 +2,7 @@
 
 자취·이사 직전에 쓰는 무료 웹 도구입니다. 설치·로그인·빌드 없이 정적 파일만으로 동작합니다.
 
-- 공개 주소: https://gigaminkyu.github.io/move-in-kit/
+- 공개 주소: https://gigaminkyu.github.io/portfolio/move-in-kit/ (gigaminkyu/portfolio 저장소 `docs/move-in-kit/`에 배포)
 - 기준: 2026년 12월
 
 ## 기능
