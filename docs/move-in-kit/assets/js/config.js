@@ -12,10 +12,12 @@ window.MOVE_IN_CONFIG = {
   updatedAt: "2026-12-16",
 
   paidKit: {
-    status: "soon", // "live" | "soon"
-    url: "", // 예: 크몽 상품 URL / Gumroad 상품 URL
+    status: "live", // "live" | "soon"
+    // 2026-12-16 Gumroad 공개($7.99): https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea
+    // 크몽 #931725 (10,000원, 승인 대기) 승인되면 url을 https://kmong.com/gig/931725 로 교체
+    url: "https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea",
     name: "자취·독립 올인원 실전키트",
-    priceLabel: "출시 준비 중",
+    priceLabel: "₩10,000 · $7.99",
     summary:
       "노션 마스터 템플릿 · 입주·계약 실전 가이드 PDF · 공과금·고정비 월간 예산 시트(xlsx·csv)를 한 묶음으로.",
     items: [
