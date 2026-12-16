@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="자동화 ROI 진단">
+  <rect width="32" height="32" fill="#0F172A"/>
+  <rect x="6" y="17" width="4.5" height="9" fill="#F8FAFC"/>
+  <rect x="13.75" y="12" width="4.5" height="14" fill="#F8FAFC"/>
+  <rect x="21.5" y="7" width="4.5" height="19" fill="#F8FAFC"/>
+</svg>
