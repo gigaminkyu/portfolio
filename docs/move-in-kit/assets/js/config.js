@@ -9,7 +9,7 @@
  *    url에 추적 파라미터 포함 주소를 넣으면 됩니다. (허위 링크는 넣지 않습니다)
  */
 window.MOVE_IN_CONFIG = {
-  updatedAt: "2026-12-16",
+  updatedAt: "2026-12-17",
 
   paidKit: {
     status: "live", // "live" | "soon"
@@ -18,6 +18,8 @@ window.MOVE_IN_CONFIG = {
     url: "https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea",
     name: "자취·독립 올인원 실전키트",
     priceLabel: "₩10,000 · $7.99",
+    priceNote: "지금은 Gumroad에서 $7.99(USD)로 결제합니다. 크몽(₩10,000)은 승인 후 열립니다.",
+    ctaLabel: "Gumroad에서 구매하기 · $7.99",
     summary:
       "노션 마스터 템플릿 · 입주·계약 실전 가이드 PDF · 공과금·고정비 월간 예산 시트(xlsx·csv)를 한 묶음으로.",
     items: [

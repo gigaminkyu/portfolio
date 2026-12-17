@@ -47,6 +47,15 @@
     { id: "m18", title: "열쇠·출입카드", hint: "열쇠 개수, 관리소 등록, 공동현관 비밀번호" }
   ];
 
+  // 입주 후 14일 — 보증금 보호와 입주 행정의 핵심 5단계
+  var AFTER_ITEMS = [
+    { id: "a01", title: "전입신고", deadline: "D+14 이내", hint: "이사한 날부터 14일 안에 주민센터 또는 정부24에서 신고합니다. 신고일이 찍힌 전입신고 확인서를 남기세요. 늦으면 과태료가 부과될 수 있습니다." },
+    { id: "a02", title: "확정일자", deadline: "D+14 권장", hint: "주민센터·인터넷등기소에서 계약서에 확정일자를 받습니다. 전입신고와 같은 날 처리하면 대항력과 우선변제권을 한 번에 갖춥니다." },
+    { id: "a03", title: "보증금 반환보증 가입 (HUG·HF·SGI)", deadline: "잔금 후 30일 내 권장", hint: "전입신고·확정일자를 마친 뒤 신청합니다. 보증금 반환 기한이 일정 기간(보통 6개월) 이상 남아 있어야 가입되는 경우가 많으니 기관별 조건을 확인하세요." },
+    { id: "a04", title: "관리사무소 입주 등록·관리비 예치금", deadline: "입주 후 3일 내", hint: "관리사무소에 입주 사실을 알리고 관리비 예치금·장기수선충당금 등을 확인합니다. 공동현관 비밀번호·주차 등록도 함께 하세요." },
+    { id: "a05", title: "도시가스·전기·수도 명의 변경과 계량기 확인", deadline: "D+14 이내", hint: "입주 당일 검침 숫자를 사진으로 남기고, 도시가스·전기·수도·인터넷 명의를 임차인으로 바꿉니다. 이전 고객 번호가 있으면 미납 요금이 없는지 확인하세요." }
+  ];
+
   var CLAUSES = [
     {
       id: "cl-guarantee", no: "01", title: "보증금 반환보증 가입 협조", tag: "전세·월세", optional: false, defaultOn: true,
@@ -95,6 +104,7 @@
     deposit: 1000,
     rent: 55,
     maintenance: 7,
+    loan: 0,
     brokerageMode: "auto",
     brokerageManual: 0,
     brokerageVat: true,
@@ -106,7 +116,7 @@
     buffer: false
   };
 
-  var COST_NUM_KEYS = ["deposit", "rent", "maintenance", "brokerageManual", "cleaning", "moving", "internet", "essentials"];
+  var COST_NUM_KEYS = ["deposit", "rent", "maintenance", "loan", "brokerageManual", "cleaning", "moving", "internet", "essentials"];
 
   /* ---------------------------------------------------------
      유틸
@@ -140,6 +150,12 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
     if (!m) return formatDateKR(todayISO());
     return Number(m[1]) + "년 " + Number(m[2]) + "월 " + Number(m[3]) + "일";
+  }
+
+  function shortMD(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+    if (!m) return "";
+    return Number(m[2]) + "/" + Number(m[3]);
   }
 
   /* 원 단위 → "1억 2,340만 원" / "1,176만 6,000원" */
@@ -225,6 +241,9 @@
     var moveIn = {};
     MOVEIN_ITEMS.forEach(function (it) { moveIn[it.id] = { checked: false, defect: false, memo: "" }; });
 
+    var after = {};
+    AFTER_ITEMS.forEach(function (it) { after[it.id] = false; });
+
     var included = {}, texts = {};
     CLAUSES.forEach(function (c) { included[c.id] = c.defaultOn; texts[c.id] = c.text; });
 
@@ -233,16 +252,25 @@
       cost: cost,
       contract: contract,
       moveIn: moveIn,
-      msg: { recipient: "landlord", address: "", date: todayISO(), sender: "" },
+      after: after,
+      msg: { recipient: "landlord", address: "", date: todayISO(), sender: "", dateManual: false },
       clauses: { included: included, texts: texts }
     };
   }
+
+  var savedMeta = null;
 
   function loadState() {
     var base = makeDefaults();
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (e) { saved = null; }
     if (!saved || typeof saved !== "object") return base;
+
+    savedMeta = {
+      savedAt: typeof saved.savedAt === "string" ? saved.savedAt : null,
+      date: (saved.msg && typeof saved.msg.date === "string") ? saved.msg.date : null,
+      dateManual: !!(saved.msg && saved.msg.dateManual === true)
+    };
 
     if (saved.cost && typeof saved.cost === "object") {
       COST_NUM_KEYS.forEach(function (k) { if (typeof saved.cost[k] === "number") base.cost[k] = clampNum(saved.cost[k]); });
@@ -265,11 +293,15 @@
         }
       });
     }
+    if (saved.after && typeof saved.after === "object") {
+      AFTER_ITEMS.forEach(function (it) { if (saved.after[it.id] === true) base.after[it.id] = true; });
+    }
     if (saved.msg && typeof saved.msg === "object") {
       if (saved.msg.recipient === "agent" || saved.msg.recipient === "landlord") base.msg.recipient = saved.msg.recipient;
       if (typeof saved.msg.address === "string") base.msg.address = saved.msg.address.slice(0, 80);
       if (typeof saved.msg.sender === "string") base.msg.sender = saved.msg.sender.slice(0, 30);
       if (typeof saved.msg.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(saved.msg.date)) base.msg.date = saved.msg.date;
+      if (saved.msg.dateManual === true) base.msg.dateManual = true;
     }
     if (saved.clauses && typeof saved.clauses === "object") {
       if (saved.clauses.included && typeof saved.clauses.included === "object") {
@@ -290,7 +322,17 @@
   var state = loadState();
 
   function saveState() {
+    state.savedAt = new Date().toISOString();
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* 저장 불가 브라우저면 무시 */ }
+    updateSaveStatus();
+  }
+
+  function updateSaveStatus() {
+    var els = $$("[data-save-status]");
+    if (!els.length) return;
+    var d = new Date();
+    var txt = "이 브라우저에 자동 저장됨 · 마지막 저장 " + (d.getMonth() + 1) + "/" + d.getDate() + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    els.forEach(function (el) { el.textContent = txt; });
   }
 
   var toastTimer = null;
@@ -376,6 +418,7 @@
   function syncDealTypeUI() {
     var isJeonse = state.cost.dealType === "jeonse";
     $("#row-rent").hidden = isJeonse;
+    $("#row-loan").hidden = !isJeonse;
     $("#cost-deposit-label").textContent = isJeonse ? "전세금 (보증금)" : "보증금";
     $("#cost-deposit-hint").textContent = isJeonse
       ? "전세 계약이면 전세금 전액을 적으세요."
@@ -425,19 +468,79 @@
     var internetWon = wonFromMan(c.internet);
     var essentialsWon = wonFromMan(c.essentials);
 
-    var base = depositWon + firstMonthWon + brokerageTotal + cleaningWon + movingWon + internetWon + essentialsWon;
-    var nonDeposit = base - depositWon;
+    // 전세자금대출: 전세 모드에서만 반영. 계약금(전세금의 10%)을 뺀 잔금 범위 안에서만 차감.
+    var loanWon = isJeonse ? wonFromMan(c.loan) : 0;
+    var contractPayWon = Math.round(depositWon * 0.1);
+    var loanRoom = Math.max(0, depositWon - contractPayWon);
+    var loanApplied = Math.min(loanWon, loanRoom);
+    var depositOwnWon = depositWon - loanApplied;
+
+    var base = depositOwnWon + firstMonthWon + brokerageTotal + cleaningWon + movingWon + internetWon + essentialsWon;
+    var nonDeposit = base - depositOwnWon;
     var bufferWon = c.buffer ? Math.round(nonDeposit * 0.1) : 0;
     var total = base + bufferWon;
     var monthlyWon = rentWon + maintWon;
+
+    // 자금 집행 타임라인 (계약일 / 잔금일 / 이사일)
+    var brokerHalf = Math.round(brokerageTotal / 2);
+    var contractDayWon = contractPayWon + brokerHalf;
+    var balanceDayWon = Math.max(0, depositWon - contractPayWon - loanApplied) + (brokerageTotal - brokerHalf);
+    var moveDayWon = firstMonthWon + cleaningWon + movingWon + internetWon + essentialsWon + bufferWon;
 
     return {
       isJeonse: isJeonse, depositWon: depositWon, rentWon: rentWon, maintWon: maintWon,
       brok: brok, feeWon: feeWon, vatWon: vatWon, brokerageTotal: brokerageTotal,
       firstMonthWon: firstMonthWon, cleaningWon: cleaningWon, movingWon: movingWon,
       internetWon: internetWon, essentialsWon: essentialsWon,
-      bufferWon: bufferWon, total: total, actualCost: total - depositWon, monthlyWon: monthlyWon
+      bufferWon: bufferWon, total: total, actualCost: total - depositOwnWon, monthlyWon: monthlyWon,
+      loanWon: loanWon, loanApplied: loanApplied, depositOwnWon: depositOwnWon,
+      contractPayWon: contractPayWon, brokerHalf: brokerHalf,
+      contractDayWon: contractDayWon, balanceDayWon: balanceDayWon, moveDayWon: moveDayWon
     };
+  }
+
+  function renderTimeline(r) {
+    var list = $("#timeline-list");
+    if (!list) return;
+    var c = state.cost;
+    var depName = r.isJeonse ? "전세금" : "보증금";
+
+    var contractParts = [];
+    if (r.contractPayWon > 0) contractParts.push("계약금(" + depName + "의 10%) " + formatWon(r.contractPayWon));
+    if (r.brokerHalf > 0) contractParts.push("중개보수 절반 " + formatWon(r.brokerHalf));
+
+    var balanceParts = [];
+    var balanceBase = Math.max(0, r.depositWon - r.contractPayWon);
+    if (balanceBase > 0) balanceParts.push(depName + " 잔액 " + formatWon(balanceBase));
+    if (r.loanApplied > 0) balanceParts.push("전세자금대출 " + formatWon(r.loanApplied) + " 차감");
+    if (r.brokerageTotal - r.brokerHalf > 0) balanceParts.push("중개보수 나머지 " + formatWon(r.brokerageTotal - r.brokerHalf));
+
+    var moveParts = [];
+    if (!r.isJeonse && c.includeFirst && r.rentWon > 0) moveParts.push("첫 달 월세 " + formatWon(r.rentWon));
+    if (c.includeFirst && r.maintWon > 0) moveParts.push("첫 달 관리비 " + formatWon(r.maintWon));
+    if (r.cleaningWon > 0) moveParts.push("입주청소 " + formatWon(r.cleaningWon));
+    if (r.movingWon > 0) moveParts.push("이사비 " + formatWon(r.movingWon));
+    if (r.internetWon > 0) moveParts.push("인터넷 " + formatWon(r.internetWon));
+    if (r.essentialsWon > 0) moveParts.push("세탁·가전 세팅 " + formatWon(r.essentialsWon));
+    if (r.bufferWon > 0) moveParts.push("예비비 " + formatWon(r.bufferWon));
+
+    var data = [
+      { no: "1", stage: "계약일 · 계약금", amount: r.contractDayWon, parts: contractParts },
+      { no: "2", stage: "잔금일 · 입주일", amount: r.balanceDayWon, parts: balanceParts },
+      { no: "3", stage: "이사일", amount: r.moveDayWon, parts: moveParts }
+    ];
+    list.innerHTML = data.map(function (d) {
+      var desc = d.parts.length ? d.parts.join(" + ") : "해당 금액 없음";
+      return '<li class="timeline-item">' +
+        '<span class="timeline-stage"><span class="tl-no">' + d.no + "</span>" + esc(d.stage) + "</span>" +
+        '<span class="timeline-amount">' + esc(formatWon(d.amount)) + "</span>" +
+        '<p class="timeline-desc">' + esc(desc) + "</p></li>";
+    }).join("");
+
+    var note = "계약금은 " + depName + "의 10% 기준입니다. 실제 계약서에 정한 비율·시점과 다르면 계약 전에 확인하세요.";
+    if (r.loanApplied > 0) note += " 전세자금대출 " + formatWon(r.loanApplied) + "은 잔금일 지급분에서 차감했습니다(이자·보증료 별도).";
+    if (r.loanWon > r.loanApplied) note += " 입력한 대출액 중 " + formatWon(r.loanWon - r.loanApplied) + "은 잔금 범위를 넘어 반영하지 않았습니다.";
+    $("#timeline-note").textContent = note;
   }
 
   function renderCost() {
@@ -447,8 +550,12 @@
 
     // 영수증
     $("#res-total").textContent = formatWon(r.total);
+    $("#res-total-label").textContent = r.loanApplied > 0 ? "내 돈으로 준비할 현금" : "지금 통장에 있어야 할 현금";
     if (r.total === 0) {
       $("#res-sub").textContent = "보증금·월세를 입력하면 통장에서 나갈 금액을 계산합니다.";
+    } else if (r.loanApplied > 0) {
+      $("#res-sub").textContent = "전세금 " + formatWon(r.depositWon) + " 중 대출 " + formatWon(r.loanApplied) +
+        " · 내 돈으로 준비하는 보증금 " + formatWon(r.depositOwnWon) + " · 실제로 나가는 비용 " + formatWon(r.actualCost);
     } else {
       var depName = r.isJeonse ? "전세금" : "보증금";
       $("#res-sub").textContent = "이 중 퇴거 시 돌려받는 " + depName + " " + formatWon(r.depositWon) + " · 실제로 나가는 비용 " + formatWon(r.actualCost);
@@ -456,6 +563,7 @@
 
     var lines = [];
     lines.push({ label: r.isJeonse ? "전세금" : "보증금", tag: "퇴거 시 반환", value: r.depositWon });
+    if (r.loanApplied > 0) lines.push({ label: "전세자금대출 차감", tag: "잔금일 반영", value: -r.loanApplied, cls: "is-muted" });
 
     if (!r.isJeonse && c.includeFirst && r.rentWon > 0) lines.push({ label: "첫 달 월세", value: r.rentWon });
     if (c.includeFirst && r.maintWon > 0) lines.push({ label: "첫 달 관리비", value: r.maintWon });
@@ -471,7 +579,7 @@
     if (r.bufferWon > 0) lines.push({ label: "예비비 10%", value: r.bufferWon });
 
     $("#res-breakdown").innerHTML = lines.map(function (ln) {
-      return '<div class="rline"><dt>' + esc(ln.label) +
+      return '<div class="rline' + (ln.cls ? " " + ln.cls : "") + '"><dt>' + esc(ln.label) +
         (ln.tag ? ' <span class="row-tag">' + esc(ln.tag) + "</span>" : "") +
         "</dt><dd>" + esc(formatWon(ln.value)) + "</dd></div>";
     }).join("");
@@ -503,11 +611,18 @@
     }
     $("#res-brokerage-note").textContent = note;
 
-    // 경고 (직접 입력이 법정 상한 초과)
+    // 경고 (직접 입력이 법정 상한 초과 / 대출액이 잔금 범위 초과)
     var warn = $("#res-warning");
+    var warns = [];
     if (c.brokerageMode === "manual" && b.fee > 0 && r.feeWon > b.fee) {
+      warns.push("입력한 중개보수(" + formatWon(r.feeWon) + ")가 법정 상한(" + formatWon(b.fee) + ")을 넘습니다. 상한을 초과한 중개보수는 청구할 수 없습니다.");
+    }
+    if (r.isJeonse && r.loanWon > r.loanApplied && r.depositWon > 0) {
+      warns.push("전세자금대출 예정액(" + formatWon(r.loanWon) + ")이 잔금 범위(" + formatWon(Math.max(0, r.depositWon - r.contractPayWon)) + ")를 넘어 " + formatWon(r.loanApplied) + "만 반영했습니다.");
+    }
+    if (warns.length) {
       warn.hidden = false;
-      warn.textContent = "입력한 중개보수(" + formatWon(r.feeWon) + ")가 법정 상한(" + formatWon(b.fee) + ")을 넘습니다. 상한을 초과한 중개보수는 청구할 수 없습니다.";
+      warn.textContent = warns.join(" ");
     } else {
       warn.hidden = true;
       warn.textContent = "";
@@ -534,6 +649,15 @@
     $("#broker-info-main").textContent = infoMain;
     $("#broker-info-sub").textContent = infoSub;
 
+    // 자금 집행 타임라인 + 모바일 하단 고정 바
+    renderTimeline(r);
+    var mbTotal = $("#mb-total");
+    if (mbTotal) mbTotal.textContent = formatWon(r.total);
+    var mbMonthly = $("#mb-monthly");
+    if (mbMonthly) mbMonthly.textContent = formatWon(r.monthlyWon);
+    var mbLabel = $(".mobile-bar .mb-label");
+    if (mbLabel) mbLabel.textContent = r.loanApplied > 0 ? "내 돈으로 준비할 현금" : "지금 통장에 있어야 할 현금";
+
     updatePresetStates();
   }
 
@@ -549,6 +673,7 @@
      --------------------------------------------------------- */
   var listContract = $("#list-contract");
   var listMovein = $("#list-movein");
+  var listAfter = $("#list-after");
 
   function buildContractList() {
     var html = CONTRACT_ITEMS.map(function (it) {
@@ -606,9 +731,32 @@
     if (memoInput && memoInput.value !== s.memo) memoInput.value = s.memo;
   }
 
+  function buildAfterList() {
+    var html = AFTER_ITEMS.map(function (it) {
+      return '<li class="check-item check-item-after" data-row="' + it.id + '">' +
+        '<div class="check-row">' +
+        '<input class="check-box" type="checkbox" id="chk-' + it.id + '" data-check="after" data-item-id="' + it.id + '">' +
+        '<label class="check-text" for="chk-' + it.id + '">' +
+        '<span class="check-title">' + esc(it.title) + ' <span class="deadline-badge">' + esc(it.deadline) + "</span></span>" +
+        '<span class="check-hint">' + esc(it.hint) + "</span>" +
+        "</label></div></li>";
+    }).join("");
+    listAfter.innerHTML = html;
+  }
+
+  function syncAfterRow(id) {
+    var li = listAfter.querySelector('[data-row="' + id + '"]');
+    if (!li) return;
+    var checked = !!state.after[id];
+    li.classList.toggle("is-checked", checked);
+    var cb = li.querySelector('input[data-check="after"]');
+    if (cb) cb.checked = checked;
+  }
+
   function paintChecklist() {
     CONTRACT_ITEMS.forEach(function (it) { syncContractRow(it.id); });
     MOVEIN_ITEMS.forEach(function (it) { syncMoveInRow(it.id); });
+    AFTER_ITEMS.forEach(function (it) { syncAfterRow(it.id); });
     updateCheckCounts();
   }
 
@@ -622,12 +770,16 @@
       if (s.checked) mDone++;
       if (s.defect) defects++;
     });
+    var aTotal = AFTER_ITEMS.length;
+    var aDone = AFTER_ITEMS.filter(function (it) { return !!state.after[it.id]; }).length;
 
     $("#count-contract").textContent = cDone + " / " + cTotal;
     $("#meter-contract").style.width = (cTotal ? Math.round(cDone / cTotal * 100) : 0) + "%";
     $("#count-movein").textContent = mDone + " / " + mTotal + (defects ? " · 하자 " + defects : "");
     $("#meter-movein").style.width = (mTotal ? Math.round(mDone / mTotal * 100) : 0) + "%";
-    return { cDone: cDone, mDone: mDone, defects: defects };
+    $("#count-after").textContent = aDone + " / " + aTotal;
+    $("#meter-after").style.width = (aTotal ? Math.round(aDone / aTotal * 100) : 0) + "%";
+    return { cDone: cDone, mDone: mDone, defects: defects, aDone: aDone };
   }
 
   /* ---------- 하자 확인 문자 ---------- */
@@ -767,9 +919,14 @@
     var kitCta = $("#kit-cta");
     var kitCtaSoon = $("#kit-cta-soon");
     var kitCtaNote = $("#kit-cta-note");
+    var kitPrice = $("#kit-price");
+    var kitPriceNote = $("#kit-price-note");
     var inlineSummary = $("#inline-kit-summary");
-    var inlineLink = $(".inline-kit .text-link");
+    var inlineLink = $("#inline-kit-link");
+    var topPrice = $("#top-price");
+    var dollarPrice = (/\$\d+(?:\.\d+)?/.exec(kit.priceLabel || "") || [""])[0];
 
+    if (topPrice && kit.priceLabel) topPrice.textContent = kit.priceLabel;
     if (kitName && kit.name) kitName.textContent = kit.name;
     if (kitSummary) kitSummary.textContent = kit.summary || "";
     if (kitItems && Array.isArray(kit.items)) {
@@ -778,25 +935,30 @@
       }).join("");
     }
     var kitLive = kit.status === "live" && kit.url;
-    if (kitBadge) kitBadge.textContent = kitLive ? "판매 중" : (kit.priceLabel || "출시 준비 중");
+    if (kitBadge) kitBadge.textContent = kitLive ? "판매 중" : "출시 준비 중";
+    if (kitPrice) kitPrice.textContent = kit.priceLabel || "";
+    if (kitPriceNote) kitPriceNote.textContent = kitLive ? (kit.priceNote || "판매 페이지로 이동합니다.") : "";
     if (kitLive) {
       kitCta.href = kit.url;
-      kitCta.textContent = "키트 보러 가기";
+      kitCta.textContent = kit.ctaLabel || ("구매하기" + (dollarPrice ? " · " + dollarPrice : ""));
       kitCta.setAttribute("target", "_blank");
       kitCta.setAttribute("rel", "noopener");
       kitCta.hidden = false;
       kitCtaSoon.hidden = true;
-      kitCtaNote.textContent = "판매 페이지(크몽·Gumroad)로 이동합니다.";
+      kitCtaNote.textContent = "Gumroad 판매 페이지로 이동합니다" + (dollarPrice ? " · 결제는 " + dollarPrice + "(USD) 기준입니다." : ".");
     } else {
       kitCta.hidden = true;
+      kitCtaSoon.textContent = "출시 준비 중";
       kitCtaSoon.hidden = false;
       kitCtaNote.textContent = "판매가 열리면 이 자리에서 크몽·Gumroad 링크로 바로 이동합니다.";
     }
-    if (inlineSummary && kit.summary) inlineSummary.textContent = kit.summary;
+    if (inlineSummary && kit.summary) {
+      inlineSummary.textContent = kit.summary + (kitLive && dollarPrice ? " 지금 Gumroad에서 " + dollarPrice + "에 판매 중입니다." : "");
+    }
     if (inlineLink) {
       if (kitLive) {
         inlineLink.href = kit.url;
-        inlineLink.textContent = "키트 보러 가기 →";
+        inlineLink.textContent = "키트 보러 가기" + (dollarPrice ? " · " + dollarPrice : "") + " →";
         inlineLink.setAttribute("target", "_blank");
         inlineLink.setAttribute("rel", "noopener");
       } else {
@@ -849,6 +1011,7 @@
       panel.hidden = !on;
       panel.classList.toggle("is-active", on);
     });
+    document.body.classList.toggle("tab-is-cost", name === "cost");
 
     if (opts.updateHash !== false) {
       try { history.replaceState(null, "", "#" + name); } catch (e) { /* ignore */ }
@@ -862,6 +1025,137 @@
       if (panelEl) panelEl.scrollIntoView({ behavior: opts.instant ? "auto" : "smooth", block: "start" });
     }
     saveState();
+  }
+
+  /* ---------------------------------------------------------
+     저장 상태 · 지난 저장 배너 · 백업/인쇄
+     --------------------------------------------------------- */
+  function hideSavedBanner() {
+    var banner = $("#saved-banner");
+    if (banner) banner.hidden = true;
+  }
+
+  function initSavedState() {
+    var today = todayISO();
+    var banner = $("#saved-banner");
+    if (savedMeta && savedMeta.date && savedMeta.date < today) {
+      if (!savedMeta.dateManual && state.msg.date === savedMeta.date) {
+        // 사용자가 직접 고친 것이 아닌 기본 점검일이면 오늘로 자동 갱신
+        state.msg.date = today;
+        syncMsgInputs();
+        renderMessage();
+        saveState();
+        toast("지난 저장의 점검일을 오늘(" + formatDateKR(today) + ")로 갱신했습니다.");
+      } else if (banner) {
+        $("#saved-banner-text").textContent = "지난 저장: " + shortMD(savedMeta.date) + " · 점검일이 " + formatDateKR(state.msg.date) + "로 되어 있습니다. 오늘(" + formatDateKR(today) + ")로 바꿀까요?";
+        banner.hidden = false;
+      }
+    }
+    updateSaveStatus();
+  }
+
+  function paintClauses() {
+    CLAUSES.forEach(function (c) {
+      var el = clauseList.querySelector('[data-clause="' + c.id + '"]');
+      if (!el) return;
+      var textEl = el.querySelector("[data-clause-text]");
+      var toggle = el.querySelector("[data-clause-toggle]");
+      if (textEl) textEl.textContent = state.clauses.texts[c.id];
+      if (toggle) toggle.checked = !!state.clauses.included[c.id];
+      el.classList.toggle("is-included", !!state.clauses.included[c.id]);
+      el.classList.toggle("is-excluded", !state.clauses.included[c.id]);
+    });
+    updateClauseSide();
+  }
+
+  function exportRecord() {
+    state.savedAt = new Date().toISOString();
+    var payload = { app: "movein-kit", version: 1, exportedAt: state.savedAt, state: state };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "입주전확인서_기록_" + todayISO() + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    toast("기록을 .json 파일로 내보냈습니다.");
+  }
+
+  function importRecordText(text) {
+    var parsed = JSON.parse(text);
+    var saved = (parsed && parsed.state && typeof parsed.state === "object") ? parsed.state : parsed;
+    if (!saved || typeof saved !== "object" || (!saved.cost && !saved.moveIn && !saved.contract && !saved.after && !saved.clauses)) {
+      throw new Error("invalid record");
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    state = loadState();
+    saveState();
+    syncCostInputs();
+    syncMsgInputs();
+    paintChecklist();
+    paintClauses();
+    renderCost();
+    renderMessage();
+    hideSavedBanner();
+    initSavedState();
+    var hash = (location.hash || "").replace("#", "");
+    var tab = TAB_NAMES.indexOf(hash) !== -1 ? hash : (state.tab || "cost");
+    activateTab(tab, { updateHash: false, scroll: false });
+    toast("저장한 기록을 불러왔습니다.");
+  }
+
+  function buildPrintSheet() {
+    var el = $("#print-sheet");
+    if (!el) return;
+    var r = computeCost();
+    var depName = r.isJeonse ? "전세금" : "보증금";
+    var out = [];
+    out.push('<header class="ps-head"><p class="ps-kicker">입주 전 확인서</p><h1>계약·입주 체크 기록</h1><p class="ps-date">출력일: ' + esc(formatDateKR(todayISO())) + " · 점검일: " + esc(formatDateKR(state.msg.date)) + "</p></header>");
+
+    out.push('<section class="ps-section"><h2>1. 초기비용 요약</h2><table class="ps-table">');
+    out.push("<tr><th>계약 유형</th><td>" + (r.isJeonse ? "전세" : "월세") + "</td></tr>");
+    out.push("<tr><th>" + depName + "</th><td>" + esc(formatWon(r.depositWon)) + "</td></tr>");
+    if (!r.isJeonse) out.push("<tr><th>월세 / 관리비</th><td>" + esc(formatWon(r.rentWon)) + " / " + esc(formatWon(r.maintWon)) + "</td></tr>");
+    else out.push("<tr><th>관리비</th><td>" + esc(formatWon(r.maintWon)) + "</td></tr>");
+    if (r.loanApplied > 0) out.push("<tr><th>전세자금대출 반영</th><td>" + esc(formatWon(r.loanApplied)) + " (내 돈 보증금 " + esc(formatWon(r.depositOwnWon)) + ")</td></tr>");
+    out.push('<tr class="ps-strong"><th>지금 준비할 현금</th><td>' + esc(formatWon(r.total)) + "</td></tr>");
+    out.push("<tr><th>입주 후 매월 주거비</th><td>" + esc(formatWon(r.monthlyWon)) + "</td></tr>");
+    out.push("<tr><th>계약일 (계약금 + 중개보수 절반)</th><td>" + esc(formatWon(r.contractDayWon)) + "</td></tr>");
+    out.push("<tr><th>잔금일 (잔금 + 중개보수 나머지)</th><td>" + esc(formatWon(r.balanceDayWon)) + "</td></tr>");
+    out.push("<tr><th>이사일 (청소·이사·세팅·첫 달)</th><td>" + esc(formatWon(r.moveDayWon)) + "</td></tr>");
+    out.push("</table></section>");
+
+    function itemLine(it, checked, extra) {
+      return '<li class="' + (checked ? "ps-done" : "") + '"><span class="ps-box">' + (checked ? "✓" : "") + "</span><span>" + esc(it.title) + (extra || "") + "</span></li>";
+    }
+    var cDone = CONTRACT_ITEMS.filter(function (it) { return !!state.contract[it.id]; }).length;
+    out.push('<section class="ps-section"><h2>2. 계약 전 확인 (' + cDone + "/" + CONTRACT_ITEMS.length + ')</h2><ul class="ps-list">');
+    CONTRACT_ITEMS.forEach(function (it) { out.push(itemLine(it, !!state.contract[it.id])); });
+    out.push("</ul></section>");
+
+    var mDone = 0, defects = 0;
+    MOVEIN_ITEMS.forEach(function (it) { if (state.moveIn[it.id].checked) mDone++; if (state.moveIn[it.id].defect) defects++; });
+    out.push('<section class="ps-section"><h2>3. 입주 당일 점검 (' + mDone + "/" + MOVEIN_ITEMS.length + " · 하자 " + defects + ')</h2><ul class="ps-list">');
+    MOVEIN_ITEMS.forEach(function (it) {
+      var s = state.moveIn[it.id];
+      var extra = s.defect ? ' <strong class="ps-defect">하자' + (s.memo ? ": " + esc(s.memo) : "") + "</strong>" : "";
+      out.push(itemLine(it, !!s.checked, extra));
+    });
+    out.push("</ul></section>");
+
+    var aDone = AFTER_ITEMS.filter(function (it) { return !!state.after[it.id]; }).length;
+    out.push('<section class="ps-section"><h2>4. 입주 후 14일 (' + aDone + "/" + AFTER_ITEMS.length + ')</h2><ul class="ps-list">');
+    AFTER_ITEMS.forEach(function (it) {
+      out.push(itemLine(it, !!state.after[it.id], ' <span class="ps-deadline">' + esc(it.deadline) + "</span>"));
+    });
+    out.push("</ul></section>");
+
+    var msg = buildMessage();
+    if (msg) out.push('<section class="ps-section ps-msg"><h2>5. 하자 확인 문자 초안</h2><pre>' + esc(msg) + "</pre></section>");
+    out.push('<p class="ps-foot">본 기록은 참고용이며 법률 자문이 아닙니다. 이 문서는 브라우저에만 저장된 내용을 출력한 것입니다.</p>');
+    el.innerHTML = out.join("");
   }
 
   /* ---------------------------------------------------------
@@ -931,6 +1225,7 @@
       lines.push("· " + (r.isJeonse ? "전세금" : "보증금") + ": " + formatWon(r.depositWon));
       if (!r.isJeonse) lines.push("· 월세: " + formatWon(r.rentWon) + " / 관리비: " + formatWon(r.maintWon));
       else lines.push("· 관리비: " + formatWon(r.maintWon));
+      if (r.loanApplied > 0) lines.push("· 전세자금대출 반영: " + formatWon(r.loanApplied) + " (내 돈 보증금 " + formatWon(r.depositOwnWon) + ")");
       lines.push("· 중개보수(" + (c.brokerageMode === "auto" ? "법정 상한" : "직접 입력") + (c.brokerageVat ? ", VAT 포함" : ", VAT 별도") + "): " + formatWon(r.brokerageTotal));
       if (c.includeFirst && r.firstMonthWon > 0) lines.push("· 첫 달 월세·관리비: " + formatWon(r.firstMonthWon));
       if (r.cleaningWon > 0) lines.push("· 입주청소: " + formatWon(r.cleaningWon));
@@ -942,6 +1237,11 @@
       lines.push("→ 지금 통장에 있어야 할 현금: " + formatWon(r.total));
       lines.push("   (퇴거 시 반환 " + (r.isJeonse ? "전세금" : "보증금") + " " + formatWon(r.depositWon) + " · 실제 지출 " + formatWon(r.actualCost) + ")");
       lines.push("→ 입주 후 매월 주거비: " + formatWon(r.monthlyWon));
+      lines.push("→ 자금 집행 타임라인");
+      lines.push("   · 계약일: " + formatWon(r.contractDayWon) + " (계약금 " + formatWon(r.contractPayWon) + " + 중개보수 절반 " + formatWon(r.brokerHalf) + ")");
+      lines.push("   · 잔금일: " + formatWon(r.balanceDayWon) + (r.loanApplied > 0 ? " (전세자금대출 " + formatWon(r.loanApplied) + " 차감 반영)" : ""));
+      lines.push("   · 이사일: " + formatWon(r.moveDayWon));
+      lines.push("   ※ 계약금은 " + (r.isJeonse ? "전세금" : "보증금") + "의 10% 기준");
       if (c.brokerageMode === "auto") {
         lines.push("");
         lines.push("※ 중개보수 상한: 공인중개사법 시행규칙 별표 1(주택 임대차) 기준" +
@@ -949,6 +1249,50 @@
       }
       copyWithFeedback(this, lines.join("\n"), "계산 내역을 복사했습니다.");
     });
+
+    // 모바일 하단 고정 바 — 내역 보기
+    var mbJump = $("#mb-jump");
+    if (mbJump) mbJump.addEventListener("click", function () {
+      var rec = $(".receipt");
+      if (rec) rec.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    // 지난 저장 배너
+    var btnToday = $("#btn-date-today");
+    if (btnToday) btnToday.addEventListener("click", function () {
+      state.msg.date = todayISO();
+      state.msg.dateManual = false;
+      syncMsgInputs();
+      renderMessage();
+      saveState();
+      hideSavedBanner();
+      toast("점검일을 오늘(" + formatDateKR(todayISO()) + ")로 바꿨습니다.");
+    });
+    var btnDismiss = $("#btn-dismiss-banner");
+    if (btnDismiss) btnDismiss.addEventListener("click", hideSavedBanner);
+
+    // 백업 · 불러오기 · 인쇄
+    $("#btn-export").addEventListener("click", exportRecord);
+    $("#btn-import").addEventListener("click", function () {
+      var input = $("#import-file");
+      if (input) { input.value = ""; input.click(); }
+    });
+    $("#import-file").addEventListener("change", function () {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try { importRecordText(String(reader.result || "")); }
+        catch (err) { toast("기록 파일을 읽을 수 없습니다. 이 도구에서 내보낸 .json 파일인지 확인하세요."); }
+      };
+      reader.onerror = function () { toast("파일을 읽지 못했습니다."); };
+      reader.readAsText(file);
+    });
+    $("#btn-print").addEventListener("click", function () {
+      buildPrintSheet();
+      window.print();
+    });
+    window.addEventListener("beforeprint", buildPrintSheet);
 
     // 체크리스트 — 계약 전
     listContract.addEventListener("change", function (e) {
@@ -966,6 +1310,24 @@
       paintChecklist();
       saveState();
       toast("계약 전 확인 12개 항목을 모두 확인으로 표시했습니다.");
+    });
+
+    // 체크리스트 — 입주 후 14일
+    listAfter.addEventListener("change", function (e) {
+      var cb = e.target.closest('input[data-check="after"]');
+      if (!cb) return;
+      var id = cb.dataset.itemId;
+      state.after[id] = cb.checked;
+      syncAfterRow(id);
+      updateCheckCounts();
+      saveState();
+    });
+
+    $("#btn-all-after").addEventListener("click", function () {
+      AFTER_ITEMS.forEach(function (it) { state.after[it.id] = true; });
+      paintChecklist();
+      saveState();
+      toast("입주 후 14일 항목 5개를 모두 확인으로 표시했습니다.");
     });
 
     // 체크리스트 — 입주 당일
@@ -1010,11 +1372,13 @@
 
     $("#btn-reset-check").addEventListener("click", function () {
       var any = CONTRACT_ITEMS.some(function (it) { return state.contract[it.id]; }) ||
-        MOVEIN_ITEMS.some(function (it) { var s = state.moveIn[it.id]; return s.checked || s.defect || s.memo; });
+        MOVEIN_ITEMS.some(function (it) { var s = state.moveIn[it.id]; return s.checked || s.defect || s.memo; }) ||
+        AFTER_ITEMS.some(function (it) { return state.after[it.id]; });
       if (!any) { toast("지울 점검 내용이 없습니다."); return; }
-      if (!window.confirm("입주 점검 체크와 하자 메모를 모두 지울까요?")) return;
+      if (!window.confirm("입주 점검·입주 후 체크와 하자 메모를 모두 지울까요?")) return;
       CONTRACT_ITEMS.forEach(function (it) { state.contract[it.id] = false; });
       MOVEIN_ITEMS.forEach(function (it) { state.moveIn[it.id] = { checked: false, defect: false, memo: "" }; });
+      AFTER_ITEMS.forEach(function (it) { state.after[it.id] = false; });
       paintChecklist();
       // 메모 입력칸 비우기
       $$("[data-memo]", listMovein).forEach(function (el) { el.value = ""; });
@@ -1036,6 +1400,8 @@
     });
     $("#msg-date").addEventListener("change", function () {
       state.msg.date = this.value || todayISO();
+      state.msg.dateManual = true;
+      if (state.msg.date >= todayISO()) hideSavedBanner();
       renderMessage();
       saveState();
     });
@@ -1134,6 +1500,7 @@
   function init() {
     buildContractList();
     buildMoveinList();
+    buildAfterList();
     buildClauseList();
     syncCostInputs();
     syncMsgInputs();
@@ -1142,6 +1509,7 @@
     renderCost();
     renderMessage();
     renderConfig();
+    initSavedState();
 
     bindEvents();
 

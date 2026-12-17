@@ -29,7 +29,7 @@
 
   <div class="top-strip">
     <div class="wrap top-strip-inner">
-      <p>무료 도구는 로그인 없이 계속 열려 있습니다. 입주 뒤 1년 살림까지 묶은 유료 키트도 준비 중입니다.</p>
+      <p>무료 도구는 로그인 없이 계속 열려 있습니다. 입주 뒤 1년 살림까지 묶은 유료 키트도 <strong>판매 중</strong>입니다 · <span id="top-price">₩10,000 · $7.99</span></p>
       <a href="#more">키트 내용 보기 <span aria-hidden="true">→</span></a>
     </div>
   </div>
@@ -61,7 +61,7 @@
         </li>
         <li>
           <span class="idx">02</span>
-          <div><strong>하자 체크리스트</strong><p>계약 전 12개 · 입주 당일 18개. 하자로 표시한 항목과 메모로 집주인 전송용 확인 문자 자동 생성</p></div>
+          <div><strong>하자 체크리스트</strong><p>계약 전 12개 · 입주 당일 18개 · 입주 후 14일 5개. 하자로 표시한 항목과 메모로 집주인 전송용 확인 문자 자동 생성</p></div>
         </li>
         <li>
           <span class="idx">03</span>
@@ -131,6 +131,15 @@
                   <span>만원</span>
                 </div>
                 <p class="field-hint">포함 항목(전기·수도·인터넷 등)은 계약 전에 꼭 확인하세요.</p>
+              </div>
+
+              <div class="field" id="row-loan" hidden>
+                <label class="field-label" for="cost-loan">전세자금대출 예정액 <small>(선택)</small></label>
+                <div class="input-unit">
+                  <input type="number" id="cost-loan" data-field="loan" inputmode="decimal" min="0" step="1" placeholder="0">
+                  <span>만원</span>
+                </div>
+                <p class="field-hint">대출받을 금액을 적으면 ‘내 돈으로 준비할 현금’에서 빼고 보여 줍니다. 실제 대출 한도·이자·보증료는 은행·보증기관에서 확인하세요.</p>
               </div>
             </fieldset>
 
@@ -235,12 +244,12 @@
           </form>
 
           <aside class="result-col" aria-label="계산 결과">
-            <div class="receipt" aria-live="polite">
+            <div class="receipt">
               <div class="receipt-head">
-                <span class="receipt-label">지금 통장에 있어야 할 현금</span>
+                <span class="receipt-label" id="res-total-label">지금 통장에 있어야 할 현금</span>
                 <span class="receipt-mark">계산서</span>
               </div>
-              <p class="receipt-total" id="res-total">0원</p>
+              <p class="receipt-total" id="res-total" aria-live="polite">0원</p>
               <p class="receipt-sub" id="res-sub"></p>
 
               <dl class="receipt-lines" id="res-breakdown"></dl>
@@ -258,15 +267,24 @@
                 <button type="button" class="text-btn" id="btn-reset-cost">기본값으로 되돌리기</button>
               </div>
             </div>
-            <p class="aside-note">입력한 금액은 서버로 전송되지 않고 이 브라우저에만 저장됩니다.</p>
-
-            <div class="inline-kit">
-              <p class="eyebrow">다음 단계</p>
-              <h3 id="inline-kit-title">이 돈이 나간 뒤의 1년은요?</h3>
-              <p id="inline-kit-summary">입주 뒤 매달 나가는 공과금·고정비 관리와 계약·퇴실 일정까지 묶은 실전 키트를 준비하고 있습니다.</p>
-              <a class="text-link" href="#more">키트 구성 보기 <span aria-hidden="true">→</span></a>
-            </div>
+            <p class="aside-note">입력한 금액은 서버로 전송되지 않고 이 브라우저에만 저장됩니다. <span class="save-status" data-save-status></span></p>
           </aside>
+        </div>
+
+        <section class="timeline-card" aria-labelledby="timeline-title">
+          <header class="timeline-head">
+            <p class="eyebrow">자금 집행 타임라인</p>
+            <h3 id="timeline-title">언제, 얼마가 나가나</h3>
+          </header>
+          <ol class="timeline-list" id="timeline-list"></ol>
+          <p class="timeline-note" id="timeline-note"></p>
+        </section>
+
+        <div class="inline-kit inline-kit-wide">
+          <p class="eyebrow">다음 단계</p>
+          <h3 id="inline-kit-title">이 돈이 나간 뒤의 1년은요?</h3>
+          <p id="inline-kit-summary">노션 마스터 템플릿 · 입주·계약 실전 가이드 PDF · 공과금·고정비 월간 예산 시트(xlsx·csv)를 한 묶음으로. 지금 Gumroad에서 $7.99에 판매 중입니다.</p>
+          <a class="text-link" id="inline-kit-link" href="https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea" target="_blank" rel="noopener">키트 보러 가기 · $7.99 <span aria-hidden="true">→</span></a>
         </div>
       </section>
 
@@ -275,8 +293,26 @@
         <header class="panel-head">
           <p class="eyebrow">계약 직전 · 입주 당일 하자 체크리스트</p>
           <h2>계약 전에 볼 것과,<br> 입주 당일 남길 증거.</h2>
-          <p class="lede">체크한 내용과 하자 메모는 이 브라우저에 자동 저장됩니다. 입주 당일 <b>하자</b>로 표시한 항목은 옆의 ‘하자 확인 문자’ 패널에서 집주인·부동산에 보낼 확인 문자 초안으로 바로 만들어집니다.</p>
+          <p class="lede">계약 전 12개 · 입주 당일 18개 · 입주 후 14일 5개. 체크한 내용과 하자 메모는 이 브라우저에 자동 저장됩니다. 입주 당일 <b>하자</b>로 표시한 항목은 옆의 ‘하자 확인 문자’ 패널에서 집주인·부동산에 보낼 확인 문자 초안으로 바로 만들어집니다.</p>
         </header>
+
+        <div class="saved-banner" id="saved-banner" hidden>
+          <p id="saved-banner-text"></p>
+          <div class="saved-banner-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-date-today">점검일을 오늘로 바꾸기</button>
+            <button type="button" class="text-btn" id="btn-dismiss-banner">닫기</button>
+          </div>
+        </div>
+
+        <div class="record-tools" aria-label="저장 상태와 백업·인쇄">
+          <p class="record-tools-status"><span class="save-dot" aria-hidden="true"></span><span class="save-status" data-save-status>이 브라우저에 자동 저장됩니다.</span></p>
+          <div class="record-tools-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-export">기록 내보내기 (.json)</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-import">기록 불러오기</button>
+            <input type="file" id="import-file" accept="application/json,.json" hidden>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-print">체크리스트·문자 인쇄</button>
+          </div>
+        </div>
 
         <div class="check-grid">
           <div class="check-col">
@@ -312,6 +348,24 @@
               <ul class="check-list check-list-defect" id="list-movein"></ul>
               <div class="group-foot">
                 <button type="button" class="text-btn" id="btn-reset-check">점검 내용 전체 지우기</button>
+              </div>
+            </section>
+
+            <section class="sheet check-sheet" aria-labelledby="group-after">
+              <header class="group-head">
+                <div>
+                  <p class="eyebrow">C</p>
+                  <h3 id="group-after">입주 후 14일 <small>전입신고·확정일자 필수</small></h3>
+                </div>
+                <div class="group-meta">
+                  <span id="count-after">0 / 5</span>
+                  <span class="meter" aria-hidden="true"><span id="meter-after"></span></span>
+                </div>
+              </header>
+              <p class="group-help">입주하고 나서 <b>14일 안에</b> 마쳐야 하는 일입니다. 전입신고와 확정일자를 늦추면 보증금을 지키는 대항력·우선변제권이 그만큼 늦게 생깁니다.</p>
+              <ul class="check-list check-list-after" id="list-after"></ul>
+              <div class="group-foot">
+                <button type="button" class="text-btn" id="btn-all-after">입주 후 항목 모두 확인으로 표시</button>
               </div>
             </section>
           </div>
@@ -359,7 +413,7 @@
                 <button type="button" class="btn btn-primary" id="btn-copy-msg" disabled>문자 내용 복사</button>
                 <a href="#" class="btn btn-outline only-mobile" id="btn-sms">문자 앱으로 열기</a>
               </div>
-              <p class="fineprint">‘문자 앱으로 열기’는 휴대폰에서만 동작합니다. 복사한 뒤 주소·보내는 사람·내용을 확인하고 전송하세요.</p>
+              <p class="fineprint">‘문자 앱으로 열기’는 휴대폰에서만 동작합니다. 복사한 뒤 카카오톡·문자에 붙여넣어 보내세요. 주소·보내는 사람·내용을 확인하고 전송하세요.</p>
             </div>
             <p class="aside-note">문자 내용은 참고용입니다. 하자 사진과 계약서, 계량기 검침 사진을 함께 남겨 두면 분쟁 때 훨씬 유리합니다.</p>
           </aside>
@@ -412,15 +466,16 @@
         <div class="more-grid">
           <article class="kit-card" id="kit">
             <div class="kit-card-head">
-              <p class="eyebrow">유료 풀키트 <span class="status-badge" id="kit-status-badge">출시 준비 중</span></p>
+              <p class="eyebrow">유료 풀키트 <span class="status-badge" id="kit-status-badge">판매 중</span></p>
               <h3 id="kit-name">자취·독립 올인원 실전키트</h3>
               <p class="kit-summary" id="kit-summary"></p>
+              <p class="kit-price"><strong id="kit-price">₩10,000 · $7.99</strong><span id="kit-price-note">지금은 Gumroad에서 $7.99(USD)로 결제합니다.</span></p>
             </div>
             <ol class="kit-items" id="kit-items"></ol>
             <div class="kit-cta">
-              <a class="btn btn-primary" id="kit-cta" href="#kit" hidden>키트 보러 가기</a>
-              <span class="btn btn-muted" id="kit-cta-soon" aria-disabled="true">출시 준비 중</span>
-              <p class="kit-cta-note" id="kit-cta-note">판매가 열리면 이 자리에서 크몽·Gumroad 링크로 바로 이동합니다.</p>
+              <a class="btn btn-primary" id="kit-cta" href="https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea" target="_blank" rel="noopener">Gumroad에서 구매하기 · $7.99</a>
+              <span class="btn btn-muted" id="kit-cta-soon" aria-disabled="true" hidden></span>
+              <p class="kit-cta-note" id="kit-cta-note">Gumroad 판매 페이지로 이동합니다 · 결제는 $7.99(USD) 기준입니다.</p>
             </div>
           </article>
 
@@ -464,7 +519,17 @@
     </div>
   </footer>
 
+  <div class="mobile-bar" id="mobile-bar" aria-label="현재 초기자금 합계">
+    <div class="mobile-bar-figure">
+      <span class="mb-label">지금 통장에 있어야 할 현금</span>
+      <span class="mb-value"><span id="mb-total">0원</span><span class="mb-monthly"> · 매월 <span id="mb-monthly">0원</span></span></span>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" id="mb-jump">내역 보기</button>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <article class="print-sheet" id="print-sheet" aria-hidden="true"></article>
 
   <noscript>
     <div class="wrap noscript-note">이 도구는 자바스크립트를 사용합니다. 브라우저에서 자바스크립트를 허용해 주세요.</div>
