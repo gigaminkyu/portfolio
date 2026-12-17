@@ -199,6 +199,7 @@ input.track[data-empty="true"] { border-color: var(--signal); background: #FDF3F
   .rule-list > div { grid-template-columns: 1fr; gap: 3px; }
   .apply-steps li { padding-left: 30px; }
   .dtable .memo, .dtable th.memo { display: none; }
+  .dtable .opt, .dtable th.opt { display: none; }
   .dtable td.cell-wrap { min-width: 128px; }
 }
 

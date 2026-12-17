@@ -160,7 +160,7 @@
           return "<tr>" +
             '<td class="mono">' + esc(o.no) + "</td>" +
             "<td>" + esc(o.name) + "</td>" +
-            '<td class="mono">' + esc(o.phone4) + "</td>" +
+            '<td class="mono opt">' + esc(o.phone4) + "</td>" +
             "<td>" + esc(r.match.reason) + "</td>" +
             '<td class="cell-wrap">' + esc(r.match.action) + "</td>" +
             "</tr>";
