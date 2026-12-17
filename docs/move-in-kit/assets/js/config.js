@@ -17,7 +17,7 @@ window.MOVE_IN_CONFIG = {
     // 크몽 #931725 (10,000원, 승인 대기) 승인되면 url을 https://kmong.com/gig/931725 로 교체
     url: "https://lostblood.gumroad.com/l/moving-in-checklist-kit-korea",
     name: "자취·독립 올인원 실전키트",
-    priceLabel: "₩10,000 · $7.99",
+    priceLabel: "$7.99",
     priceNote: "지금은 Gumroad에서 $7.99(USD)로 결제합니다. 크몽(₩10,000)은 승인 후 열립니다.",
     ctaLabel: "Gumroad에서 구매하기 · $7.99",
     summary:
