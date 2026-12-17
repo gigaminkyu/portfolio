@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>샘플 결과물 — 주문·송장 자동화 10건 실행 결과</title>
+<meta name="description" content="주문 10건·운송장 9건을 자동화에 넣었을 때 실제로 나오는 결과 파일을 브라우저에서 바로 확인합니다. 가상 데이터, 결제 없음.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/auto-roi/sample.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="샘플 결과물 — 주문·송장 자동화 10건 실행 결과">
+<meta property="og:description" content="발송처리 결과 파일과 실패 목록까지 그대로. 운송장번호를 지워 실패 처리도 직접 확인할 수 있습니다.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/auto-roi/sample.html">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/auto-roi/og.png">
+<meta property="og:site_name" content="업무 자동화 ROI 진단">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="sample.css">
+</head>
+<body class="sample-page">
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="15" height="15" focusable="false">
+          <rect width="16" height="16" fill="currentColor"/>
+          <rect x="3" y="8.5" width="2.5" height="4.5" fill="#F8FAFC"/>
+          <rect x="6.75" y="6" width="2.5" height="7" fill="#F8FAFC"/>
+          <rect x="10.5" y="3.5" width="2.5" height="9.5" fill="#F8FAFC"/>
+        </svg>
+      </span>
+      <span class="brand-text">자동화 ROI 진단</span>
+    </a>
+    <nav class="site-nav" aria-label="구역 이동">
+      <a href="./">진단기</a>
+      <a href="#demo">샘플 실행</a>
+      <a href="#rules">처리 규칙</a>
+      <a href="#apply">샘플 신청</a>
+    </nav>
+    <a class="btn btn-outline btn-sm header-cta" href="./#request">의뢰 문구 만들기</a>
+  </div>
+</header>
+
+<main id="top">
+
+  <section class="wrap sample-hero">
+    <p class="eyebrow">무료 샘플 · 가상 데이터 · 결제 없음</p>
+    <h1>주문 10건을 넣으면<br class="wide-only"> 무엇이 나오는지 먼저 보세요</h1>
+    <p class="sample-lead">
+      샘플 결과물이 따로 있습니다. 주문 파일 10건과 운송장 파일 9건을 넣었을 때 실제로 만들어지는
+      결과 파일을 아래에서 그대로 확인할 수 있습니다. 값을 하나 지워 보면 실패 건이 어떻게 남는지도 볼 수 있습니다.
+    </p>
+    <ul class="sample-facts">
+      <li><span class="fact-k">입력</span> 주문 10건 + 운송장 9건 (가상)</li>
+      <li><span class="fact-k">결과</span> 발송처리 <strong id="factOk">7</strong>건 · 실패 <strong id="factFail">3</strong>건</li>
+      <li><span class="fact-k">직접</span> 운송장번호를 지우면 실패로 바뀝니다</li>
+    </ul>
+    <div class="sample-jump">
+      <a class="btn btn-primary" href="#demo">샘플 실행 결과 보기</a>
+      <a class="btn btn-outline" href="#apply">내 데이터로 샘플 신청하는 방법</a>
+    </div>
+  </section>
+
+  <section id="demo" class="wrap section">
+    <div class="section-head">
+      <p class="section-num">01</p>
+      <div>
+        <h2>샘플 실행</h2>
+        <p class="section-desc">표의 값은 전부 가상입니다. 운송장번호 칸을 지우거나 바꾸면 그 주문이 실패 목록으로 옮겨가고, 나머지는 그대로 처리됩니다. 납품되는 EXE도 이렇게 동작합니다.</p>
+      </div>
+    </div>
+
+    <p class="hint-box">
+      <strong>직접 해보기</strong> — 운송장번호 하나를 지워 보세요. 성공 건수는 줄고 실패 목록에 사유가 붙습니다.
+      빈칸을 다시 채우면 원래대로 돌아옵니다. <button type="button" class="link-btn" id="resetSample">처음 샘플로 되돌리기</button>
+    </p>
+
+    <div class="files">
+      <div class="file">
+        <div class="file-head">
+          <span class="file-name">입력 A · 주문내역_2026-12-04.xlsx</span>
+          <span class="file-meta">10행</span>
+        </div>
+        <div class="table-scroll">
+          <table class="dtable">
+            <caption class="visually-hidden">샘플 주문내역 10건</caption>
+            <thead>
+              <tr><th scope="col">주문번호</th><th scope="col">주문일</th><th scope="col">수취인</th><th scope="col">연락처4</th><th scope="col">상품</th><th scope="col" class="memo">배송메모</th></tr>
+            </thead>
+            <tbody id="orderBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="file">
+        <div class="file-head">
+          <span class="file-name">입력 B · 운송장_등록_2026-12-04.csv</span>
+          <span class="file-meta">9행 · 택배사 내려받기</span>
+        </div>
+        <div class="table-scroll">
+          <table class="dtable">
+            <caption class="visually-hidden">샘플 운송장 9건 (운송장번호 수정 가능)</caption>
+            <thead>
+              <tr><th scope="col">받는사람</th><th scope="col">연락처4</th><th scope="col">운송장번호</th><th scope="col">택배사</th></tr>
+            </thead>
+            <tbody id="billBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="run">
+      <div class="run-head">
+        <h3>실행 결과 — run_2026-12-17_0914</h3>
+        <span class="run-time">샘플 시각 기준 · 데이터는 가상</span>
+      </div>
+      <div class="run-stats">
+        <div class="run-stat">
+          <p class="k">발송처리 성공</p>
+          <p class="v v-ok"><span id="okCount">7</span><span class="v-unit">건</span></p>
+        </div>
+        <div class="run-stat">
+          <p class="k">실패 (사람 확인)</p>
+          <p class="v v-fail"><span id="failCount">3</span><span class="v-unit">건</span></p>
+        </div>
+        <div class="run-stat">
+          <p class="k">읽은 주문</p>
+          <p class="v"><span id="totalCount">10</span><span class="v-unit">건</span></p>
+        </div>
+      </div>
+      <pre class="log" id="log"></pre>
+      <noscript><p class="field-note">이 샘플은 브라우저에서 계산합니다. 자바스크립트를 켜면 결과가 표시됩니다.</p></noscript>
+    </div>
+
+    <div class="out-grid">
+      <div class="file">
+        <div class="file-head">
+          <span class="file-name">출력 1 · 발송처리_결과.csv</span>
+          <span class="file-meta" id="okNote">7건</span>
+        </div>
+        <div class="table-scroll">
+          <table class="dtable">
+            <caption class="visually-hidden">발송처리 결과 파일 (성공 건)</caption>
+            <thead>
+              <tr><th scope="col">주문번호</th><th scope="col">수취인</th><th scope="col">운송장번호</th><th scope="col">택배사</th><th scope="col">상태</th></tr>
+            </thead>
+            <tbody id="okBody"></tbody>
+          </table>
+        </div>
+        <div class="file-foot">
+          <button type="button" class="btn btn-outline btn-sm" id="dlOk">결과 CSV 내려받기</button>
+        </div>
+      </div>
+
+      <div class="file">
+        <div class="file-head">
+          <span class="file-name">출력 2 · 실패목록.csv</span>
+          <span class="file-meta" id="failNote">3건</span>
+        </div>
+        <div class="table-scroll">
+          <table class="dtable">
+            <caption class="visually-hidden">실패 목록 파일 (사유와 다음 조치)</caption>
+            <thead>
+              <tr><th scope="col">주문번호</th><th scope="col">수취인</th><th scope="col">연락처4</th><th scope="col">사유</th><th scope="col">다음 조치</th></tr>
+            </thead>
+            <tbody id="failBody"></tbody>
+          </table>
+        </div>
+        <div class="file-foot">
+          <button type="button" class="btn btn-outline btn-sm" id="dlFail">실패 목록 CSV 내려받기</button>
+          <button type="button" class="btn btn-quiet btn-sm" id="dlLog">실행 로그 TXT</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="rules" class="wrap section">
+    <div class="section-head">
+      <p class="section-num">02</p>
+      <div>
+        <h2>처리 규칙</h2>
+        <p class="section-desc">이 샘플이 어떤 규칙으로 돌아갔는지 그대로 적었습니다. 규칙은 의뢰하실 때 업무에 맞게 다시 잡습니다.</p>
+      </div>
+    </div>
+
+    <dl class="rule-list">
+      <div><dt>이름 비교</dt><dd>공백을 무시하고 비교합니다. 운송장에 <span class="mono">정 하늘</span>, 주문에 <span class="mono">정하늘</span>이면 같은 사람으로 봅니다.</dd></div>
+      <div><dt>연락처 비교</dt><dd>뒤 4자리가 같아야 합니다. 이름이 같아도 연락처가 다르면 자동으로 넘기지 않고 실패 목록으로 보냅니다.</dd></div>
+      <div><dt>애매한 건</dt><dd>같은 이름·연락처 운송장이 두 건 이상이면 임의로 고르지 않습니다. 어느 건인지는 사람이 정합니다.</dd></div>
+      <div><dt>실패 처리</dt><dd>실패해도 멈추지 않습니다. 나머지를 끝까지 처리하고, 실패 건은 사유와 다음 조치를 남깁니다.</dd></div>
+      <div><dt>결과물</dt><dd>결과 CSV와 실패 목록 CSV, 실행 로그를 함께 만듭니다. 로그가 비어 있으면 실패로 셉니다.</dd></div>
+      <div><dt>이 샘플에 없는 것</dt><dd>로그인·캡차 자동 통과, 택배사 API 실시간 연동, 파일 형식 자동 인식은 넣지 않았습니다. 실제 의뢰에서는 쓰시는 파일 형식에 맞춰 규칙을 잡습니다.</dd></div>
+    </dl>
+
+    <p class="field-note sample-note">
+      이 화면은 브라우저에서 같은 규칙을 돌린 것입니다. 납품되는 프로그램은 파이썬으로 만든 EXE 실행 파일이고,
+      파일을 넣고 더블클릭하면 같은 형태의 결과 폴더가 열립니다. 데이터는 전부 가상이며 서버로 아무것도 보내지 않습니다.
+    </p>
+  </section>
+
+  <section id="apply" class="wrap section">
+    <div class="section-head">
+      <p class="section-num">03</p>
+      <div>
+        <h2>내 데이터로 샘플 신청</h2>
+        <p class="section-desc">샘플은 무료입니다. 결제 없이 실제 데이터 5~10건으로 결과 파일을 받아 보고 정하시면 됩니다.</p>
+      </div>
+    </div>
+
+    <div class="apply-grid">
+      <ol class="apply-steps">
+        <li>
+          <p class="step-t">크몽 상품 페이지에서 <strong>문의하기</strong></p>
+          <p class="step-d">상품 페이지 오른쪽의 문의하기를 누르면 대화창이 열립니다. 아래 버튼은 그 페이지로 이동합니다.</p>
+        </li>
+        <li>
+          <p class="step-t">진단기에서 만든 <strong>의뢰 문구</strong>를 붙여넣기</p>
+          <p class="step-d">업무·주당 시간·건수가 이미 들어 있습니다. 두 줄만 채우면 됩니다. <a class="inline-link" href="./#request">의뢰 문구 만들기</a></p>
+        </li>
+        <li>
+          <p class="step-t">실제 데이터 <strong>5~10건</strong> 전달</p>
+          <p class="step-d">이름·연락처는 가려서 보내 주세요. 주문 파일과 운송장 파일, 지금 쓰는 프로그램 이름 정도면 됩니다.</p>
+        </li>
+        <li>
+          <p class="step-t"><strong>결과 파일</strong>을 받아 보고 결정</p>
+          <p class="step-d">되는지·안 되는지를 결과물로 확인하신 뒤 진행하시면 됩니다. 요청 1회 기준입니다.</p>
+        </li>
+      </ol>
+
+      <aside class="apply-side">
+        <p class="apply-side-label">샘플 신청 (무료)</p>
+        <a class="btn btn-primary" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=sample_apply" target="_blank" rel="noopener">크몽 상품 페이지에서 문의하기</a>
+        <a class="btn btn-outline" href="./#request">의뢰 문구 만들기</a>
+        <p class="apply-fine">샘플 신청과 실행은 무료입니다. 이 화면에는 결제 버튼이 없습니다.</p>
+
+        <div class="apply-buy">
+          <p class="apply-buy-label">이미 결정하셨다면 — 결제는 크몽에서</p>
+          <a class="btn btn-outline btn-sm" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=sample_direct_order" target="_blank" rel="noopener">크몽에서 19,000원 스타터 의뢰하기</a>
+          <p class="apply-fine">STANDARD 19,000원 · 작업 기간 2일 · 1회 수정 포함</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <div class="footer-main">
+      <p class="footer-name">실전AI만들기</p>
+      <p class="footer-line">
+        크몽 전문가 ·
+        <a href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=sample_footer" target="_blank" rel="noopener">#876076 무인 업무 자동화</a>
+      </p>
+      <p class="footer-line"><a href="./">업무 자동화 ROI 진단기</a></p>
+    </div>
+    <p class="footer-fine">이 페이지의 주문·운송장·금액은 전부 가상 데이터입니다. 화면의 결과는 같은 처리 규칙을 브라우저에서 실행한 것이며, 실제 절감액·처리 시간은 업무 구조와 데이터 상태에 따라 달라집니다.</p>
+  </div>
+</footer>
+
+<script src="sample.js"></script>
+</body>
+</html>

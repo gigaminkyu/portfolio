@@ -261,6 +261,50 @@ input:focus-visible, textarea:focus-visible {
 .metric-strong .metric-sub { color: #94a3b8; }
 
 .savings, .payback-block { margin-top: 22px; }
+
+/* ---------- 자동화율 가정 ---------- */
+
+.assumption {
+  margin-top: 18px; padding: 13px 14px 12px;
+  border: 1px solid var(--line); background: var(--surface-sunken);
+}
+.assumption-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.assumption-label {
+  display: inline-flex; align-items: baseline; gap: 7px;
+  font-size: 12px; font-weight: 650; color: var(--ink-2);
+}
+.assumption-label output {
+  font-size: 15px; font-weight: 750; color: var(--ink);
+  font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+}
+.assumption-hint { font-size: 10.5px; color: var(--muted); letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
+.assumption .range { margin-top: 12px; }
+.assumption .field-note { margin-top: 6px; }
+
+/* ---------- 전/후 시나리오 ---------- */
+
+.scenario { margin-top: 22px; }
+.sc-bars {
+  display: grid; gap: 9px;
+  padding: 13px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.sc-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) 74px; align-items: center; gap: 10px; }
+.sc-who { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.sc-track { display: block; height: 14px; background: #EEF2F6; border: 1px solid var(--line); overflow: hidden; }
+.sc-fill { display: block; height: 100%; background: var(--ink); }
+.sc-fill-after { background: var(--ink); }
+.sc-num { font-size: 12px; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+.sc-lines { margin-top: 12px; }
+.sc-lines li {
+  position: relative; padding-left: 12px; margin-top: 5px;
+  font-size: 12.5px; line-height: 1.62; color: var(--ink-2);
+}
+.sc-lines li:first-child { margin-top: 0; }
+.sc-lines li::before {
+  content: ""; position: absolute; left: 0; top: 9px;
+  width: 5px; height: 1px; background: var(--muted-2);
+}
+.sc-lines strong { color: var(--ink); font-weight: 700; }
 .block-title {
   font-size: 12.5px; font-weight: 700; color: var(--ink);
   display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px;
@@ -302,17 +346,22 @@ input:focus-visible, textarea:focus-visible {
 }
 .recommend strong { color: var(--ink); }
 
-.results-cta {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
-  gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);
-}
-.results-cta p { font-size: 12px; color: var(--muted); }
-.results-cta a {
+.recommend-basis { color: var(--muted); }
+
+.results-cta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.results-cta > p { font-size: 12px; color: var(--muted); }
+.results-cta-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 10px; }
+.link-sample {
   font-size: 13px; font-weight: 650; color: var(--ink);
   text-decoration: none; border-bottom: 1px solid var(--ink); padding-bottom: 1px;
   white-space: nowrap;
 }
-.results-cta a:hover { color: var(--muted); border-bottom-color: var(--muted); }
+.link-sample:hover { color: var(--muted); border-bottom-color: var(--muted); }
+
+.inline-link { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.inline-link:hover { color: var(--muted); }
+
+.payback tbody td[data-negative="true"] { color: var(--signal); }
 
 /* ---------- prescription ---------- */
 
@@ -372,6 +421,13 @@ input:focus-visible, textarea:focus-visible {
 .cta-actions .btn { width: 100%; }
 .cta-note { font-size: 11.5px !important; color: var(--muted) !important; margin-top: 11px !important; }
 
+.cta-buy {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 7px;
+  margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line-strong);
+}
+.cta-buy-label { font-size: 11.5px !important; color: var(--muted) !important; margin: 0 !important; }
+.cta-buy .btn { width: auto; }
+
 /* ---------- method ---------- */
 
 .section-method .method-list { border-top: 1px solid var(--line-strong); }
@@ -426,6 +482,11 @@ input:focus-visible, textarea:focus-visible {
   .rx-row dt, .method-list dt { padding-top: 2px; }
   .cta { padding: 20px; }
   .cta-actions .btn { padding: 13px 16px; }
+  .sc-row { grid-template-columns: 54px minmax(0, 1fr) 66px; gap: 8px; }
+  .sc-who { font-size: 11px; }
+  .sc-num { font-size: 11.5px; }
+  .sc-lines li { font-size: 12.5px; }
+  .results-cta-links .btn { width: 100%; justify-content: center; }
 
   /* 표는 좁은 화면에서 행 단위 카드로 */
   .payback thead { display: none; }
@@ -465,7 +526,8 @@ input:focus-visible, textarea:focus-visible {
   :root { --bg: #fff; }
   body { background: #fff; padding-bottom: 0; font-size: 11px; }
   .site-header, .site-nav, .form-panel, .mobile-bar, .request-actions,
-  .cta-actions, .btn, .hero, .site-footer .footer-fine { display: none !important; }
+  .cta-actions, .btn, .hero, .site-footer .footer-fine, .results-cta,
+  .assumption .range, .assumption-hint, .cta-buy, .sc-bars { display: none !important; }
   .workspace { grid-template-columns: 1fr; gap: 0; }
   .results { border: 0; padding: 0; }
   .metric-strong { background: #fff !important; color: var(--ink) !important; border: 1px solid var(--ink); }

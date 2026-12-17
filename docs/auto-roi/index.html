@@ -36,11 +36,12 @@
     </a>
     <nav class="site-nav" aria-label="구역 이동">
       <a href="#diagnose">진단</a>
+      <a href="sample.html">샘플 결과</a>
       <a href="#prescription">처방</a>
       <a href="#request">의뢰 문구</a>
       <a href="#method">산출 기준</a>
     </nav>
-    <a class="btn btn-outline btn-sm header-cta" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=header" target="_blank" rel="noopener">크몽 상품 보기</a>
+    <a class="btn btn-outline btn-sm header-cta" href="sample.html">무료 샘플 보기</a>
   </div>
 </header>
 
@@ -50,7 +51,7 @@
     <p class="eyebrow">1인 사업자·소규모 팀 대상 · 무료 · 회원가입 없음</p>
     <h1>반복 업무가 매달 가져가는<br class="wide-only"> 인건비를 숫자로 확인합니다</h1>
     <p class="hero-lead">
-      업무 유형과 주당 시간만 입력하면 끝입니다. 월 버려지는 시간, 연간 손실 인건비,
+      업무 유형과 주당 시간만 입력하면 끝입니다. 월 버려지는 시간, 연간 사라지는 시간의 값(기회비용),
       자동화를 넣었을 때 본전을 뽑는 기간을 같은 화면에서 계산합니다.
     </p>
     <ul class="hero-facts">
@@ -109,7 +110,7 @@
             <input class="num-input" type="number" id="hours" name="hours" min="0" max="80" step="0.5" value="8" inputmode="decimal" aria-describedby="hoursNote">
             <span class="unit">시간 / 주</span>
           </div>
-          <input class="range" type="range" id="hoursRange" min="0" max="40" step="0.5" value="8" aria-label="주당 반복 시간 조절">
+          <input class="range" type="range" id="hoursRange" min="0" max="80" step="0.5" value="8" aria-label="주당 반복 시간 조절">
           <p class="field-note" id="hoursNote">주 5일 기준 하루 약 1시간 36분입니다.</p>
         </fieldset>
 
@@ -135,7 +136,7 @@
             <input class="num-input" type="number" id="items" name="items" min="0" max="100000" step="10" value="1200" inputmode="numeric" aria-describedby="itemsNote">
             <span class="unit">건 / 월</span>
           </div>
-          <p class="field-note" id="itemsNote">건당 소요 시간을 계산하는 데만 씁니다.</p>
+          <p class="field-note" id="itemsNote">건당 처리 시간과 건당 아끼는 값을 계산합니다. 대략으로 넣어도 됩니다. 모르면 0으로 두세요.</p>
         </fieldset>
 
         <div class="form-foot">
@@ -148,12 +149,12 @@
 
         <div class="result-head">
           <h3>진단 결과</h3>
-          <p class="result-cond" id="resultCond">주문·송장 처리 · 주 8시간 · 시급 20,000원</p>
+          <p class="result-cond" id="resultCond">주문·송장 처리 · 주 8시간 · 시급 20,000원 · 자동화율 70%</p>
         </div>
 
         <div class="metrics">
           <div class="metric metric-strong">
-            <p class="metric-label">연간 손실 인건비</p>
+            <p class="metric-label">연간 사라지는 시간의 값</p>
             <p class="metric-value"><span id="annualLoss">8,320,000</span><span class="metric-unit">원</span></p>
             <p class="metric-sub" id="annualLossSub">월 693,333원 · 연 416시간</p>
           </div>
@@ -165,18 +166,59 @@
           <div class="metric">
             <p class="metric-label">자동화 우선순위</p>
             <p class="metric-value metric-value-text" id="priority">2순위</p>
-            <p class="metric-sub" id="prioritySub">연 손실 400만~1,200만 원 구간</p>
+            <p class="metric-sub" id="prioritySub">연 손실 500만~1,500만 원 · DELUXE 구간</p>
           </div>
         </div>
 
+        <div class="assumption">
+          <div class="assumption-head">
+            <label class="assumption-label" for="rateRange">자동화율 가정 <output id="rateOut" for="rateRange">70%</output></label>
+            <span class="assumption-hint">50% ~ 90%</span>
+          </div>
+          <input class="range" type="range" id="rateRange" min="50" max="90" step="1" value="70" aria-describedby="rateNote">
+          <p class="field-note" id="rateNote">예외 처리·승인·확인이 필요한 30%는 남는다고 본 기본값입니다. 내 업무가 더 단순하거나 더 복잡하면 직접 바꿔 보세요.</p>
+        </div>
+
+        <div class="scenario" id="scenario">
+          <h4 class="block-title">자동화 전 → 후 <span class="block-title-note" id="rateTag">자동화율 70% 가정</span></h4>
+          <div class="sc-bars">
+            <div class="sc-row">
+              <span class="sc-who">지금</span>
+              <span class="sc-track"><span class="sc-fill"></span></span>
+              <span class="sc-num" id="scBefore">주 8시간</span>
+            </div>
+            <div class="sc-row">
+              <span class="sc-who">자동화 후</span>
+              <span class="sc-track"><span class="sc-fill sc-fill-after" id="scFill"></span></span>
+              <span class="sc-num" id="scAfter">주 2.4시간</span>
+            </div>
+          </div>
+          <ul class="sc-lines">
+            <li id="scTime">지금 주 8시간 → 자동화 후 주 2.4시간. 주 5.6시간, 월 24.3시간(하루 1시간 7분)이 남습니다.</li>
+            <li id="scMoney">3개월 그대로 두면 208만 원이 더 사라집니다. 1년이면 832만 원입니다.</li>
+            <li id="scPayback">자동화율 70%면 월 485,333원이 남습니다. STANDARD 19,000원은 약 1일이면 본전입니다.</li>
+            <li id="scItems">남는 월 24.3시간은 지금 속도(건당 약 1.7분)로 840건을 처리하는 시간과 같습니다.</li>
+          </ul>
+        </div>
+
         <div class="savings">
-          <h4 class="block-title">자동화를 넣으면 <span class="block-title-note">자동화율 70% 가정</span></h4>
+          <h4 class="block-title">절감 <span class="block-title-note">월·연 환산</span></h4>
           <dl class="kv">
             <div><dt>월 절감 시간</dt><dd><span id="savedHours">24.3</span>시간</dd></div>
             <div><dt>월 절감 인건비</dt><dd><span id="savedMonthly">485,333</span>원</dd></div>
             <div><dt>연 절감 인건비</dt><dd class="kv-strong"><span id="savedAnnual">5,824,000</span>원</dd></div>
             <div><dt>건당 소요 시간</dt><dd id="perItem">약 1.7분</dd></div>
           </dl>
+        </div>
+
+        <div class="savings">
+          <h4 class="block-title">건수로 보면 <span class="block-title-note">04번 입력 반영</span></h4>
+          <dl class="kv">
+            <div><dt>건당 처리 시간</dt><dd><span id="perItemBefore">약 1.7분</span> → <span id="perItemAfter">약 0.5분</span></dd></div>            <div><dt>건당 아끼는 값</dt><dd id="perItemSaved">약 404원</dd></div>
+            <div><dt>이번 달 자동화 대상</dt><dd><span id="coveredItems">840</span>건 / <span id="totalItems">1,200</span>건</dd></div>
+            <div><dt>남는 시간(건수 환산)</dt><dd id="extraItems">지금 속도로 840건</dd></div>
+          </dl>
+          <p class="field-note" id="itemsCalcNote">월 1,200건이면 건당 약 1.7분입니다.</p>
         </div>
 
         <div class="payback-block">
@@ -221,11 +263,14 @@
               </tr>
             </tbody>
           </table>
-          <p class="table-note">회수 기간은 위 70% 가정의 월 절감액으로 금액을 나눈 값입니다. 서버·API 실비(월 8,000~40,000원)는 별도입니다.</p>
+          <p class="table-note" id="tableNote">회수 기간은 자동화율 70% 기준 월 절감액으로 금액을 나눈 값입니다. 서버·API 실비(월 8,000~40,000원)는 별도입니다.</p>
           <p class="recommend" id="recommend">이 조건에는 <strong>DELUXE (49,000원)</strong>가 맞습니다.</p>
           <div class="results-cta">
             <p>계산은 추정입니다. 내 데이터로 되는지는 결과 파일로 확인하세요.</p>
-            <a href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=results_inline" target="_blank" rel="noopener">무료 샘플 테스트 신청</a>
+            <div class="results-cta-links">
+              <a class="link-sample" href="sample.html">샘플 결과물 먼저 보기 →</a>
+              <a class="btn btn-outline btn-sm" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=results_order" target="_blank" rel="noopener">크몽에서 19,000원 스타터 의뢰하기</a>
+            </div>
           </div>
         </div>
 
@@ -274,6 +319,8 @@
           <li>업무·파일 형식 확정, 범위에서 뺄 일 합의</li>
           <li>제작·테스트 후 실행 파일과 안내장 납품</li>
         </ol>
+        <p class="rx-side-label">샘플 결과물</p>
+        <p class="rx-side-body"><a class="inline-link" href="sample.html">주문 10건을 실제로 돌린 결과 파일</a>을 먼저 열어 보실 수 있습니다.</p>
       </aside>
     </div>
   </section>
@@ -290,7 +337,7 @@
     <div class="request-grid">
       <div class="panel request-panel">
         <label class="field-label" for="requestText"><span class="field-num">문구</span>크몽 문의창에 붙여 넣을 내용</label>
-        <textarea id="requestText" class="request-text" readonly rows="14" aria-describedby="requestNote"></textarea>
+        <textarea id="requestText" class="request-text" readonly rows="16" aria-describedby="requestNote"></textarea>
         <pre id="requestPrint" class="request-print" aria-hidden="true"></pre>
         <div class="request-actions">
           <button type="button" class="btn btn-primary btn-sm" id="copyBtn">문구 복사</button>
@@ -302,17 +349,22 @@
 
       <div class="cta">
         <h3>결제 전에 결과부터 확인하세요</h3>
-        <p>실제 데이터 5~10건으로 먼저 돌려 결과 파일을 그대로 보여 드립니다. 우리 데이터로도 되는지 확인한 뒤 진행을 정하시면 됩니다.</p>
+        <p>이미 만들어 둔 샘플로 무엇이 나오는지 먼저 보실 수 있습니다. 우리 데이터로도 되는지는 실제 5~10건을 넣어 결과 파일로 확인하시면 됩니다. 샘플 확인은 무료이고, 결제 버튼은 맨 아래에 따로 있습니다.</p>
         <ul class="cta-list">
-          <li>무료 샘플 테스트 — 요청 1회 기준, 결과 파일 그대로</li>
+          <li>무료 샘플 — 실제 데이터 5~10건, 결과 파일 그대로 (요청 1회 기준)</li>
           <li>15분 사전 진단 — 자동화할 1개와 손으로 남길 것 구분</li>
           <li>안 되는 일은 상담 단계에서 먼저 불가라고 말씀드립니다</li>
         </ul>
         <div class="cta-actions">
-          <a class="btn btn-primary" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=free_sample_test" target="_blank" rel="noopener">결제 전 무료 샘플 5~10건 먼저 테스트하기</a>
-          <a class="btn btn-outline" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=product_page" target="_blank" rel="noopener">가격·작업 범위 확인</a>
+          <a class="btn btn-primary" href="sample.html#demo">샘플 결과물 먼저 보기</a>
+          <a class="btn btn-outline" href="sample.html#apply">샘플 신청 방법 보기</a>
         </div>
         <p class="cta-note">19,000원부터 · 작업 기간 2일 · 1회 수정 포함 · 결과물 소유권은 의뢰인에게</p>
+        <div class="cta-buy">
+          <p class="cta-buy-label">이미 결정하셨다면 — 결제는 크몽에서</p>
+          <a class="btn btn-outline btn-sm" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=direct_order" target="_blank" rel="noopener">크몽에서 19,000원 스타터 의뢰하기</a>
+          <a class="btn btn-quiet btn-sm" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=product_page" target="_blank" rel="noopener">가격·작업 범위 확인</a>
+        </div>
       </div>
     </div>
   </section>
@@ -328,10 +380,13 @@
 
     <dl class="method-list">
       <div><dt>월 환산</dt><dd>주당 시간 × 52주 ÷ 12개월. 연간은 주당 시간 × 52주.</dd></div>
-      <div><dt>자동화율 70%</dt><dd>모든 반복 업무가 자동화된다고 보지 않았습니다. 예외 처리·승인·확인이 필요한 30%는 남는다고 보고 계산했습니다.</dd></div>
-      <div><dt>손실 인건비</dt><dd>입력한 시급 × 반복 시간. 4대보험·퇴직금·관리 비용은 넣지 않았으므로 실제 손실은 이보다 큽니다.</dd></div>
+      <div><dt>자동화율 50~90%</dt><dd>기본값은 70%입니다. 모든 반복 업무가 자동화된다고 보지 않고, 예외 처리·승인·확인이 필요한 만큼은 남는다고 봅니다. 위 결과 화면의 슬라이더로 바꾸면 절감액·회수 기간·시나리오가 같이 다시 계산됩니다.</dd></div>
+      <div><dt>건수 기준</dt><dd>건당 처리 시간 = 월 반복 시간 ÷ 월 처리 건수. 건당 아끼는 값 = 건당 시간 × 시급 × 자동화율. 남는 시간이 몇 건 분량인지는 지금 속도(건당 시간)로 나눠 계산합니다.</dd></div>
+      <div><dt>시간의 값(기회비용)</dt><dd>입력한 시급 × 반복 시간. 직원이면 인건비, 1인 사업자면 그 시간에 다른 일을 했을 때의 값(기회비용)입니다. 4대보험·퇴직금·관리 비용은 넣지 않았으므로 실제 손실은 이보다 큽니다.</dd></div>
+      <div><dt>우선순위·권장 패키지</dt><dd>한 표에서 같이 정합니다. 연 손실 1,500만 원 이상이면 1순위·PREMIUM, 500만~1,500만 원이면 2순위·DELUXE, 500만 원 미만이면 3순위·STANDARD입니다.</dd></div>
       <div><dt>상품 금액</dt><dd>크몽 #876076 판매가 기준입니다(2026년 12월). STANDARD 19,000원, DELUXE 49,000원, PREMIUM 490,000원.</dd></div>
       <div><dt>회수 기간</dt><dd>패키지 금액 ÷ 월 절감 인건비로 계산한 개월·일 수. 자동화가 실제로 도입됐다는 전제의 단순 계산입니다.</dd></div>
+      <div><dt>샘플 결과물</dt><dd>가상 주문 10건·운송장 9건으로 실제 처리 규칙(이름 공백 무시, 연락처 뒤 4자리 일치, 실패는 사유와 함께 기록)을 브라우저에서 돌린 결과입니다. 납품되는 프로그램은 같은 규칙의 파이썬 EXE입니다. <a class="inline-link" href="sample.html">샘플 열기</a></dd></div>
       <div><dt>다루지 않는 일</dt><dd>로그인 우회, 캡차·2단계 인증 자동 통과, 사이트 약관이 금지한 수집, 티켓팅·선착순 매크로, 결제·송금 자동화는 제작하지 않습니다.</dd></div>
       <div><dt>개인정보</dt><dd>입력값은 브라우저 저장소에만 남습니다. 서버·분석 도구로 보내지 않습니다.</dd></div>
     </dl>
@@ -347,6 +402,7 @@
         크몽 전문가 ·
         <a href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=footer" target="_blank" rel="noopener">#876076 무인 업무 자동화</a>
       </p>
+      <p class="footer-line"><a href="sample.html">샘플 결과물 보기</a></p>
     </div>
     <p class="footer-fine">이 페이지는 무료 진단 도구입니다. 진단 결과는 입력값을 바탕으로 한 추정이며, 실제 절감액은 업무 구조와 데이터 상태에 따라 달라집니다.</p>
   </div>
@@ -354,10 +410,10 @@
 
 <div class="mobile-bar">
   <div class="mobile-bar-figure">
-    <span class="mb-label">연간 손실 인건비</span>
+    <span class="mb-label">연간 손실(기회비용)</span>
     <span class="mb-value"><span id="mbValue">8,320,000</span>원</span>
   </div>
-  <a class="btn btn-primary btn-sm" href="https://kmong.com/gig/876076?utm_source=auto_roi_diagnostic&amp;utm_medium=web&amp;utm_campaign=mobile_bar" target="_blank" rel="noopener">무료 샘플</a>
+  <a class="btn btn-primary btn-sm" href="sample.html">무료 샘플 보기</a>
 </div>
 
 <script src="app.js"></script>

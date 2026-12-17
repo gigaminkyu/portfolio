@@ -6,12 +6,23 @@
 
   var WEEKS_PER_MONTH = 52 / 12;   // 4.3333주
   var DAYS_PER_MONTH = 365 / 12;
-  var AUTO_RATE = 0.7;             // 보수적 자동화율
+
+  /* 자동화율 가정: 기본 70%, 50~90% 조절 */
+  var RATE_MIN = 50, RATE_MAX = 90, RATE_DEFAULT = 70;
+  var SAMPLE_URL = "sample.html";
+  var KMONG = "https://kmong.com/gig/876076";
 
   var PACKAGES = [
     { id: "standard", name: "STANDARD", price: 19000 },
     { id: "deluxe", name: "DELUXE", price: 49000 },
     { id: "premium", name: "PREMIUM", price: 490000 }
+  ];
+
+  /* 우선순위와 권장 패키지를 한 표에서 같이 정한다(기준 두 벌 금지). */
+  var TIERS = [
+    { min: 15000000, priority: "1순위", pkg: "premium", sub: "연 손실 1,500만 원 이상 · PREMIUM 구간" },
+    { min: 5000000, priority: "2순위", pkg: "deluxe", sub: "연 손실 500만~1,500만 원 · DELUXE 구간" },
+    { min: 0, priority: "3순위", pkg: "standard", sub: "연 손실 500만 원 미만 · STANDARD 구간" }
   ];
 
   var TASKS = {
@@ -67,12 +78,6 @@
     }
   };
 
-  var PRIORITIES = [
-    { min: 12000000, label: "1순위", sub: "연 손실 1,200만 원 이상 구간" },
-    { min: 4000000, label: "2순위", sub: "연 손실 400만~1,200만 원 구간" },
-    { min: 0.0001, label: "3순위", sub: "연 손실 400만 원 미만 구간" }
-  ];
-
   var RECOMMEND_REASON = {
     standard: "먼저 반복 업무 1개를 19,000원에 실제로 자동화해 결과를 확인하는 단계가 맞습니다.",
     deluxe: "핵심 자동화 1개를 매일 자동 실행과 실패 알림까지 붙이는 구성이 손실 규모에 맞습니다.",
@@ -91,8 +96,14 @@
     monthlyHours: $("monthlyHours"), monthlyHoursSub: $("monthlyHoursSub"),
     priority: $("priority"), prioritySub: $("prioritySub"),
     savedHours: $("savedHours"), savedMonthly: $("savedMonthly"), savedAnnual: $("savedAnnual"),
+    rateRange: $("rateRange"), rateOut: $("rateOut"), rateTag: $("rateTag"), rateNote: $("rateNote"),
+    scFill: $("scFill"), scAfter: $("scAfter"), scBefore: $("scBefore"),
+    scTime: $("scTime"), scMoney: $("scMoney"), scPayback: $("scPayback"), scItems: $("scItems"),
+    perItemBefore: $("perItemBefore"), perItemAfter: $("perItemAfter"),
+    perItemSaved: $("perItemSaved"), coveredItems: $("coveredItems"), totalItems: $("totalItems"),
+    extraItems: $("extraItems"), itemsNote: $("itemsCalcNote"),
     perItem: $("perItem"),
-    recommend: $("recommend"),
+    recommend: $("recommend"), tableNote: $("tableNote"),
     rxFirst: $("rxFirst"), rxKeep: $("rxKeep"), rxMethod: $("rxMethod"),
     rxPrepare: $("rxPrepare"), rxRisk: $("rxRisk"), prescriptionDesc: $("prescriptionDesc"),
     requestText: $("requestText"),
@@ -119,12 +130,32 @@
   function setWage(v) {
     var n = Math.min(Math.max(Math.round(v) || 0, 0), WAGE_MAX);
     el.wage.value = n.toLocaleString("ko-KR");
-    el.wageRange.value = Math.min(Math.max(n, 10000), 100000);
+    /* 슬라이더 상한이 입력값보다 작으면 슬라이더가 거짓말을 한다 → 상한을 늘린다 */
+    var max = Math.max(100000, Math.ceil(n / 10000) * 10000);
+    if (Number(el.wageRange.max) !== max) el.wageRange.max = String(max);
+    el.wageRange.value = Math.min(Math.max(n, 10000), max);
     return n;
   }
 
   function won(n) {
     return Math.round(n).toLocaleString("ko-KR");
+  }
+
+  /* 큰 금액은 만 원·억 단위로 (시나리오 문장용) */
+  function wonShort(n) {
+    if (!isFinite(n) || n <= 0) return "0원";
+    if (n >= 100000000) return trimZero((n / 100000000).toFixed(1)) + "억 원";
+    if (n >= 10000) return Math.round(n / 10000).toLocaleString("ko-KR") + "만 원";
+    return won(n) + "원";
+  }
+
+  /* 69만 3,333원처럼 만 단위 + 원 단위를 같이 */
+  function wonWon(n) {
+    if (!isFinite(n) || n <= 0) return "0원";
+    if (n < 10000) return won(n) + "원";
+    var man = Math.floor(n / 10000);
+    var rest = Math.round(n % 10000);
+    return man.toLocaleString("ko-KR") + "만" + (rest ? " " + won(rest) + "원" : " 원");
   }
 
   function hoursText(h) {
@@ -142,11 +173,11 @@
     return hh + "시간 " + mm + "분";
   }
 
-  function perItemText(minutes) {
+  function minuteText(minutes) {
     if (!isFinite(minutes) || minutes <= 0) return "—";
-    if (minutes < 1) return "1분 미만";
-    if (minutes < 90) return "약 " + minutes.toFixed(1) + "분";
-    return "약 " + (minutes / 60).toFixed(1) + "시간";
+    if (minutes < 0.1) return "1분 미만";
+    if (minutes < 90) return "약 " + (Math.round(minutes * 10) / 10).toLocaleString("ko-KR", { maximumFractionDigits: 1 }) + "분";
+    return "약 " + (Math.round((minutes / 60) * 10) / 10).toLocaleString("ko-KR", { maximumFractionDigits: 1 }) + "시간";
   }
 
   function paybackText(days) {
@@ -172,54 +203,71 @@
     return checked ? checked.value : "order";
   }
 
+  function rateValue() {
+    var v = Number(el.rateRange.value);
+    if (!isFinite(v)) return RATE_DEFAULT;
+    return Math.min(Math.max(v, RATE_MIN), RATE_MAX) / 100;
+  }
+
   function state() {
     return {
       task: currentTaskKey(),
       hours: num(el.hours.value),
       wage: num(el.wage.value),
-      items: num(el.items.value)
+      items: num(el.items.value),
+      rate: rateValue()
     };
   }
 
   function compute(s) {
+    var rate = s.rate;
     var monthlyHours = s.hours * WEEKS_PER_MONTH;
     var annualHours = s.hours * 52;
     var monthlyLoss = monthlyHours * s.wage;
     var annualLoss = annualHours * s.wage;
-    var monthlySaved = monthlyLoss * AUTO_RATE;
-    var annualSaved = annualLoss * AUTO_RATE;
+
+    var monthlySavedMinutes = monthlyHours * 60 * rate;
+    var perItemMinutes = s.items > 0 ? (monthlyHours * 60) / s.items : NaN;
+    var perItemAfterMinutes = isFinite(perItemMinutes) ? perItemMinutes * (1 - rate) : NaN;
+
     return {
+      rate: rate,
       monthlyHours: monthlyHours,
       annualHours: annualHours,
       monthlyLoss: monthlyLoss,
       annualLoss: annualLoss,
-      monthlySavedHours: monthlyHours * AUTO_RATE,
-      monthlySaved: monthlySaved,
-      annualSaved: annualSaved,
-      perItemMinutes: s.items > 0 ? (monthlyHours * 60) / s.items : NaN
+      threeMonthLoss: monthlyLoss * 3,
+      monthlySavedHours: monthlyHours * rate,
+      monthAfterHours: monthlyHours * (1 - rate),
+      weekAfterHours: s.hours * (1 - rate),
+      savedWorkdayMinutes: (s.hours * rate / 5) * 60,
+      monthlySavedMinutes: monthlySavedMinutes,
+      perItemMinutes: perItemMinutes,          // 지금 건당 처리 시간
+      perItemAfterMinutes: perItemAfterMinutes, // 자동화 후 건당
+      perItemSavedWon: isFinite(perItemMinutes) ? (perItemMinutes / 60) * s.wage * rate : NaN,
+      coveredItems: s.items * rate,            // 이번 달 자동화 대상 건수
+      extraItems: s.items * rate,              // 남는 시간 = 지금 속도로 이만큼 처리 분량
+      maxItemsSameHours: rate < 1 ? s.items / (1 - rate) : s.items,
+      monthlySaved: monthlyLoss * rate,
+      annualSaved: annualLoss * rate
     };
   }
 
-  function priorityOf(annualLoss) {
-    for (var i = 0; i < PRIORITIES.length; i++) {
-      if (annualLoss >= PRIORITIES[i].min) return PRIORITIES[i];
+  function tierOf(annualLoss) {
+    for (var i = 0; i < TIERS.length; i++) {
+      if (annualLoss >= TIERS[i].min) return TIERS[i];
     }
-    return null;
-  }
-
-  function recommendOf(annualLoss) {
-    if (annualLoss >= 15000000) return "premium";
-    if (annualLoss >= 5000000) return "deluxe";
-    return "standard";
+    return TIERS[TIERS.length - 1];
   }
 
   function render() {
     var s = state();
     var t = currentTask();
     var c = compute(s);
+    var ratePct = Math.round(s.rate * 100);
 
     /* 조건 문구 */
-    el.resultCond.textContent = t.label + " · 주 " + hoursText(s.hours) + "시간 · 시급 " + won(s.wage) + "원";
+    el.resultCond.textContent = t.label + " · 주 " + hoursText(s.hours) + "시간 · 시급 " + won(s.wage) + "원 · 자동화율 " + ratePct + "%";
 
     /* 핵심 수치 */
     el.annualLoss.textContent = won(c.annualLoss);
@@ -232,28 +280,83 @@
       ? "주 5일 기준 하루 약 " + duration((s.hours / 5) * 60) + "입니다."
       : "주당 반복 시간을 입력하면 하루 기준으로도 보여 드립니다.";
 
-    var p = priorityOf(c.annualLoss);
-    el.priority.textContent = p ? p.label : "—";
-    el.prioritySub.textContent = p ? p.sub : "입력값을 넣으면 계산됩니다";
+    var tier = tierOf(c.annualLoss);
+    el.priority.textContent = c.annualLoss > 0 ? tier.priority : "—";
+    el.prioritySub.textContent = c.annualLoss > 0 ? tier.sub : "입력값을 넣으면 계산됩니다";
+
+    /* 자동화율 조절 */
+    el.rateOut.textContent = ratePct + "%";
+    el.rateTag.textContent = "자동화율 " + ratePct + "% 가정";
+    el.rateNote.textContent = ratePct === 70
+      ? "예외 처리·승인·확인이 필요한 30%는 남는다고 본 기본값입니다. 내 업무가 더 단순하거나 더 복잡하면 직접 바꿔 보세요."
+      : "자동화율 " + ratePct + "%로 계산했습니다. 예외 처리·승인·확인이 필요한 " + (100 - ratePct) + "%는 남는다고 본 값입니다.";
+
+    /* 전/후 시나리오 */
+    el.scFill.style.width = (100 - ratePct) + "%";
+    el.scBefore.textContent = "주 " + hoursText(s.hours) + "시간";
+    el.scAfter.textContent = "주 " + hoursText(c.weekAfterHours) + "시간";
+
+    if (s.hours > 0) {
+      el.scTime.innerHTML = "지금 <strong>주 " + hoursText(s.hours) + "시간</strong> → 자동화 후 <strong>주 " +
+        hoursText(c.weekAfterHours) + "시간</strong>. 주 " + hoursText(s.hours * s.rate) + "시간, 월 " +
+        hoursText(c.monthlySavedHours) + "시간(하루 " + duration(c.savedWorkdayMinutes) + ")이 남습니다.";
+      el.scMoney.innerHTML = "3개월 그대로 두면 <strong>" + wonShort(c.threeMonthLoss) + "</strong>이 더 사라집니다. 1년이면 " +
+        wonShort(c.annualLoss) + "입니다.";
+    } else {
+      el.scTime.textContent = "주당 반복 시간을 넣으면 지금과 자동화 후를 나란히 계산합니다.";
+      el.scMoney.textContent = "주당 반복 시간을 넣으면 3개월·1년 손실도 같이 나옵니다.";
+    }
+
+    var std = PACKAGES[0];
+    if (c.monthlySaved > 0) {
+      el.scPayback.innerHTML = "자동화율 " + ratePct + "%면 월 " + won(c.monthlySaved) + "원이 남습니다. " +
+        std.name + " " + won(std.price) + "원은 <strong>" + paybackText((std.price / c.monthlySaved) * DAYS_PER_MONTH) + "</strong>이면 본전입니다.";
+    } else {
+      el.scPayback.textContent = "금액이 0이라 회수 기간을 계산할 수 없습니다.";
+    }
+
+    if (isFinite(c.perItemMinutes)) {
+      el.scItems.innerHTML = "남는 월 " + hoursText(c.monthlySavedHours) + "시간은 지금 속도(건당 " +
+        minuteText(c.perItemMinutes) + ")로 <strong>" + won(c.extraItems) + "건</strong>을 처리하는 시간과 같습니다.";
+    } else {
+      el.scItems.textContent = "월 처리 건수를 넣으면 남는 시간이 몇 건 분량인지도 보여 드립니다.";
+    }
 
     /* 절감 */
     el.savedHours.textContent = hoursText(c.monthlySavedHours);
     el.savedMonthly.textContent = won(c.monthlySaved);
     el.savedAnnual.textContent = won(c.annualSaved);
-    el.perItem.textContent = perItemText(c.perItemMinutes);
+    el.perItem.textContent = minuteText(c.perItemMinutes);
+
+    /* 건수 기준 */
+    el.perItemBefore.textContent = minuteText(c.perItemMinutes);
+    el.perItemAfter.textContent = minuteText(c.perItemAfterMinutes);
+    el.perItemSaved.textContent = isFinite(c.perItemSavedWon) ? "약 " + won(c.perItemSavedWon) + "원" : "—";
+    el.coveredItems.textContent = isFinite(c.coveredItems) ? won(c.coveredItems) : "—";
+    el.totalItems.textContent = s.items > 0 ? won(s.items) : "0";
+    el.extraItems.textContent = isFinite(c.extraItems) ? "지금 속도로 " + won(c.extraItems) + "건" : "—";
+    el.itemsNote.textContent = s.items > 0
+      ? "월 " + won(s.items) + "건이면 건당 " + minuteText(c.perItemMinutes) + "입니다. 같은 시간을 그대로 쓰면 월 " +
+        won(c.maxItemsSameHours) + "건까지 처리할 수 있습니다(자동화율 " + ratePct + "% 기준)."
+      : "월 처리 건수를 넣으면 건당 처리 시간과 건당 아끼는 값이 계산됩니다. 모르면 대략으로 넣어도 됩니다.";
 
     /* 회수 기간 */
-    var rec = c.annualLoss > 0 ? recommendOf(c.annualLoss) : null;
+    var rec = c.annualLoss > 0 ? tier.pkg : null;
+    var negative = null;
     PACKAGES.forEach(function (pkg) {
       var pb = $("pb-" + pkg.id);
       var net = $("net-" + pkg.id);
       var row = document.querySelector('.payback tr[data-pkg="' + pkg.id + '"]');
       if (c.monthlySaved > 0) {
         pb.textContent = paybackText((pkg.price / c.monthlySaved) * DAYS_PER_MONTH);
-        net.textContent = won(c.annualSaved - pkg.price) + "원";
+        var netValue = c.annualSaved - pkg.price;
+        net.textContent = won(netValue) + "원";
+        net.setAttribute("data-negative", netValue < 0 ? "true" : "false");
+        if (netValue < 0) negative = pkg.name;
       } else {
         pb.textContent = "—";
         net.textContent = "—";
+        net.setAttribute("data-negative", "false");
       }
       row.setAttribute("data-recommended", rec === pkg.id ? "true" : "false");
     });
@@ -261,10 +364,14 @@
     if (rec) {
       var pk = PACKAGES.filter(function (x) { return x.id === rec; })[0];
       el.recommend.innerHTML = "이 조건에는 <strong>" + pk.name + " (" + won(pk.price) + "원)</strong>가 맞습니다. " +
-        RECOMMEND_REASON[rec];
+        RECOMMEND_REASON[rec] + " <span class='recommend-basis'>우선순위(" + tier.priority +
+        ")도 같은 표에서 정해진 값입니다.</span>";
     } else {
       el.recommend.textContent = "주당 반복 시간이 0이라 회수 기간을 계산할 수 없습니다. 시간을 넣으면 패키지별 회수 기간이 나옵니다.";
     }
+
+    el.tableNote.textContent = "회수 기간은 자동화율 " + ratePct + "% 기준 월 절감액으로 금액을 나눈 값입니다. 서버·API 실비(월 8,000~40,000원)는 별도입니다." +
+      (negative ? " " + negative + "은 1년 안에 본전을 못 넘습니다(표의 음수). 이 규모에서는 STANDARD부터 시작하는 편이 낫습니다." : "");
 
     /* 처방 */
     el.rxFirst.textContent = t.first;
@@ -287,19 +394,22 @@
 
   function requestText(t, s, c, rec) {
     var pk = PACKAGES.filter(function (x) { return x.id === rec; })[0] || PACKAGES[0];
+    var ratePct = Math.round(s.rate * 100);
     var lines = [
       "안녕하세요. 업무 자동화 진단기에서 계산해 보고 문의드립니다.",
       "",
       "- 업무: " + t.cond,
       "- 주당 반복 시간: " + hoursText(s.hours) + "시간 (월 " + hoursText(c.monthlyHours) + "시간)",
-      "- 월 처리 건수: " + won(s.items) + "건",
+      "- 월 처리 건수: " + won(s.items) + "건 (건당 " + minuteText(c.perItemMinutes) + ")",
       "- 시간당 인건비: " + won(s.wage) + "원",
-      "- 계산된 연간 손실 인건비: " + won(c.annualLoss) + "원",
+      "- 계산된 연간 손실(기회비용): " + won(c.annualLoss) + "원",
+      "- 자동화율 가정: " + ratePct + "% → 월 " + hoursText(c.monthlySavedHours) + "시간 확보 예상",
       "",
       "하고 싶은 일: " + t.first,
       "권장 패키지: " + pk.name + " (" + won(pk.price) + "원)",
       "",
       "결제 전에 실제 데이터 5~10건으로 무료 샘플 테스트를 먼저 받을 수 있을까요? 결과 파일을 보고 진행을 정하고 싶습니다.",
+      "(샘플 결과물은 gigaminkyu.github.io/portfolio/auto-roi/sample.html 에서 먼저 봤습니다.)",
       "",
       "지금 쓰는 프로그램·파일 형식: (여기에 적어 주세요)",
       "가능한 일정: (여기에 적어 주세요)"
@@ -309,7 +419,8 @@
 
   /* ---------------- 상태 저장 ---------------- */
 
-  var KEY = "autoRoiState.v1";
+  var KEY = "autoRoiState.v2";
+  var OLD_KEY = "autoRoiState.v1";
 
   function saveState(s) {
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
@@ -317,19 +428,23 @@
 
   function loadState() {
     var params = new URLSearchParams(location.search);
-    if (params.has("t") || params.has("h") || params.has("w") || params.has("i")) {
+    if (params.has("t") || params.has("h") || params.has("w") || params.has("i") || params.has("r")) {
       return {
         task: TASKS[params.get("t")] ? params.get("t") : "order",
         hours: params.has("h") ? num(params.get("h")) : TASKS.order.hours,
         wage: params.has("w") ? num(params.get("w")) : TASKS.order.wage,
-        items: params.has("i") ? num(params.get("i")) : TASKS.order.items
+        items: params.has("i") ? num(params.get("i")) : TASKS.order.items,
+        ratePct: params.has("r") ? num(params.get("r")) : RATE_DEFAULT
       };
     }
     try {
-      var raw = localStorage.getItem(KEY);
+      var raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
       if (raw) {
         var v = JSON.parse(raw);
-        if (v && TASKS[v.task]) return v;
+        if (v && TASKS[v.task]) {
+          v.ratePct = v.rate ? v.rate * 100 : RATE_DEFAULT;
+          return v;
+        }
       }
     } catch (e) {}
     return null;
@@ -340,7 +455,7 @@
     if (!history.replaceState) return;
     clearTimeout(urlTimer);
     urlTimer = setTimeout(function () {
-      var q = "?t=" + s.task + "&h=" + s.hours + "&w=" + s.wage + "&i=" + s.items;
+      var q = "?t=" + s.task + "&h=" + s.hours + "&w=" + s.wage + "&i=" + s.items + "&r=" + Math.round(s.rate * 100);
       history.replaceState(null, "", location.pathname + q);
     }, 450);
   }
@@ -353,7 +468,7 @@
     input.checked = true;
     var t = TASKS[key];
     el.hours.value = t.hours;
-    el.hoursRange.value = Math.min(t.hours, 40);
+    el.hoursRange.value = Math.min(t.hours, 80);
     setWage(t.wage);
     el.items.value = t.items;
   }
@@ -367,7 +482,7 @@
   }
 
   el.hours.addEventListener("input", function () {
-    el.hoursRange.value = Math.min(num(el.hours.value), 40);
+    el.hoursRange.value = Math.min(num(el.hours.value), 80);
     render();
   });
   el.hours.addEventListener("blur", function () {
@@ -379,8 +494,7 @@
     render();
   });
   el.wage.addEventListener("input", function () {
-    var v = readWageInput();
-    el.wageRange.value = Math.min(Math.max(v, 10000), 100000);
+    readWageInput();
     render();
   });
   el.wage.addEventListener("blur", function () {
@@ -396,13 +510,14 @@
     el.items.value = clampNumber(el.items);
     render();
   });
+  el.rateRange.addEventListener("input", render);
 
   el.form.querySelectorAll('input[name="task"]').forEach(function (input) {
     input.addEventListener("change", function () {
       if (!input.checked) return;
       var t = TASKS[input.value];
       el.hours.value = t.hours;
-      el.hoursRange.value = Math.min(t.hours, 40);
+      el.hoursRange.value = Math.min(t.hours, 80);
       setWage(t.wage);
       el.items.value = t.items;
       render();
@@ -418,6 +533,7 @@
 
   el.resetBtn.addEventListener("click", function () {
     setTask("order");
+    el.rateRange.value = RATE_DEFAULT;
     render();
   });
 
@@ -456,7 +572,8 @@
 
   el.linkBtn.addEventListener("click", function () {
     var s = state();
-    var url = location.origin + location.pathname + "?t=" + s.task + "&h=" + s.hours + "&w=" + s.wage + "&i=" + s.items;
+    var url = location.origin + location.pathname + "?t=" + s.task + "&h=" + s.hours + "&w=" + s.wage +
+      "&i=" + s.items + "&r=" + Math.round(s.rate * 100);
     history.replaceState(null, "", url);
     copyText(url, el.linkBtn, "링크 복사됨");
   });
@@ -483,10 +600,13 @@
     setTask(restored.task || "order");
     if (typeof restored.hours === "number") {
       el.hours.value = restored.hours;
-      el.hoursRange.value = Math.min(restored.hours, 40);
+      el.hoursRange.value = Math.min(restored.hours, 80);
     }
     if (typeof restored.wage === "number") setWage(restored.wage);
     if (typeof restored.items === "number") el.items.value = restored.items;
+    if (typeof restored.ratePct === "number") {
+      el.rateRange.value = Math.min(Math.max(restored.ratePct, RATE_MIN), RATE_MAX);
+    }
   }
   setWage(num(el.wage.value));
   render();
