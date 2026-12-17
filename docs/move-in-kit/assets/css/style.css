@@ -1940,6 +1940,17 @@ a.partner-cta:hover {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.foot-hub {
+  margin-top: 4px;
+}
+.foot-hub a {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.foot-hub a:hover {
+  color: var(--teal);
+}
 
 /* ---------- 모바일 하단 고정 총액 바 ---------- */
 .mobile-bar {
