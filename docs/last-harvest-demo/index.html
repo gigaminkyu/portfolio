@@ -3,7 +3,8 @@
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
-		<title>Last Harvest — Godot 4 Scarcity Survival Kit</title>
+		<title>Last Harvest — Godot 4 Weather &amp; Scarcity Survival Kit · Free Browser Demo</title>
+		<meta name="description" content="Play the free 7-day browser demo of Last Harvest, the Godot 4.3 weather &amp; scarcity survival kit (v1.2). Free Lite kit (MIT) and full kit ($14.99).">
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -79,8 +80,48 @@ body {
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
 
+		<style id="pf-hud-style">
+#pfbar{position:fixed;left:0;right:0;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:rgba(15,17,11,.94);border-bottom:1px solid #3a3a30;color:#e9e5d8;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;letter-spacing:.02em;box-sizing:border-box}
+#pfbar a{color:inherit;text-decoration:none;white-space:nowrap}
+#pfbar .pf-home{font:500 10.5px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#c8bfa8;padding:6px 0}
+#pfbar .pf-title{font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Liberation Serif","Times New Roman",serif;font-size:15px;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+#pfbar .pf-title small{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;font-size:10px;font-weight:600;letter-spacing:.08em;color:#c8bfa8;margin-left:6px}
+#pfbar nav{display:flex;gap:6px}
+#pfbar nav a{border:1px solid #e9e5d8;padding:7px 9px;font:600 10.5px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;letter-spacing:.07em;text-transform:uppercase}
+#pfbar nav a.pf-buy{background:#e9e5d8;color:#14140f;border-color:#e9e5d8}
+#pfbar a:active{opacity:.75}
+#pfintro,#pfcta{display:none}
+@media (orientation:portrait){
+  #pfbar .pf-title{display:none}
+  #pfintro{display:block;position:fixed;left:18px;right:18px;top:56px;z-index:5;text-align:center;color:#e9e5d8;pointer-events:none}
+  #pfintro .pf-kicker{margin:0;font:600 10px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#c8bfa8}
+  #pfintro .pf-h{margin:7px 0 0;font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Liberation Serif","Times New Roman",serif;font-size:23px;font-weight:600;line-height:1.15;letter-spacing:-.01em}
+  #pfintro .pf-sub{margin:8px 0 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;font-size:12.5px;line-height:1.45;font-weight:400;color:#b9b6a6}
+  #pfcta{display:flex;flex-direction:column;gap:9px;position:fixed;left:18px;right:18px;bottom:calc(22px + env(safe-area-inset-bottom));z-index:20}
+  #pfcta a{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;text-decoration:none;font:700 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;letter-spacing:.09em;text-transform:uppercase;border:1px solid #e9e5d8;color:#e9e5d8;background:rgba(15,17,11,.92);box-sizing:border-box}
+  #pfcta a.pf-buy{background:#e9e5d8;color:#14140f}
+  #pfcta a:active{opacity:.8}
+}
+		</style>
 	</head>
 	<body>
+		<header id="pfbar">
+			<a class="pf-home" href="https://gigaminkyu.github.io/portfolio/pennyforge/">← PennyForge</a>
+			<span class="pf-title">Last Harvest<small>v1.2 · FREE DEMO</small></span>
+			<nav aria-label="Get Last Harvest">
+				<a href="https://gingko-assets.itch.io/last-harvest-lite" target="_blank" rel="noopener">Free Lite <span aria-hidden="true">↗</span></a>
+				<a class="pf-buy" href="https://gingko-assets.itch.io/last-harvest-godot4-kit" target="_blank" rel="noopener">Kit $14.99 <span aria-hidden="true">↗</span></a>
+			</nav>
+		</header>
+		<div id="pfintro" aria-hidden="true">
+			<p class="pf-kicker">Godot 4.3 · weather &amp; scarcity kit · v1.2</p>
+			<p class="pf-h">Last Harvest — free 7-day demo</p>
+			<p class="pf-sub">Rotate your phone for a full-screen valley.</p>
+		</div>
+		<div id="pfcta">
+			<a class="pf-buy" href="https://gingko-assets.itch.io/last-harvest-godot4-kit" target="_blank" rel="noopener">Get the full kit — $14.99 <span aria-hidden="true">↗</span></a>
+			<a href="https://gingko-assets.itch.io/last-harvest-lite" target="_blank" rel="noopener">Free Lite kit (MIT) <span aria-hidden="true">↗</span></a>
+		</div>
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
 		</canvas>
