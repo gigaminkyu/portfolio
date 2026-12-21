@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Google Sheets templates for estimates, quotes and change orders — SheetSeal</title>
+<meta name="description" content="Free, no sign-up Excel/Google Sheets templates laid out for SheetSeal: estimate, change order, work order, proposal and photo shoot booking. Download the CSV and import it into Google Sheets.">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/templates.html">
+<meta name="theme-color" content="#f7f5ef">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SheetSeal">
+<meta property="og:title" content="Free Google Sheets templates for estimates, quotes and change orders — SheetSeal">
+<meta property="og:description" content="Free, no sign-up Excel/Google Sheets templates laid out for SheetSeal: estimate, change order, work order, proposal and photo shoot booking. Download the CSV and import it into Google Sheets.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/templates.html">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SheetSeal — a signed estimate with an APPROVED stamp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/logo-128.png" type="image/png">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="nav">
+  <div class="nav-in">
+    <a class="wordmark" href="index.html">Sheet<span>Seal</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="index.html#how" class="hide-m">How it works</a>
+      <a href="index.html#pricing">Pricing</a>
+      <a href="templates.html">Free templates</a>
+      <a href="index.html#faq">FAQ</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap legal" style="padding-top:44px">
+  <a class="back-home" href="index.html">← Back to SheetSeal</a>
+  <h1>Free sheet templates, built for signing</h1>
+  <p class="updated">No email, no sign-up. Download a CSV, import it into Google Sheets, and it already matches the columns SheetSeal reads.</p>
+
+  <p>These five templates cover the paperwork a small service business sends every week. Each one is a single sheet with one header row and one example job so you can see exactly what goes where. Replace the example with your own row, keep the headers, and the SheetSeal add-on will recognise the columns.</p>
+
+  <table>
+    <tr><th>Template</th><th>Use it for</th><th>Columns it sets up</th><th>Download</th></tr>
+    <tr>
+      <td><strong>Estimate / Quote</strong></td>
+      <td>A priced quote with tax, deposit and balance due</td>
+      <td>Doc Type, Doc No, Date, Valid Until, Customer, Customer Email, Customer Phone, Customer Address, Job Title, Job Address, Scope, Items, Tax Rate, Deposit %, Terms, Notes</td>
+      <td><a href="templates/sheetseal-estimate-template.csv" download>CSV ↓</a></td>
+    </tr>
+    <tr>
+      <td><strong>Change Order</strong></td>
+      <td>Extra work the customer approves mid-job</td>
+      <td>…plus Original Contract, Prior Change Orders, Days Added, Reason</td>
+      <td><a href="templates/sheetseal-change-order-template.csv" download>CSV ↓</a></td>
+    </tr>
+    <tr>
+      <td><strong>Work Order</strong></td>
+      <td>The crew’s task list for one job, with materials</td>
+      <td>…plus Scheduled date, Crew lead, Items (tasks)</td>
+      <td><a href="templates/sheetseal-work-order-template.csv" download>CSV ↓</a></td>
+    </tr>
+    <tr>
+      <td><strong>Proposal</strong></td>
+      <td>A scope-led proposal with one investment figure</td>
+      <td>Scope, Deliverables, Items (optional breakdown), Terms</td>
+      <td><a href="templates/sheetseal-proposal-template.csv" download>CSV ↓</a></td>
+    </tr>
+    <tr>
+      <td><strong>Photo / Video Shoot Booking</strong></td>
+      <td>Session date, package, deliverables and retainer</td>
+      <td>…plus Shoot Date, Start Time, Location, Package, Deliverables</td>
+      <td><a href="templates/sheetseal-shoot-booking-template.csv" download>CSV ↓</a></td>
+    </tr>
+  </table>
+
+  <h2>How the Items column works</h2>
+  <p>Put one line item per line inside the <span class="mono">Items</span> cell, with four parts separated by a vertical bar:</p>
+  <p class="mono" style="display:block;background:#f1eee5;padding:12px 14px;border-left:3px solid var(--rule-strong)">Demo old tub, tile and vanity | 10 | hr | 55.00</p>
+  <p>That is <em>description | quantity | unit | unit price</em>. SheetSeal multiplies quantity by unit price, adds the lines up, applies the tax rate, and works out the deposit and the balance on completion. For a credit line in a change order, put a minus sign in front of the unit price.</p>
+
+  <h2>Import into Google Sheets</h2>
+  <ol style="font-size:15px;color:var(--ink-2);line-height:1.75">
+    <li>Open <span class="mono">sheets.new</span> to create a blank spreadsheet.</li>
+    <li>Choose <strong>File → Import → Upload</strong> and pick the CSV you downloaded. Choose “Replace spreadsheet”.</li>
+    <li>Rename the tab to <span class="mono">Jobs</span>. Your example row is already in row 2.</li>
+    <li>Install the SheetSeal add-on (Extensions → Add-ons → Get add-ons), open the SheetSeal sidebar, and select the row you want to send.</li>
+  </ol>
+
+  <h2>What SheetSeal writes back</h2>
+  <p>After you send a document, the add-on fills four columns next to your data: <span class="mono">Status</span> (Sent → Viewed → Signed), <span class="mono">Sign Link</span>, <span class="mono">Signed PDF</span>, and <span class="mono">Signed At</span>. Press <strong>Refresh status</strong> in the sidebar to update the selected row, or the whole visible range.</p>
+
+  <div class="note">Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</div>
+</main>
+<footer class="site">
+  <div class="foot-in">
+    <div><a class="wordmark" href="index.html">Sheet<span style="color:#c25b52">Seal</span></a><p>Quotes, estimates and change orders from Google Sheets, signed on the customer’s phone and filed as a record.</p></div>
+    <div><h4>Product</h4><a href="index.html#how">How it works</a><a href="index.html#pricing">Pricing</a><a href="templates.html">Free templates</a></div>
+    <div><h4>Legal</h4><a href="terms.html">Terms of Service</a><a href="refund.html">Refund Policy</a><a href="privacy.html">Privacy Policy</a></div>
+    <div><h4>Contact</h4><a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a></div>
+  </div>
+  <div class="foot-legal"><span>© 2026 SheetSeal.</span><span>Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</span></div>
+</footer>
+</body>
+</html>

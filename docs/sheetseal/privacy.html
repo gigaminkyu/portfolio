@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — SheetSeal</title>
+<meta name="description" content="SheetSeal Privacy Policy: what data the Google Sheets add-on reads, how customer signature records are stored, who processes data, and how to delete it.">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/privacy.html">
+<meta name="theme-color" content="#f7f5ef">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SheetSeal">
+<meta property="og:title" content="Privacy Policy — SheetSeal">
+<meta property="og:description" content="SheetSeal Privacy Policy: what data the Google Sheets add-on reads, how customer signature records are stored, who processes data, and how to delete it.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/privacy.html">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SheetSeal — a signed estimate with an APPROVED stamp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/logo-128.png" type="image/png">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<header class="nav">
+  <div class="nav-in">
+    <a class="wordmark" href="index.html">Sheet<span>Seal</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="index.html#how" class="hide-m">How it works</a>
+      <a href="index.html#pricing">Pricing</a>
+      <a href="templates.html" class="hide-m">Free templates</a>
+      <a href="index.html#faq">FAQ</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap legal">
+  <a class="back-home" href="index.html">← Back to SheetSeal</a>
+  <h1>Privacy Policy</h1>
+  <p class="updated">Last updated: December 21, 2026</p>
+
+  <p>SheetSeal is a Google Sheets add-on and web service that turns a row in your spreadsheet into a document and collects a customer’s electronic signature on it. This policy explains what information we handle, why, where it goes, how long it stays, and how you can have it removed. It applies to <a href="https://gigaminkyu.github.io/portfolio/sheetseal/">https://gigaminkyu.github.io/portfolio/sheetseal/</a>, the SheetSeal add-on for Google Sheets, and the signing and document pages we host.</p>
+
+  <h2>1. Two kinds of users</h2>
+  <ul>
+    <li><strong>You, the sender</strong> — the business or professional who installs the add-on, keeps the spreadsheet, and sends documents for signature.</li>
+    <li><strong>Your customer, the signer</strong> — the person who opens the signing link, reads the document and signs it.</li>
+  </ul>
+  <p>For the information in your spreadsheet and the documents you send, you are the controller and we act as your processor. For your account and for operating the service (billing, security, support), we act as an independent controller.</p>
+
+  <h2>2. What we read from your Google account</h2>
+  <table>
+    <tr><th>Scope</th><th>What it allows</th></tr>
+    <tr><td class="mono">spreadsheets.currentonly</td><td>Read and write only the spreadsheet the add-on is open in — the narrowest Sheets permission Google offers. We never receive access to your Drive or to other spreadsheets.</td></tr>
+    <tr><td class="mono">script.container.ui</td><td>Display the SheetSeal sidebar inside Google Sheets.</td></tr>
+    <tr><td class="mono">script.external_request</td><td>Send the selected row’s fields to our API and fetch signing status back. Outgoing calls are limited to our API host.</td></tr>
+    <tr><td class="mono">userinfo.email</td><td>See your primary Google account email address, so we can match your workspace and subscription.</td></tr>
+  </table>
+  <p><strong>What we do not read:</strong> when you press “Send for signature” on a row, the add-on transfers only the document fields shown in the sidebar — document type and number, dates, your company block, the customer’s name, address and email, the job details, the line items, tax and deposit rates, and the terms text. Other rows and columns of your sheet are never uploaded, and we do not read any other Google file.</p>
+
+  <h2>3. Google user data — Limited Use</h2>
+  <ul>
+    <li>We use Google user data only to provide and improve the features visible in the add-on: building your document, collecting the signature, writing the status and signed PDF link back to the row you selected, and showing your plan usage.</li>
+    <li>We do not sell Google user data. We do not use or transfer it for advertising, profiling, or any purpose unrelated to SheetSeal. We do not allow humans to read it except where necessary for security or to comply with the law, or with your explicit consent for support.</li>
+    <li>Our use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including its Limited Use requirements.</li>
+  </ul>
+
+  <h2>4. What we store when a document is created and signed</h2>
+  <table>
+    <tr><th>Data</th><th>Purpose</th></tr>
+    <tr><td>Document snapshot: type, number, dates, company block, customer name/address/email/phone, job details, line items, totals, terms</td><td>To render the document and the signed PDF, and to compute the SHA-256 document fingerprint.</td></tr>
+    <tr><td>Signer name, email (if given), hand-drawn signature image, typed name</td><td>To apply and attribute the signature, to show it on the signed PDF and certificate, and to email the signer their copy.</td></tr>
+    <tr><td>IP address, device / browser details, time zone, UTC timestamps, consent record, audit trail</td><td>To record the electronic signature evidence on the certificate page and to protect against abuse.</td></tr>
+    <tr><td>Workspace info: Google account email, plan, API key, monthly document count</td><td>To operate your account, enforce plan limits, bill subscriptions and provide support.</td></tr>
+  </table>
+  <p>Signers do not need an account. Their signing page sets no advertising cookies. We do not show ads and we do not track visitors across websites.</p>
+
+  <h2>5. Where data goes — service providers</h2>
+  <ul>
+    <li><strong>Hosting and storage:</strong> our application server and database (Cloudflare Workers, D1 and R2 in the deployed service; a local server during staging), which store the document snapshot, signature image and signed PDF.</li>
+    <li><strong>Google Workspace:</strong> your spreadsheet stays in your Google account; the add-on reads and writes it only when you act in the sidebar.</li>
+    <li><strong>Email delivery (Resend or the sender’s Gmail):</strong> sends the signed copy to the signer and to you.</li>
+    <li><strong>Paddle (Paddle.com Market Ltd), our merchant of record:</strong> handles checkout, invoices and sales tax. Paddle receives your billing name, email, address and payment details; we never see your card number.</li>
+    <li><strong>OpenAI or other processors:</strong> not used. SheetSeal does not send your documents to any AI service.</li>
+  </ul>
+  <p>We do not sell or rent personal information. We disclose it only to the processors above, or where the law requires it.</p>
+
+  <h2>6. International transfers</h2>
+  <p>We are based in the Republic of Korea and use providers located in the United States and the European Union. Information may be processed outside your country. Where required, our providers rely on standard contractual clauses or equivalent safeguards.</p>
+
+  <h2>7. How long we keep it</h2>
+  <ul>
+    <li><strong>Unsigned documents:</strong> deleted or made inactive when the signing link expires (30 days after creation by default) or when withdrawn; the record is kept for 12 months for audit, then deleted.</li>
+    <li><strong>Signed documents and certificates:</strong> kept while your subscription is active and for up to 7 years after the document was signed, so both parties can retrieve the evidence. You may ask us to delete a document sooner.</li>
+    <li><strong>Account data:</strong> kept while your workspace exists, and up to 12 months after closure for billing and tax records.</li>
+  </ul>
+
+  <h2>8. Your rights</h2>
+  <p>You may ask for a copy of your data, a correction, or deletion; you may object to our processing or ask us to restrict it. Signers may ask the sender or us for a copy of the signed document or for deletion of their signature record. Email <a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a> and we will respond within 30 days. You also have the right to complain to your data-protection authority (in Korea, the Personal Information Protection Commission).</p>
+
+  <h2>9. Security</h2>
+  <ul>
+    <li>Signing links use random, unguessable tokens and can be withdrawn at any time; a signed document cannot be signed again.</li>
+    <li>Traffic to our service is encrypted in transit (HTTPS). Signed records are stored with a SHA-256 digest of the document content and of the signature image so tampering can be detected.</li>
+    <li>No system is perfectly secure. If we become aware of a breach affecting your data, we will notify you and the competent authority as required by law.</li>
+  </ul>
+
+  <h2>10. Children</h2>
+  <p>SheetSeal is a business tool and is not directed to children under 16. We do not knowingly collect personal information from children.</p>
+
+  <h2>11. Changes to this policy</h2>
+  <p>We will post any change on this page and update the date at the top. Material changes will be notified to paid subscribers by email at least 14 days before they take effect.</p>
+
+  <h2>12. Contact</h2>
+  <p>SheetSeal · Privacy inquiries: <a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a> · <a href="https://gigaminkyu.github.io/portfolio/sheetseal/">https://gigaminkyu.github.io/portfolio/sheetseal/</a></p>
+  <p>Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</p>
+</main>
+<footer class="site">
+  <div class="foot-in">
+    <div><a class="wordmark" href="index.html">Sheet<span style="color:#c25b52">Seal</span></a><p>Quotes, estimates and change orders from Google Sheets, signed on the customer’s phone and filed as a record.</p></div>
+    <div><h4>Product</h4><a href="index.html#how">How it works</a><a href="index.html#pricing">Pricing</a><a href="templates.html">Free templates</a></div>
+    <div><h4>Legal</h4><a href="terms.html">Terms of Service</a><a href="refund.html">Refund Policy</a><a href="privacy.html">Privacy Policy</a></div>
+    <div><h4>Contact</h4><a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a></div>
+  </div>
+  <div class="foot-legal"><span>© 2026 SheetSeal.</span><span>Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</span></div>
+</footer>
+</body>
+</html>

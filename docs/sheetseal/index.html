@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SheetSeal — Google Sheets quotes and estimates, signed on the customer's phone</title>
+<meta name="description" content="Pick a row in Google Sheets. SheetSeal turns it into a letter-size estimate or change order, sends the customer one link to sign, and files the signed PDF — with timestamp, IP address and SHA-256 record — back into the row.">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/">
+<meta name="theme-color" content="#f7f5ef">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SheetSeal">
+<meta property="og:title" content="SheetSeal — Google Sheets quotes and estimates, signed on the customer's phone">
+<meta property="og:description" content="Pick a row in Google Sheets. SheetSeal turns it into a letter-size estimate or change order, sends the customer one link to sign, and files the signed PDF — with timestamp, IP address and SHA-256 record — back into the row.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SheetSeal — a signed estimate with an APPROVED stamp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/img/logo-128.png" type="image/png">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="wordmark" href="index.html">Sheet<span>Seal</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#how" class="hide-m">How it works</a>
+      <a href="#proof" class="hide-m">The record</a>
+      <a href="templates.html" class="hide-m">Free templates</a>
+      <a href="#pricing">Pricing</a>
+      <a class="nav-cta" href="#pricing">Get SheetSeal</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Google Sheets add-on · Quotes · Change orders · Signatures</p>
+        <h1>Your sheet is the paperwork. SheetSeal is the signature.</h1>
+        <p class="lede">Select a row in Google Sheets. SheetSeal lays it out as a letter-size estimate, quote or change order, sends your customer one link to sign on their phone, and files the signed PDF — with the time, IP address and document fingerprint — back into the row. No account for the customer, no per-document fee.</p>
+        <div class="hero-cta">
+          <a class="btn btn-ink" href="#pricing">Get SheetSeal — $19/mo</a>
+          <a class="btn-text" href="#how">See the whole flow</a>
+        </div>
+        <p class="fine">Free plan: 3 documents a month, watermarked. Works with any Google account in the spreadsheet you already keep.</p>
+      </div>
+
+      <div class="paper-stage" aria-label="Sample signed estimate document">
+        <div class="paper">
+          <div class="paper-head">
+            <div>
+              <div class="paper-co">Brightside Painting &amp; Remodeling</div>
+              <div class="paper-co-meta">1520 Lakeview Rd, Madison, WI 53704<br>608-555-0193 · quotes@brightsideremodel.com<br>WI Contractor Lic. DC-109-4421</div>
+            </div>
+            <div class="paper-id">
+              <div class="t">ESTIMATE</div>
+              <div class="m">No. EST-2026-014<br>Dec 21, 2026 · Valid until Jan 20, 2027</div>
+            </div>
+          </div>
+          <hr>
+          <div class="paper-parties">
+            <div>
+              <div class="pl">Prepared for</div>
+              <div class="pn">Karen &amp; Mike Sullivan</div>
+              <div class="pm">418 Birch St, Madison, WI 53711<br>ksullivan@email.com · (608) 555-0127</div>
+            </div>
+            <div>
+              <div class="pl">Job site</div>
+              <div class="pn">Hall bathroom remodel</div>
+              <div class="pm">418 Birch St, Madison, WI 53711</div>
+            </div>
+          </div>
+          <table class="items">
+            <thead><tr><th>Description</th><th class="n">Qty</th><th class="c-unit">Unit</th><th class="n c-price">Unit price</th><th class="n">Amount</th></tr></thead>
+            <tbody>
+              <tr><td>Demo old tub, tile and vanity</td><td class="n">10</td><td class="c-unit">hr</td><td class="n c-price">$55.00</td><td class="n">$550.00</td></tr>
+              <tr><td>Rough plumbing — new shower valve</td><td class="n">6</td><td class="c-unit">hr</td><td class="n c-price">$85.00</td><td class="n">$510.00</td></tr>
+              <tr><td>Cement board, waterproofing &amp; tile set</td><td class="n">8</td><td class="c-unit">hr</td><td class="n c-price">$75.00</td><td class="n">$600.00</td></tr>
+              <tr><td>Walk-in shower tile, floor tile, grout</td><td class="n">1</td><td class="c-unit">lot</td><td class="n c-price">$1,480.00</td><td class="n">$1,565.00</td></tr>
+              <tr><td>Vanity, faucet, toilet &amp; exhaust fan</td><td class="n">1</td><td class="c-unit">lot</td><td class="n c-price">$1,314.00</td><td class="n">$1,314.00</td></tr>
+            </tbody>
+          </table>
+          <div class="paper-tot">
+            <table>
+              <tr><th>Subtotal</th><td>$4,539.00</td></tr>
+              <tr><th>Sales tax (5.5%)</th><td>$249.65</td></tr>
+              <tr class="grand"><th>Total</th><td>$4,788.65</td></tr>
+              <tr><th>Deposit due on signing (30%)</th><td>$1,436.60</td></tr>
+              <tr><th>Balance on completion</th><td>$3,352.05</td></tr>
+            </table>
+          </div>
+          <div class="paper-sig">
+            <div>
+              <div class="line"><img src="assets/img/signature-sample.png" alt="Customer signature"></div>
+              <div class="cap">Customer signature — signed electronically</div>
+              <div class="sub">Karen Sullivan</div>
+            </div>
+            <div>
+              <div class="line" style="font-family:var(--serif);font-size:12px;display:flex;align-items:flex-end;padding-bottom:4px">Dec 21, 2026</div>
+              <div class="cap">Date</div>
+            </div>
+          </div>
+          <div class="paper-stamp" aria-hidden="true"><div class="s1">APPROVED</div><div class="s2">Electronically signed · Dec 21, 2026</div></div>
+          <div class="paper-foot"><span>EST-2026-014 · Page 1 of 2</span><span>Made with SheetSeal — free templates at gigaminkyu.github.io/portfolio/sheetseal</span></div>
+        </div>
+        <p class="caption">The signed copy: page 1 of the PDF, plus a certificate page anyone can check.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="strip">
+    <div class="wrap" style="padding:0 28px">
+      <div class="strip-in">
+        <div><b>20 seconds</b>on a phone, one thumb, no account for the customer.</div>
+        <div><b>2 pages</b>the document, then the certificate with timestamp, IP and SHA-256.</div>
+        <div><b>5 documents</b>estimate, change order, work order, proposal, shoot booking.</div>
+        <div><b>$0 / doc</b>flat monthly price. The only limit is the free plan's 3 a month.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <section class="block" id="how">
+      <div class="sec-head"><h2>From a row in Sheets to a signed record</h2><span class="k">How it works</span></div>
+      <p class="sec-lede">The add-on is a thin sidebar. It reads the row you selected, builds the document, and writes the status and the signed PDF link back into your sheet. Everything you type stays in your spreadsheet.</p>
+      <div class="steps">
+        <div class="step">
+          <div class="num">01</div>
+          <h3>Select the row. Preview the sheet.</h3>
+          <p>Choose Estimate, Change Order, Work Order, Proposal or Shoot Booking. SheetSeal turns the row's columns into a letter-size document with your company block, line-item table, tax, deposit and terms — and opens a print-ready preview in a new tab.</p>
+          <div class="shot"><a href="assets/img/preview-desktop.png"><img src="assets/img/preview-desktop.png" alt="SheetSeal preview of an estimate laid out as a letter-size document" loading="lazy"></a></div>
+        </div>
+        <div class="step">
+          <div class="num">02</div>
+          <h3>Send one link. They sign with a thumb.</h3>
+          <p>Your customer opens a page that shows the total first, the full document below, and a signature box. They type their name, draw a signature, and confirm consent to electronic records. No login, no app, nothing to download.</p>
+          <div class="shot-phone"><a href="assets/img/sign-mobile.png"><img src="assets/img/sign-mobile.png" alt="Mobile signing page with total, document and signature pad" loading="lazy"></a></div>
+        </div>
+        <div class="step">
+          <div class="num">03</div>
+          <h3>Signed PDF filed back into the row.</h3>
+          <p>The moment they sign, SheetSeal stamps the document, renders the signed PDF, emails both copies and writes <em>Signed</em> plus the PDF link into the sheet. Press <em>Refresh status</em> and the row shows who signed and when.</p>
+          <div class="shot"><a href="assets/img/signed-pdf-page1.png"><img src="assets/img/signed-pdf-page1.png" alt="Signed estimate PDF page with APPROVED stamp and signature" loading="lazy"></a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="proof">
+      <div class="sec-head"><h2>What the certificate page records</h2><span class="k">The record</span></div>
+      <p class="sec-lede">A scanned signature on a PDF proves very little. Every SheetSeal document carries a second page — a certificate of electronic signature — with the signals US ESIGN and UETA practice asks about: intent to sign, consent to electronic records, attribution, and a record that has not changed since.</p>
+      <table class="ledger">
+        <tr><th>Document fingerprint</th><td>SHA-256 of the exact document content the customer was shown, taken before the signature was applied. <span class="mono">9f2c41e0…</span> Any later edit produces a different digest.</td></tr>
+        <tr><th>Signer &amp; attribution</th><td>Typed full name, email address, and the hand-drawn signature image with its own SHA-256 digest.</td></tr>
+        <tr><th>Time</th><td>UTC timestamp with the signer's local time and time zone, plus every step in an audit trail: created, link opened, signed, emailed.</td></tr>
+        <tr><th>Network &amp; device</th><td>IP address and device details captured at the moment of signing.</td></tr>
+        <tr><th>Consent</th><td>The Electronic Records and Signature Disclosure the customer agreed to, recorded before the signature was accepted.</td></tr>
+        <tr><th>What it is not</th><td>A records tool, not a certification authority, not a notary and not legal advice. Some contracts — certain home improvement contracts among them — need special form or witnesses; the certificate says so.</td></tr>
+      </table>
+      <p style="margin-top:22px"><a href="assets/img/signed-pdf-page2.png">Open the certificate page of the sample →</a></p>
+    </section>
+
+    <section class="block" id="pricing">
+      <div class="sec-head"><h2>One flat price. No charge per document.</h2><span class="k">Pricing</span></div>
+      <div class="plans">
+        <div class="plan">
+          <div class="plan-name">Free</div>
+          <div class="price">$0</div>
+          <div class="alt">Try it on real jobs before paying.</div>
+          <ul>
+            <li>3 documents per month</li>
+            <li>All 5 document types</li>
+            <li>Signing link, signature pad, consent step</li>
+            <li>Signed PDF with certificate page</li>
+            <li>Watermarked documents and SheetSeal footer</li>
+            <li>Status and PDF link written back to the sheet</li>
+          </ul>
+          <a class="btn btn-outline" href="#waitlist">Start free in Google Sheets</a>
+        </div>
+        <div class="plan">
+          <div class="plan-name">Solo</div>
+          <div class="price">$19 <small>/ month</small></div>
+          <div class="alt">or $190 per year — two months free. Cancel any time.</div>
+          <ul>
+            <li>Unlimited documents</li>
+            <li>No watermark — clean documents with your footer removed</li>
+            <li>Your logo and brand details on every page</li>
+            <li>Certificate page on every signed PDF</li>
+            <li>Signed copies emailed to you and your customer</li>
+            <li>Status, certificate ID and PDF link written back to the sheet</li>
+          </ul>
+          <a class="btn btn-ink" href="#waitlist">Get SheetSeal Solo — $19/mo</a>
+        </div>
+      </div>
+      <p class="price-notes">Prices in US dollars. Sales tax is handled at checkout by our merchant of record. The first paid month is covered by a 14-day refund — see <a href="refund.html">Refund Policy</a>. One subscription covers one Google account and every spreadsheet it uses.</p>
+    </section>
+
+    <section class="block" id="faq">
+      <div class="sec-head"><h2>Questions people ask first</h2><span class="k">FAQ</span></div>
+      <div class="faq">
+        <details>
+          <summary>Does the customer need a Google account or an app?</summary>
+          <p>No. They get one link, open it in any phone browser, read the document and sign with a finger. No install, no login, no password.</p>
+        </details>
+        <details>
+          <summary>Is the signature legally binding?</summary>
+          <p>SheetSeal records a simple electronic signature with the evidence US ESIGN and UETA practice looks for: consent to electronic records, intent to sign, attribution and a tamper-evident document digest. That covers most estimates, change orders and service agreements. Some documents — certain home improvement contracts, notices, wills and court filings — need special form, witnesses or notarization. SheetSeal does not give legal advice; check your state's rules.</p>
+        </details>
+        <details>
+          <summary>What do I need in my sheet?</summary>
+          <p>One row per document, with columns for the customer, the job and the line items. The add-on reads your headers and matches common names (Customer, Customer Email, Job, Items, Qty, Unit Price, Tax Rate, Terms…). If you want a head start, start from one of the <a href="templates.html">free templates</a>.</p>
+        </details>
+        <details>
+          <summary>How do the 3 free documents work?</summary>
+          <p>The Free plan lets you issue 3 documents per calendar month. They are fully functional — signing link, signature pad and signed PDF — but carry a watermark and the SheetSeal footer. The 4th document waits until next month or until you switch to Solo at $19 a month for unlimited documents.</p>
+        </details>
+        <details>
+          <summary>What does the add-on see in my spreadsheet?</summary>
+          <p>Only the spreadsheet it is installed in. It uses Google's <span class="mono">spreadsheets.currentonly</span> scope — the narrowest Sheets permission there is — and reads only the row (or rows) you selected. The rest of the sheet is never uploaded. See the <a href="privacy.html">Privacy Policy</a>.</p>
+        </details>
+        <details>
+          <summary>Where do signed documents live?</summary>
+          <p>On SheetSeal's servers (with the PDF link written to your row) and in the two emails: one to your customer and one to you, both with the signed PDF attached by link. You can also download any signed PDF from its preview page.</p>
+        </details>
+        <details>
+          <summary>Can I keep my own design?</summary>
+          <p>The documents are laid out as clean letter-size paper documents on purpose: serif headings, tabular figures, hairline rules, a single seal-red APPROVED stamp. Solo removes the watermark and your footer, and puts your company block, license number and logo on every page.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="block" id="templates">
+      <div class="sec-head"><h2>Start from a free sheet template</h2><span class="k">Free templates</span></div>
+      <p class="sec-lede">Five spreadsheet templates laid out for SheetSeal's columns — use them as they are or copy the headers into the sheet you already keep. Free, no sign-up.</p>
+      <div class="tmpl-list">
+        <a href="templates/sheetseal-estimate-template.csv" download><b>Estimate</b><span>Quote with tax, deposit &amp; balance</span></a>
+        <a href="templates/sheetseal-change-order-template.csv" download><b>Change Order</b><span>Original contract → new total</span></a>
+        <a href="templates/sheetseal-work-order-template.csv" download><b>Work Order</b><span>Tasks, materials, sign-off</span></a>
+        <a href="templates/sheetseal-proposal-template.csv" download><b>Proposal</b><span>Scope, deliverables, investment</span></a>
+        <a href="templates/sheetseal-shoot-booking-template.csv" download><b>Shoot Booking</b><span>Session, deliverables, retainer</span></a>
+      </div>
+      <p class="price-notes">Open a template in Google Sheets: <span class="mono">File → Import → Upload</span> (or paste the CSV into a blank sheet). Then add the SheetSeal add-on and pick a row.</p>
+    </section>
+
+    <section class="close-cta" id="waitlist">
+      <div>
+        <h2>Ready to turn a row into a signed PDF?</h2>
+        <p>SheetSeal launches on the Google Workspace Marketplace with checkout by Paddle. Email us and we will send the install link the day it goes live.</p>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <a class="btn btn-ink" href="mailto:mangolingo112@gmail.com?subject=SheetSeal%20early%20access">Email mangolingo112@gmail.com</a>
+        <a class="btn btn-outline" href="templates.html">Browse the templates</a>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="foot-in">
+    <div>
+      <a class="wordmark" href="index.html">Sheet<span style="color:#c25b52">Seal</span></a>
+      <p>Quotes, estimates and change orders from Google Sheets, signed on the customer's phone and filed as a record.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <a href="#how">How it works</a>
+      <a href="#proof">The record</a>
+      <a href="#pricing">Pricing</a>
+      <a href="templates.html">Free templates</a>
+    </div>
+    <div>
+      <h4>Legal</h4>
+      <a href="terms.html">Terms of Service</a>
+      <a href="refund.html">Refund Policy</a>
+      <a href="privacy.html">Privacy Policy</a>
+    </div>
+    <div>
+      <h4>Contact</h4>
+      <a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a>
+      <a href="#faq">FAQ</a>
+    </div>
+  </div>
+  <div class="foot-legal">
+    <span>© 2026 SheetSeal. Made for small service businesses and independent professionals.</span>
+    <span>Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</span>
+  </div>
+</footer>
+
+</body>
+</html>
