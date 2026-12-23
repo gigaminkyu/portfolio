@@ -35,7 +35,7 @@
 <main class="wrap legal">
   <a class="back-home" href="index.html">← Back to SheetSeal</a>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated: December 21, 2026</p>
+  <p class="updated">Last updated: December 24, 2026</p>
 
   <p>SheetSeal is a Google Sheets add-on and web service that turns a row in your spreadsheet into a document and collects a customer’s electronic signature on it. This policy explains what information we handle, why, where it goes, how long it stays, and how you can have it removed. It applies to <a href="https://gigaminkyu.github.io/portfolio/sheetseal/">https://gigaminkyu.github.io/portfolio/sheetseal/</a>, the SheetSeal add-on for Google Sheets, and the signing and document pages we host.</p>
 
@@ -69,7 +69,7 @@
     <tr><td>Document snapshot: type, number, dates, company block, customer name/address/email/phone, job details, line items, totals, terms</td><td>To render the document and the signed PDF, and to compute the SHA-256 document fingerprint.</td></tr>
     <tr><td>Signer name, email (if given), hand-drawn signature image, typed name</td><td>To apply and attribute the signature, to show it on the signed PDF and certificate, and to email the signer their copy.</td></tr>
     <tr><td>IP address, device / browser details, time zone, UTC timestamps, consent record, audit trail</td><td>To record the electronic signature evidence on the certificate page and to protect against abuse.</td></tr>
-    <tr><td>Workspace info: Google account email, plan, API key, monthly document count</td><td>To operate your account, enforce plan limits, bill subscriptions and provide support.</td></tr>
+    <tr><td>Workspace info: Google account email, plan, API key, monthly document count, Founding Access purchase (email address used at checkout)</td><td>To operate your account, enforce plan limits, bill purchases and subscriptions, send your install link and provide support.</td></tr>
   </table>
   <p>Signers do not need an account. Their signing page sets no advertising cookies. We do not show ads and we do not track visitors across websites.</p>
 
@@ -78,7 +78,8 @@
     <li><strong>Hosting and storage:</strong> our application server and database (Cloudflare Workers, D1 and R2 in the deployed service; a local server during staging), which store the document snapshot, signature image and signed PDF.</li>
     <li><strong>Google Workspace:</strong> your spreadsheet stays in your Google account; the add-on reads and writes it only when you act in the sidebar.</li>
     <li><strong>Email delivery (Resend or the sender’s Gmail):</strong> sends the signed copy to the signer and to you.</li>
-    <li><strong>Paddle (Paddle.com Market Ltd), our merchant of record:</strong> handles checkout, invoices and sales tax. Paddle receives your billing name, email, address and payment details; we never see your card number.</li>
+    <li><strong>Gumroad, Inc., our merchant of record for Founding Access:</strong> handles checkout, receipts and applicable sales tax for Founding Access purchases. Gumroad receives your billing name, email, address and payment details; we never see your card number. See Gumroad’s privacy policy at <a href="https://gumroad.com/privacy" rel="noopener">gumroad.com/privacy</a>.</li>
+    <li><strong>Monthly and annual plans (after Marketplace launch):</strong> not on sale yet. If they are later sold through another merchant of record (for example Paddle), we will update this policy to name it before that happens.</li>
     <li><strong>OpenAI or other processors:</strong> not used. SheetSeal does not send your documents to any AI service.</li>
   </ul>
   <p>We do not sell or rent personal information. We disclose it only to the processors above, or where the law requires it.</p>
@@ -89,7 +90,7 @@
   <h2>7. How long we keep it</h2>
   <ul>
     <li><strong>Unsigned documents:</strong> deleted or made inactive when the signing link expires (30 days after creation by default) or when withdrawn; the record is kept for 12 months for audit, then deleted.</li>
-    <li><strong>Signed documents and certificates:</strong> kept while your subscription is active and for up to 7 years after the document was signed, so both parties can retrieve the evidence. You may ask us to delete a document sooner.</li>
+    <li><strong>Signed documents and certificates:</strong> kept while your account is active (including Founding Access) and for up to 7 years after the document was signed, so both parties can retrieve the evidence. You may ask us to delete a document sooner.</li>
     <li><strong>Account data:</strong> kept while your workspace exists, and up to 12 months after closure for billing and tax records.</li>
   </ul>
 
