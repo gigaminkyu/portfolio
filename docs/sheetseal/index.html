@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SheetSeal — Google Sheets quotes and estimates, signed on the customer's phone</title>
-<meta name="description" content="Pick a row in Google Sheets. SheetSeal turns it into a letter-size estimate or change order, sends the customer one link to sign, and files the signed PDF — with timestamp, IP address and SHA-256 record — back into the row.">
+<title>SheetSeal — Signed quotes and estimates from Google Sheets, with an approval receipt</title>
+<meta name="description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF is emailed as an attachment and the link is written back into your sheet.">
 <link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/">
 <meta name="theme-color" content="#f7f5ef">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SheetSeal">
-<meta property="og:title" content="SheetSeal — Google Sheets quotes and estimates, signed on the customer's phone">
-<meta property="og:description" content="Pick a row in Google Sheets. SheetSeal turns it into a letter-size estimate or change order, sends the customer one link to sign, and files the signed PDF — with timestamp, IP address and SHA-256 record — back into the row.">
+<meta property="og:title" content="SheetSeal — Signed quotes and estimates from Google Sheets, with an approval receipt">
+<meta property="og:description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF is emailed as an attachment and the link is written back into your sheet.">
 <meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/">
 <meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
 <meta property="og:image:width" content="1200">
@@ -27,7 +27,7 @@
     <a class="wordmark" href="index.html">Sheet<span>Seal</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="#how" class="hide-m">How it works</a>
-      <a href="#proof" class="hide-m">The record</a>
+      <a href="#proof" class="hide-m">The receipt</a>
       <a href="templates.html" class="hide-m">Free templates</a>
       <a href="#pricing">Pricing</a>
       <a class="nav-cta" href="#pricing">Get SheetSeal</a>
@@ -39,9 +39,9 @@
   <div class="wrap">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow">Google Sheets add-on · Quotes · Change orders · Signatures</p>
-        <h1>Your sheet is the paperwork. SheetSeal is the signature.</h1>
-        <p class="lede">Select a row in Google Sheets. SheetSeal lays it out as a letter-size estimate, quote or change order, sends your customer one link to sign on their phone, and files the signed PDF — with the time, IP address and document fingerprint — back into the row. No account for the customer, no per-document fee.</p>
+        <p class="eyebrow">Google Sheets add-on · Quotes · Estimates · Change orders</p>
+        <h1>Fewer disputes. Faster deposits.</h1>
+        <p class="lede">SheetSeal turns a row in Google Sheets into an estimate, quote or change order your customer signs on their phone in about 20 seconds. The signed PDF is emailed as an attachment to you and your customer, the link is written back into your sheet row, and page 2 is an approval receipt that shows exactly which total and terms were approved.</p>
         <div class="hero-cta">
           <a class="btn btn-ink" href="#pricing">Get SheetSeal — $19/mo</a>
           <a class="btn-text" href="#how">See the whole flow</a>
@@ -107,7 +107,7 @@
           <div class="paper-stamp" aria-hidden="true"><div class="s1">APPROVED</div><div class="s2">Electronically signed · Dec 21, 2026</div></div>
           <div class="paper-foot"><span>EST-2026-014 · Page 1 of 2</span><span>Made with SheetSeal — free templates at gigaminkyu.github.io/portfolio/sheetseal</span></div>
         </div>
-        <p class="caption">The signed copy: page 1 of the PDF, plus a certificate page anyone can check.</p>
+        <p class="caption">The signed copy: page 1 is the document they approved, page 2 is the approval receipt anyone can check.</p>
       </div>
     </section>
   </div>
@@ -116,8 +116,8 @@
     <div class="wrap" style="padding:0 28px">
       <div class="strip-in">
         <div><b>20 seconds</b>on a phone, one thumb, no account for the customer.</div>
-        <div><b>2 pages</b>the document, then the certificate with timestamp, IP and SHA-256.</div>
-        <div><b>5 documents</b>estimate, change order, work order, proposal, shoot booking.</div>
+        <div><b>Inbox + row</b>the signed PDF attached to the email, and the link written back into your sheet.</div>
+        <div><b>2 pages</b>the document they signed, then the approval receipt: total, terms, time, IP and SHA-256.</div>
         <div><b>$0 / doc</b>flat monthly price. The only limit is the free plan's 3 a month.</div>
       </div>
     </div>
@@ -142,29 +142,30 @@
         </div>
         <div class="step">
           <div class="num">03</div>
-          <h3>Signed PDF filed back into the row.</h3>
-          <p>The moment they sign, SheetSeal stamps the document, renders the signed PDF, emails both copies and writes <em>Signed</em> plus the PDF link into the sheet. Press <em>Refresh status</em> and the row shows who signed and when.</p>
+          <h3>Signed PDF in their inbox. The link in your row.</h3>
+          <p>The moment they sign, SheetSeal stamps the document, renders the two-page PDF, emails it as an attachment to you and your customer, and writes <em>Signed</em> plus the PDF link into the sheet row. Your customer looks in their inbox; you look at the row. Press <em>Refresh status</em> and the row shows who signed and when.</p>
           <div class="shot"><a href="assets/img/signed-pdf-page1.png"><img src="assets/img/signed-pdf-page1.png" alt="Signed estimate PDF page with APPROVED stamp and signature" loading="lazy"></a></div>
         </div>
       </div>
     </section>
 
     <section class="block" id="proof">
-      <div class="sec-head"><h2>What the certificate page records</h2><span class="k">The record</span></div>
-      <p class="sec-lede">A scanned signature on a PDF proves very little. Every SheetSeal document carries a second page — a certificate of electronic signature — with the signals US ESIGN and UETA practice asks about: intent to sign, consent to electronic records, attribution, and a record that has not changed since.</p>
+      <div class="sec-head"><h2>Page 2 is the approval receipt</h2><span class="k">The receipt</span></div>
+      <p class="sec-lede">A scanned signature on a PDF proves very little. On a $600 job, what you need a week later is the receipt: which total and which terms were approved, by whom, and when. Every signed SheetSeal PDF carries a second page that does that job. It is built from the same numbers and terms as page 1 and keeps the evidence behind them, without the legal theatre.</p>
       <table class="ledger">
-        <tr><th>Document fingerprint</th><td>SHA-256 of the exact document content the customer was shown, taken before the signature was applied. <span class="mono">9f2c41e0…</span> Any later edit produces a different digest.</td></tr>
-        <tr><th>Signer &amp; attribution</th><td>Typed full name, email address, and the hand-drawn signature image with its own SHA-256 digest.</td></tr>
-        <tr><th>Time</th><td>UTC timestamp with the signer's local time and time zone, plus every step in an audit trail: created, link opened, signed, emailed.</td></tr>
-        <tr><th>Network &amp; device</th><td>IP address and device details captured at the moment of signing.</td></tr>
-        <tr><th>Consent</th><td>The Electronic Records and Signature Disclosure the customer agreed to, recorded before the signature was accepted.</td></tr>
-        <tr><th>What it is not</th><td>A records tool, not a certification authority, not a notary and not legal advice. Some contracts — certain home improvement contracts among them — need special form or witnesses; the certificate says so.</td></tr>
+        <tr><th>Which total and terms</th><td>The exact document the customer was shown: every line item, the total, the deposit and the terms, fixed by a SHA-256 fingerprint before the signature was applied. <span class="mono">9f2c41e0…</span> Any later edit produces a different fingerprint.</td></tr>
+        <tr><th>Who approved it</th><td>Typed full name, email address, and the hand-drawn signature with its own SHA-256 fingerprint.</td></tr>
+        <tr><th>When</th><td>UTC timestamp with the signer's local time and time zone, plus every step in the audit trail: created, link opened, signed, emailed.</td></tr>
+        <tr><th>Where from</th><td>IP address and device details captured at the moment of signing.</td></tr>
+        <tr><th>What they agreed to</th><td>The Electronic Records and Signature Disclosure the customer agreed to, recorded before the signature was accepted.</td></tr>
+        <tr><th>What it is not</th><td>A records tool, not a certification authority, not a notary and not legal advice. Some contracts — certain home improvement contracts among them — need special form or witnesses; the receipt says so.</td></tr>
       </table>
-      <p style="margin-top:22px"><a href="assets/img/signed-pdf-page2.png">Open the certificate page of the sample →</a></p>
+      <p style="margin-top:22px"><a href="assets/img/signed-pdf-page2.png">Open the approval receipt of the sample →</a></p>
     </section>
 
     <section class="block" id="pricing">
       <div class="sec-head"><h2>One flat price. No charge per document.</h2><span class="k">Pricing</span></div>
+      <p class="sec-lede">$19 a month is for fewer disputes and faster deposits, not document features. When a customer remembers the number differently a week later, you open the approval receipt: the total and the terms they actually signed. When the job is approved on the spot, the deposit is collected the same day.</p>
       <div class="plans">
         <div class="plan">
           <div class="plan-name">Free</div>
@@ -174,7 +175,7 @@
             <li>3 documents per month</li>
             <li>All 5 document types</li>
             <li>Signing link, signature pad, consent step</li>
-            <li>Signed PDF with certificate page</li>
+            <li>Signed PDF with approval receipt</li>
             <li>Watermarked documents and SheetSeal footer</li>
             <li>Status and PDF link written back to the sheet</li>
           </ul>
@@ -185,12 +186,12 @@
           <div class="price">$19 <small>/ month</small></div>
           <div class="alt">or $190 per year — two months free. Cancel any time.</div>
           <ul>
-            <li>Unlimited documents</li>
-            <li>No watermark — clean documents with your footer removed</li>
-            <li>Your logo and brand details on every page</li>
-            <li>Certificate page on every signed PDF</li>
-            <li>Signed copies emailed to you and your customer</li>
-            <li>Status, certificate ID and PDF link written back to the sheet</li>
+            <li>Fewer disputes: the approved total, terms and line items on an approval receipt you can pull up any time</li>
+            <li>Faster deposits: the customer sees the deposit due and signs in about 20 seconds, no account</li>
+            <li>Unlimited documents and no watermark</li>
+            <li>Your logo and company details on every page</li>
+            <li>Signed PDF attached to the email to you and your customer</li>
+            <li>Status, receipt ID and PDF link written back into your sheet row</li>
           </ul>
           <a class="btn btn-ink" href="#waitlist">Get SheetSeal Solo — $19/mo</a>
         </div>
@@ -223,7 +224,7 @@
         </details>
         <details>
           <summary>Where do signed documents live?</summary>
-          <p>On SheetSeal's servers (with the PDF link written to your row) and in the two emails: one to your customer and one to you, both with the signed PDF attached by link. You can also download any signed PDF from its preview page.</p>
+          <p>Two places. The signed PDF is emailed as an attachment to your customer and to you, and the link is written into your sheet row with the status and the time. You can also download the PDF from its preview page at any time.</p>
         </details>
         <details>
           <summary>Can I keep my own design?</summary>
@@ -267,7 +268,7 @@
     <div>
       <h4>Product</h4>
       <a href="#how">How it works</a>
-      <a href="#proof">The record</a>
+      <a href="#proof">The receipt</a>
       <a href="#pricing">Pricing</a>
       <a href="templates.html">Free templates</a>
     </div>
