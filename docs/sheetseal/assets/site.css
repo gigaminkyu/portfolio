@@ -156,6 +156,18 @@ section.block{padding:72px 0 0}
 .tmpl-list b{display:block;font-family:var(--serif);font-size:16.5px;margin-bottom:3px}
 .tmpl-list span{font-size:12px;color:var(--muted)}
 
+/* free beta band */
+.beta-band{background:var(--paper);border-top:1.5px solid var(--rule-strong);border-bottom:1px solid var(--rule-strong);padding:36px 0 34px}
+.beta-in{display:grid;grid-template-columns:1fr 1.7fr;gap:40px;align-items:start}
+.beta-head .k{display:block;font-size:11px;font-weight:700;letter-spacing:.17em;text-transform:uppercase;color:var(--seal);margin-bottom:10px}
+.beta-head h2{font-family:var(--serif);font-size:clamp(24px,2.6vw,32px);font-weight:700;margin:0;line-height:1.12;letter-spacing:-.008em}
+.beta-body p{font-size:14.5px;color:var(--ink-2);margin:0 0 12px;max-width:46em;line-height:1.62}
+.beta-body ul{list-style:none;padding:0;margin:0 0 14px}
+.beta-body li{font-size:14px;color:var(--ink-2);padding:8px 0 8px 20px;border-bottom:1px solid var(--rule-soft);position:relative;line-height:1.55}
+.beta-body li:last-child{border-bottom:0}
+.beta-body li:before{content:"";position:absolute;left:2px;top:17px;width:8px;height:1px;background:var(--ink)}
+.beta-body .beta-how{font-size:13.5px;margin-bottom:0}
+
 /* closing cta */
 .close-cta{margin-top:76px;border-top:1.5px solid var(--rule-strong);border-bottom:1px solid var(--rule);padding:44px 0;display:flex;justify-content:space-between;align-items:center;gap:30px;flex-wrap:wrap}
 .close-cta h2{font-family:var(--serif);font-size:clamp(24px,2.6vw,32px);margin:0;line-height:1.15}
@@ -191,6 +203,7 @@ footer.site p{font-size:12px;line-height:1.6;color:#9a9da4;margin:10px 0 0}
   .steps{grid-template-columns:1fr;gap:34px}
   .plans{grid-template-columns:1fr}
   .plan + .plan{border-left:0;border-top:1.5px solid var(--rule-strong)}
+  .beta-in{grid-template-columns:1fr;gap:16px}
   .tmpl-list{grid-template-columns:1fr 1fr}
   .tmpl-list a{border-top:1px solid var(--rule)}
   .foot-in{grid-template-columns:1fr 1fr}
