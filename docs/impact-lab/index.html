@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Impact Lab — Hit-Feel Sandbox (2D)</title>
+<meta name="description" content="Five hit-feel layers, each with an ON/OFF switch. Turn hitstop, camera shake, hit flash, squash and procedural SFX off one by one and feel what each adds on a 2D strike demo. Free, no signup. Built on the zero-dependency hitfeel.js module (MIT).">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/impact-lab/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Impact Lab — Hit-Feel Sandbox">
+<meta property="og:description" content="Five hit-feel layers, each with an ON/OFF switch. Feel what hitstop, shake, flash, squash and procedural SFX actually add.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/impact-lab/">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/impact-lab/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>IMPACT LAB</h1>
+      <span class="brand-sub">Hit-Feel Sandbox</span>
+    </div>
+    <div class="top-right">
+      <span class="stat">BEST <b id="bestVal">×0</b></span>
+      <button id="muteBtn" class="btn-flat" type="button" aria-pressed="false">SFX ON</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="Impact Lab arena">
+      <canvas id="stage" role="img" aria-label="A 2D arena: an ink boxer strikes a training dummy. Press J for jab, K for breaker, U for slam, L for parry."></canvas>
+      <div class="touch" id="touchBar" role="group" aria-label="Attacks">
+        <button type="button" data-act="jab"><span>JAB</span><small>J</small></button>
+        <button type="button" data-act="breaker"><span>BREAKER</span><small>K</small></button>
+        <button type="button" data-act="slam"><span>SLAM</span><small>U</small></button>
+        <button type="button" data-act="parry" class="parry"><span>PARRY</span><small>L</small></button>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Hit-feel controls">
+      <div class="row presets-row">
+        <div class="grp" role="radiogroup" aria-label="Preset">
+          <span class="lab">PRESET</span>
+          <div class="seg" id="presetSeg">
+            <button type="button" role="radio" aria-checked="true" data-preset="arcade">ARCADE</button>
+            <button type="button" role="radio" aria-checked="false" data-preset="heavy-melee">HEAVY MELEE</button>
+            <button type="button" role="radio" aria-checked="false" data-preset="crisp-parry">CRISP PARRY</button>
+          </div>
+        </div>
+        <div class="row-right">
+          <button type="button" id="abBtn" class="ab on" aria-pressed="true" title="Toggle all five layers at once">HIT-FEEL <b>ON</b></button>
+          <button type="button" id="tuneBtn" class="btn-flat" aria-expanded="true" aria-controls="tuneBody">TUNE</button>
+        </div>
+      </div>
+      <div class="tune" id="tuneBody">
+        <div class="row layers-row">
+          <span class="lab">LAYERS</span>
+          <div class="switches" id="switches">
+            <label class="sw"><input type="checkbox" data-layer="hitstop" checked><i></i>HITSTOP</label>
+            <label class="sw"><input type="checkbox" data-layer="shake" checked><i></i>SHAKE + ZOOM</label>
+            <label class="sw"><input type="checkbox" data-layer="flash" checked><i></i>FLASH + SPARKS</label>
+            <label class="sw"><input type="checkbox" data-layer="squash" checked><i></i>SQUASH</label>
+            <label class="sw"><input type="checkbox" data-layer="sfx" checked><i></i>SFX</label>
+          </div>
+        </div>
+        <div class="row readout-row">
+          <span class="lab">LAST HIT</span>
+          <span id="readout" aria-live="polite">—</span>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span class="keys">
+        <span><kbd>J</kbd>Jab</span>
+        <span><kbd>K</kbd>Breaker, launches</span>
+        <span><kbd>U</kbd>Slam, spikes airborne</span>
+        <span><kbd>L</kbd>Parry</span>
+        <span><kbd>A</kbd><kbd>D</kbd>Step</span>
+        <span><kbd>M</kbd>Mute</span>
+      </span>
+      <a class="kitlink" href="hitfeel.js" target="_blank" rel="noopener">hitfeel.js v1.0.0 · MIT</a>
+    </footer>
+  </main>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

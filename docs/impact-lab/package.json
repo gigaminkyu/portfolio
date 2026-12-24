@@ -1,0 +1,11 @@
+{
+  "name": "hitfeel-juice-kit",
+  "version": "1.0.0",
+  "description": "Zero-dependency 2D hit-feel module: hitstop, directional camera shake + zoom punch, hit flash/sparks/debris, squash & stretch, and procedural Web Audio SFX.",
+  "type": "module",
+  "main": "hitfeel.js",
+  "exports": "./hitfeel.js",
+  "files": ["hitfeel.js", "README.md", "LICENSE"],
+  "keywords": ["game-feel", "hit-feel", "hitstop", "screen-shake", "canvas", "web-audio", "juice", "game-dev"],
+  "license": "MIT"
+}

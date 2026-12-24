@@ -14,6 +14,10 @@ python3 -m http.server 8765 --directory dist --bind 127.0.0.1
 
 [public-demo/README.md](public-demo/README.md)에 축소 재현의 명령·입출력·실패 복구·한계를 기록했습니다. 고객 교재와 비공개 운영 코드는 포함하지 않습니다.
 
+## 공개 데모
+
+- **Impact Lab** — 2D 타격감(히트필) 웹 데모 + 재사용 모듈 `hitfeel.js` (MIT, 의존성 0): <https://gigaminkyu.github.io/portfolio/impact-lab/> ([소스](docs/impact-lab/))
+
 ## 해커톤·공모전 출품 프로젝트
 
 실제로 제출한 공모전 작업물 3건의 코드·분석 스크립트·데이터·기획서를 [projects/](projects/)에 모았습니다. 각 폴더의 README에 실행·재현 절차와 한계, 공개 저장소에서 뺀 개인정보 항목을 적었습니다.
