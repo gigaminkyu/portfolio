@@ -227,6 +227,7 @@ for (const btn of touchButtons) {
 function startAttack(type) {
   fighter.act = { type, t: 0, hit: false };
   fighter.buffer = null;
+  fighter.slamAnchor = null;
   if (type === 'parry') hf.beep(1500, 0.035, { gain: 0.03, type: 'triangle', to: 2100 });
   else hf.playWhoosh(ATTACKS[type].weight);
   if (S.hintT > 1.2) S.hintT = 1.2;
@@ -357,25 +358,30 @@ function parryActive() {
 
 function spawnSmear(type) {
   const f = fighter;
-  const p = f.pose || computeFighterPose();
+  const p = computeFighterPose();
+  f.pose = p;
   const dir = f.facing;
-  const sh = { x: f.x + dir * 28, y: GROUND - 140 + p.yOff };
-  const prev = { x: f.x + dir * p.front[0], y: GROUND + p.front[1] + p.yOff };
-  const aim = aimLocal(f, p.yOff, type);
-  const tgt = { x: f.x + dir * aim[0], y: GROUND + aim[1] + p.yOff };
-  const a0 = Math.atan2(prev.y - sh.y, prev.x - sh.x);
-  const a1 = Math.atan2(tgt.y - sh.y, tgt.x - sh.x);
-  const R = Math.max(96, Math.hypot(tgt.x - sh.x, tgt.y - sh.y));
+  const W = (pt) => [f.x + dir * FSC * (p.step + pt[0]), GROUND + FSC * (p.yOff + pt[1])];
+  const sh = W(p.shF);
+  let prev, tgt;
+  if (type === 'slam') { prev = W([18, -226]); tgt = W(p.handF); }
+  else {
+    const am = aimLocal(f, p.yOff, type); if (type === 'breaker') am[1] -= 14;
+    prev = W(p.handF); tgt = W(am);
+  }
+  const a0 = Math.atan2(prev[1] - sh[1], prev[0] - sh[0]);
+  const a1 = Math.atan2(tgt[1] - sh[1], tgt[0] - sh[0]);
+  const R = Math.max(96, Math.hypot(tgt[0] - sh[0], tgt[1] - sh[1]));
 
   if (type === 'jab') {
-    S.smears.push({ kind: 'streak', cx: sh.x, cy: sh.y, len: R, angle: a1, t: 0, dur: 0.13, alpha: 0.78, color: INK, edge: ACCENT });
+    S.smears.push({ kind: 'streak', cx: sh[0], cy: sh[1], len: R, angle: a1, t: 0, dur: 0.13, alpha: 0.78, color: INK, edge: ACCENT });
   } else if (type === 'breaker') {
     // crescent sweeping upward into the rising fist
-    S.smears.push({ kind: 'arc', cx: sh.x, cy: sh.y, r0: R * 0.62, r1: R * 1.12, lo: a1, hi: a1 + 0.95, t: 0, dur: 0.18, alpha: 0.62, color: INK, edge: ACCENT });
+    S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.62, r1: R * 1.12, lo: a1, hi: a1 + 0.95, t: 0, dur: 0.18, alpha: 0.62, color: INK, edge: ACCENT });
   } else if (type === 'slam') {
     let s0 = a0, s1 = a1;
     if (s1 - s0 > Math.PI) s0 += TAU; else if (s1 - s0 < -Math.PI) s0 -= TAU;
-    S.smears.push({ kind: 'arc', cx: sh.x, cy: sh.y, r0: R * 0.62, r1: R * 1.04, lo: Math.min(s0, s1), hi: Math.max(s0, s1) + 0.2, t: 0, dur: 0.22, alpha: 0.4, color: INK, edge: ACCENT });
+    S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.62, r1: R * 1.04, lo: Math.min(s0, s1), hi: Math.max(s0, s1) + 0.2, t: 0, dur: 0.22, alpha: 0.4, color: INK, edge: ACCENT });
   }
 }
 
@@ -395,8 +401,10 @@ function applyDamage(cx, cy, dmg, crit, fx, fy) {
 function doHit(type) {
   const A = ATTACKS[type], f = fighter, d = dummy, dir = f.facing, w = A.weight;
   const [cx, cy] = dummyCenter();
+  f.pose = computeFighterPose();                       // pose at the exact hit frame
+  if (type === 'slam' && f.pose.slamContact) f.slamAnchor = f.pose.slamContact;
   let ix, iy, angle = 0;
-  if (type === 'slam') { ix = cx - dir * 20; iy = cy - 56; angle = 1.15; }
+  if (type === 'slam') { ix = f.x + dir * f.pose.fistWX; iy = GROUND + f.pose.fistWY; angle = 1.15; }
   else { ix = cx - dir * 44; iy = cy + rand(-1, 1) * (type === 'jab' ? 24 : 12); }
 
   const air = d.h > 3;
@@ -777,18 +785,81 @@ function updateDummyPhysics(dt) {
 /* ------------------------------------------------------------------ *
  *  Fighter pose (local coords, facing right; flipped at draw time)
  * ------------------------------------------------------------------ */
+const FSC = 1.15;                               // fighter draw scale (pose units → world units)
+const ARM = { upper: 46, fore: 48, reach: 90 };  // reach = upper + fore − 4: elbows never lock straight
+
+/** Two-bone arm IK: clamp the glove to arm reach and place the elbow. */
+function ikArm(sh, hand, bend = 1) {
+  let dx = hand[0] - sh[0], dy = hand[1] - sh[1];
+  let d = Math.hypot(dx, dy);
+  if (d < 1e-3) { dx = 0.01; dy = 0; d = 0.01; }
+  const r = Math.min(d, ARM.reach);
+  const ux = dx / d, uy = dy / d;
+  const a = (ARM.upper * ARM.upper - ARM.fore * ARM.fore + r * r) / (2 * r);
+  const h = Math.sqrt(Math.max(0, ARM.upper * ARM.upper - a * a));
+  return {
+    elbow: [sh[0] + ux * a - uy * h * bend, sh[1] + uy * a + ux * h * bend],
+    hand: [sh[0] + ux * r, sh[1] + uy * r],
+    clamped: d > ARM.reach + 0.5,
+  };
+}
+
+/** Rotate a torso-local point around the hip by (lean, torsoX) — same math the renderer uses. */
+function torsoRot(lean, torsoX) {
+  const hip = [0, -84];
+  const c = Math.cos(lean), s = Math.sin(lean);
+  return (x, y) => {
+    const dx = x - hip[0], dy = y - hip[1];
+    return [hip[0] + torsoX + dx * c - dy * s, hip[1] + dx * s + dy * c];
+  };
+}
+
+/** Solve both arms for a pose and record where the lead fist really lands (world units). */
+function finishPose(p) {
+  if (!p.step) p.step = 0;
+  const rot = torsoRot(p.lean, p.torsoX);
+  p.shR = rot(-16, -140); p.shF = rot(30, -142);
+  const fr = ikArm(p.shF, p.front, 1);
+  const rr = ikArm(p.shR, p.rear, 1);
+  p.elbowF = fr.elbow; p.handF = fr.hand; p.handFClamped = fr.clamped;
+  p.elbowR = rr.elbow; p.handR = rr.hand; p.handRClamped = rr.clamped;
+  p.fistWX = FSC * (p.step + p.handF[0]);     // relative to fighter x, in facing direction
+  p.fistWY = FSC * (p.yOff + p.handF[1]);     // relative to GROUND
+  return p;
+}
+
+/** Desired contact point on the dummy, converted into pose space (pre-1.15 scale). */
 function aimLocal(f, yOff, type) {
   const d = dummy, dir = f.facing;
   const cx = d.x, cy = GROUND - d.h - 207;
-  const wx = cx - dir * (type === 'slam' ? 18 : 40);
-  const wy = cy - (type === 'slam' ? 58 : 4);
-  let lx = (wx - f.x) * dir;
-  let ly = wy - GROUND - yOff;
-  const sx = 28, sy = -140;
-  const dx = lx - sx, dy = ly - sy;
-  const len = Math.hypot(dx, dy);
-  if (len > 248) { lx = sx + (dx / len) * 248; ly = sy + (dy / len) * 248; }
+  const wx = cx - dir * (type === 'slam' ? 34 : 40);
+  const wy = cy - (type === 'slam' ? 52 : 4);
+  const lx = (wx - f.x) * dir / FSC;
+  const ly = (wy - GROUND) / FSC - yOff;
   return [lx, ly];
+}
+
+/* SLAM contact solve: the fighter leaps so the hammer-fist meets the dummy's
+ * upper face at full (but not locked) arm reach. The bigger the dummy's height
+ * (air spike), the higher the leap — the pose itself is the same. */
+function slamContact(f) {
+  const d = dummy, dir = f.facing;
+  const cx = d.x, cy = GROUND - d.h - 207;
+  const wx = cx - dir * 34, wy = cy - 52;
+  const ax = (wx - f.x) * dir / FSC;      // pose-space x without the lunge step
+  const ay = (wy - GROUND) / FSC;         // pose-space y without yOff
+  const step = 18, lean = 0.34, torsoX = 20;
+  const sh = torsoRot(lean, torsoX)(30, -142);
+  const R = ARM.reach - 4;
+  const dx = clamp(ax - step - sh[0], -(R - 8), R - 8);
+  const hUp = Math.sqrt(Math.max(0, R * R - dx * dx));
+  const jump = clamp(-(ay - sh[1]) - hUp, 0, 300);
+  const yOff = -jump;
+  return {
+    step, lean, torsoX, jump, yOff,
+    hand: [ax - step, ay - yOff],          // pose-space fist target at contact
+    rear: [-36, -124],
+  };
 }
 
 function computeFighterPose() {
@@ -796,7 +867,7 @@ function computeFighterPose() {
   const bob = Math.sin(t * 2.6) * 2.2;
   const restF = [70, -148 + bob], restR = [24, -170 + bob];
   const p = {
-    yOff: 0, lean: 0, torsoX: 0,
+    yOff: 0, lean: 0, torsoX: 0, step: 0,
     front: [restF[0], restF[1]], rear: [restR[0], restR[1]],
     frontFoot: [42, -6], rearFoot: [-46, -6], guard: 0,
   };
@@ -804,10 +875,10 @@ function computeFighterPose() {
     const k = clamp(f.staggerT / 0.34, 0, 1);
     p.lean = -0.3 * k; p.torsoX = -18 * k;
     p.front = [44, -116]; p.rear = [4, -114]; p.rearFoot = [-54, -6];
-    return p;
+    return finishPose(p);
   }
   const act = f.act;
-  if (!act) return p;
+  if (!act) return finishPose(p);
 
   const A = ATTACKS[act.type], tt = act.t;
   if (act.type === 'jab') {
@@ -822,6 +893,7 @@ function computeFighterPose() {
       p.front = mix2(mix2(coil, aim, e), restF, b);
       p.lean = -0.08 + 0.24 * e - 0.16 * b;
       p.torsoX = -5 + 21 * e - 16 * b;
+      p.step = 10 * e * (1 - b);
       p.rear = mix2([4, -132], [0, -124], e);
       p.frontFoot = [42 + 14 * e * (1 - b), -6];
     }
@@ -840,27 +912,39 @@ function computeFighterPose() {
       p.lean = 0.17 - 0.44 * e + 0.27 * b;
       p.torsoX = -8 + 36 * e - 28 * b;
       p.yOff = 12 - 24 * e + 12 * b;
+      p.step = 14 * e * (1 - b);
       p.rear = mix2([0, -120], [-4, -108], e);
       p.frontFoot = [42 + 12 * e * (1 - b), -6];
     }
   } else if (act.type === 'slam') {
+    const c = slamContact(f);
+    p.slamContact = c;
     if (tt < A.startup) {
       const u = clamp(tt / A.startup, 0, 1);
-      const air = Math.sin(Math.PI * clamp(u * 1.1, 0, 1)) * 96;
-      p.yOff = -Math.max(0, air);
-      const up = easeOutCubic(clamp(u / 0.6, 0, 1));
-      p.front = mix2(restF, [20, -214], up); p.rear = mix2(restR, [2, -206], up);
-      p.lean = -0.3 * up; p.torsoX = 10 * up;
-      p.frontFoot = [26, -6 - 16 * up]; p.rearFoot = [-30, -6 - 12 * up];
+      const crouch = 9 * Math.sin(Math.PI * clamp(u / 0.2, 0, 1));
+      const rise = easeOutCubic(clamp((u - 0.1) / 0.9, 0, 1));     // explosive leap, apex at contact
+      const wind = easeOutCubic(clamp(u / 0.5, 0, 1));             // arms wind up overhead
+      const swing = easeInCubic(clamp((u - 0.58) / 0.42, 0, 1));   // hammer comes down over the last ~0.1 s
+      p.yOff = -c.jump * rise + crouch;
+      p.lean = lerp(-0.22 * wind, c.lean, swing);
+      p.torsoX = lerp(-6 * wind, c.torsoX, swing);
+      p.step = lerp(2 * wind, c.step, swing);
+      p.front = mix2(mix2(restF, [18, -226], wind), c.hand, swing);
+      p.rear = mix2(mix2(restR, [10, -168], wind), c.rear, swing);
+      p.frontFoot = mix2([30, -6 - 16 * wind], [58, -6], swing);
+      p.rearFoot = mix2([-34, -6 - 8 * wind], [-52, -6], swing);
     } else {
-      const aim = aimLocal(f, 0, 'slam');
-      const e = easeInQuad(clamp((tt - A.startup) / 0.05, 0, 1));
-      const b = easeInOutCubic(clamp((tt - A.startup - 0.1) / (A.total - A.startup - 0.1), 0, 1));
-      p.front = mix2(mix2([20, -214], aim, e), restF, b);
-      p.rear = mix2(mix2([2, -206], [aim[0] - 16, aim[1] - 6], e), restR, b);
-      p.lean = -0.3 + 0.52 * e - 0.24 * b;
-      p.torsoX = 10 + 8 * e - 16 * b;
-      p.frontFoot = [54, -6]; p.rearFoot = [-52, -6];
+      const a = f.slamAnchor || c;
+      const k = tt - A.startup;
+      const fall = easeInQuad(clamp(k / 0.14, 0, 1));               // drop back to the floor
+      p.yOff = a.yOff * (1 - fall);
+      const b = easeInOutCubic(clamp((k - 0.12) / (A.total - A.startup - 0.12), 0, 1));
+      p.front = mix2(a.hand, restF, b);
+      p.rear = mix2(a.rear, restR, b);
+      p.lean = lerp(a.lean, 0, b);
+      p.torsoX = lerp(a.torsoX, 0, b);
+      p.step = lerp(a.step, 0, b);
+      p.frontFoot = mix2([58, -6], [42, -6], b); p.rearFoot = [-52, -6];
     }
   } else if (act.type === 'parry') {
     const g = [36, -170], r = [16, -140];
@@ -876,7 +960,7 @@ function computeFighterPose() {
       p.lean = -0.1 * (1 - b); p.yOff = 5 * (1 - b);
     }
   }
-  return p;
+  return finishPose(p);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1009,7 +1093,8 @@ function drawDecals() {
 function drawShadows() {
   const f = fighter, d = dummy;
   ctx.fillStyle = 'rgba(23,19,14,0.16)';
-  ctx.beginPath(); ctx.ellipse(f.x + f.recoil.x, GROUND + 4, 68, 10, 0, 0, TAU); ctx.fill();
+  const fStep = f.facing * FSC * ((f.pose && f.pose.step) || 0);
+  ctx.beginPath(); ctx.ellipse(f.x + f.recoil.x + fStep, GROUND + 4, 68, 10, 0, 0, TAU); ctx.fill();
   if (d.alpha > 0.05) {
     const k = clamp(1 - d.h / 560, 0.35, 1);
     ctx.fillStyle = `rgba(23,19,14,${0.2 * k * d.alpha})`;
@@ -1213,7 +1298,8 @@ function drawFighter() {
   ctx.save();
   ctx.translate(f.x + f.recoil.x, GROUND);
   ctx.scale(f.squash.scaleX, f.squash.scaleY);
-  ctx.scale(f.facing * 1.15, 1.15);
+  ctx.scale(f.facing * FSC, FSC);
+  ctx.translate(p.step || 0, 0);
   ctx.translate(0, p.yOff);
 
   const hip = [0, -84];
@@ -1237,8 +1323,8 @@ function drawFighter() {
   rr(p.rearFoot[0] - 16, p.rearFoot[1] - 12, 42, 14, 4); ctx.fill();
   rr(p.frontFoot[0] - 14, p.frontFoot[1] - 12, 46, 14, 4); ctx.fill();
 
-  const shR = rot(-16, -140);
-  const shF = rot(30, -142);
+  const shR = p.shR || rot(-16, -140);
+  const shF = p.shF || rot(30, -142);
 
   // belt tail (secondary motion)
   const bp = rot(-26, -90);
@@ -1251,9 +1337,14 @@ function drawFighter() {
   ctx.lineTo(bp[0] + 4, bp[1] + 8);
   ctx.closePath(); ctx.fill();
 
-  // rear arm line (behind the torso)
-  ctx.strokeStyle = ink; ctx.lineWidth = 17; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(shR[0], shR[1]); ctx.lineTo(p.rear[0], p.rear[1]); ctx.stroke();
+  // rear arm (behind the torso) — upper arm + forearm, solved with 2-bone IK
+  if (p.elbowR) {
+    ctx.strokeStyle = ink; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 19;
+    ctx.beginPath(); ctx.moveTo(shR[0], shR[1]); ctx.lineTo(p.elbowR[0], p.elbowR[1]); ctx.stroke();
+    ctx.lineWidth = 16;
+    ctx.beginPath(); ctx.moveTo(p.elbowR[0], p.elbowR[1]); ctx.lineTo(p.handR[0], p.handR[1]); ctx.stroke();
+  }
 
   // torso group (rotates around the hip)
   ctx.save();
@@ -1285,16 +1376,25 @@ function drawFighter() {
 
   // rear glove — chin guard, drawn in front of the torso
   {
-    const [rx, ry] = p.rear;
+    const [rx, ry] = p.handR || p.rear;
     ctx.fillStyle = acc; rr(rx - 15, ry - 15, 30, 30, 7); ctx.fill();
     ctx.fillStyle = bone; ctx.fillRect(rx - 15, ry - 3, 30, 3.5);
   }
 
-  // front arm + glove (lead hand)
+  // front arm + glove (lead hand) — shoulder → elbow → glove
   {
-    const [fx, fy] = p.front;
-    ctx.strokeStyle = ink; ctx.lineWidth = 22; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(shF[0], shF[1]); ctx.lineTo(fx, fy); ctx.stroke();
+    const [fx, fy] = p.handF || p.front;
+    if (p.elbowF) {
+      ctx.strokeStyle = ink; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.lineWidth = 22;
+      ctx.beginPath(); ctx.moveTo(shF[0], shF[1]); ctx.lineTo(p.elbowF[0], p.elbowF[1]); ctx.stroke();
+      ctx.fillStyle = ink; circle(shF[0], shF[1], 14); ctx.fill();
+      ctx.lineWidth = 18;
+      ctx.beginPath(); ctx.moveTo(p.elbowF[0], p.elbowF[1]); ctx.lineTo(fx, fy); ctx.stroke();
+    } else {
+      ctx.strokeStyle = ink; ctx.lineWidth = 22; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(shF[0], shF[1]); ctx.lineTo(fx, fy); ctx.stroke();
+    }
     ctx.save(); ctx.translate(fx, fy);
     ctx.fillStyle = acc; rr(-19, -19, 38, 38, 8); ctx.fill();
     ctx.fillStyle = bone; ctx.fillRect(-19, -5, 38, 4);
@@ -1517,6 +1617,20 @@ window.ImpactLab = {
   tryAttack,
   pause: () => { paused = true; },
   resume: () => { paused = false; last = performance.now(); },
+  // freeze on one attack frame (photo / pose QA) — type null returns to idle
+  previewPose: (type, t = 0, { dummyH = 0, dummyX = null } = {}) => {
+    paused = true;
+    dummy.h = dummyH; if (dummyX != null) dummy.x = dummyX;
+    fighter.staggerT = 0;
+    fighter.act = type ? { type, t, hit: true } : null;
+    fighter.slamAnchor = null;
+    fighter.pose = computeFighterPose();
+    render();
+    const q = fighter.pose;
+    return { step: q.step, yOff: q.yOff, lean: q.lean, handF: q.handF, handR: q.handR, elbowF: q.elbowF, elbowR: q.elbowR,
+      shF: q.shF, fistWX: q.fistWX, fistWY: q.fistWY, clampedF: q.handFClamped, clampedR: q.handRClamped,
+      armLenF: Math.hypot(q.handF[0] - q.shF[0], q.handF[1] - q.shF[1]) };
+  },
   stats: () => ({
     combo: S.combo, best: S.best, hits: hf.stats.hits,
     lastHit: hf.stats.lastHit && {

@@ -1,5 +1,5 @@
 /*!
- * hitfeel.js — Hit-Feel Juice Kit v1.0.0
+ * hitfeel.js — Hit-Feel Juice Kit v1.1.0
  * MIT License · zero dependencies · ES module
  *
  * Five layers of 2D hit feel in one small module:
@@ -28,7 +28,7 @@
  *   const invert = hf.invert;               // 0 or 1, draw a white rect in 'difference' mode
  */
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const LAYERS = ['hitstop', 'shake', 'flash', 'squash', 'sfx'];
 
 const TAU = Math.PI * 2;
@@ -53,8 +53,8 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.22, squashAttacker: 0.10,
     pitch: 1.14, comboStep: 0.22, variation: 0.05,
     sfx: {
-      thump: [175, 74, 0.085, 0.5, 2.2], body: [660, 1.3, 0.055, 0.3], crack: [4200, 0.028, 0.42],
-      ring: null, sub: null, sweep: null, whoosh: [480, 1600, 0.065, 0.08],
+      thump: [175, 74, 0.085, 0.26, 2.2], body: [660, 1.3, 0.055, 0.16], crack: [4200, 0.028, 0.24],
+      ring: null, sub: null, sweep: null, whoosh: [480, 1600, 0.065, 0.05],
     },
   },
   heavy: {
@@ -69,8 +69,8 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.34, squashAttacker: 0.16,
     pitch: 0.92, comboStep: 0.2, variation: 0.04,
     sfx: {
-      thump: [138, 44, 0.21, 0.9, 3.4], body: [430, 0.9, 0.13, 0.5], crack: [2700, 0.042, 0.62],
-      ring: [540, 0.30, 0.09], sub: null, sweep: null, whoosh: [270, 950, 0.12, 0.13],
+      thump: [140, 46, 0.21, 0.39, 3.2], body: [450, 0.9, 0.13, 0.26], crack: [2800, 0.045, 0.33],
+      ring: [560, 0.30, 0.055], sub: null, sweep: null, whoosh: [270, 950, 0.12, 0.08],
     },
   },
   slam: {
@@ -85,8 +85,8 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.42, squashAttacker: 0.22,
     pitch: 0.78, comboStep: 0.18, variation: 0.04,
     sfx: {
-      thump: [112, 32, 0.34, 1.0, 4.0], body: [280, 0.8, 0.22, 0.55], crack: [2000, 0.05, 0.62],
-      ring: [380, 0.5, 0.12], sub: [58, 24, 0.6, 0.75], sweep: null, whoosh: [190, 560, 0.2, 0.18],
+      thump: [124, 42, 0.30, 0.40, 3.4], body: [300, 0.85, 0.20, 0.37], crack: [1900, 0.055, 0.43],
+      ring: [360, 0.45, 0.078], sub: [76, 34, 0.48, 0.175], sweep: null, whoosh: [190, 560, 0.2, 0.11],
     },
   },
   parry: {
@@ -101,8 +101,8 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.3, squashAttacker: 0.18,
     pitch: 1.55, comboStep: 0.24, variation: 0.03,
     sfx: {
-      thump: [230, 110, 0.055, 0.28, 1.6], body: [1250, 1.6, 0.045, 0.22], crack: [5400, 0.026, 0.55],
-      ring: [1680, 0.5, 0.26], sub: null, sweep: [1000, 3300, 0.16, 0.2], whoosh: null,
+      thump: [230, 120, 0.07, 0.38, 1.8], body: [900, 1.2, 0.07, 0.33], crack: [3400, 0.028, 0.55],
+      ring: [1000, 0.5, 0.27], sub: null, sweep: [900, 3000, 0.16, 0.20], whoosh: null,
     },
   },
   ko: {
@@ -117,8 +117,8 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.5, squashAttacker: 0.25,
     pitch: 0.7, comboStep: 0.2, variation: 0.03,
     sfx: {
-      thump: [150, 28, 0.5, 1.0, 4.0], body: [300, 0.75, 0.3, 0.55], crack: [2300, 0.06, 0.65],
-      ring: [420, 0.9, 0.15], sub: [82, 22, 0.95, 0.85], sweep: [320, 2400, 0.55, 0.18], whoosh: null,
+      thump: [140, 34, 0.46, 0.40, 3.6], body: [320, 0.8, 0.28, 0.32], crack: [2300, 0.06, 0.43],
+      ring: [400, 0.85, 0.099], sub: [88, 30, 0.8, 0.25], sweep: [320, 2200, 0.5, 0.115], whoosh: null,
     },
   },
   hurt: {
@@ -133,7 +133,7 @@ export const BASE_WEIGHTS = {
     squashTarget: 0.2, squashAttacker: 0.18,
     pitch: 0.8, comboStep: 0, variation: 0.05,
     sfx: {
-      thump: [130, 52, 0.16, 0.75, 2.8], body: [380, 0.9, 0.1, 0.4], crack: [2200, 0.04, 0.5],
+      thump: [130, 52, 0.16, 0.35, 2.8], body: [380, 0.9, 0.1, 0.19], crack: [2200, 0.04, 0.235],
       ring: null, sub: null, sweep: null, whoosh: null,
     },
   },
@@ -282,11 +282,11 @@ class SoundKit {
     this.master = c.createGain();
     this.master.gain.value = this.muted ? 0 : this.volume;
     this.comp = c.createDynamicsCompressor();
-    this.comp.threshold.value = -14;
-    this.comp.knee.value = 18;
-    this.comp.ratio.value = 6;
-    this.comp.attack.value = 0.002;
-    this.comp.release.value = 0.14;
+    this.comp.threshold.value = -4;
+    this.comp.knee.value = 8;
+    this.comp.ratio.value = 4;
+    this.comp.attack.value = 0.001;
+    this.comp.release.value = 0.1;
     this.master.connect(this.comp);
     this.comp.connect(c.destination);
 

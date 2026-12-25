@@ -144,17 +144,44 @@ All five SFX layers are synthesised at call time with Web Audio — no files, no
 low sine thump with tanh saturation → mid band-passed noise body → high-passed transient crack →
 inharmonic ring partials (heavy / parry) → sub drop (slam / ko) → rising sweep (parry / ko).
 Each hit adds ±3–5 % pitch variation and escalates with `combo` (semitone steps, capped at 24).
-The bus is `master gain → DynamicsCompressor (-14 dB, 6:1) → destination`, and the context is only
-created inside `unlock()` (called from a user gesture) and safely no-ops if unavailable.
+The bus is `master gain (0.85) → DynamicsCompressor (threshold −4 dBFS, knee 8 dB, 4:1, attack 1 ms,
+release 0.1 s) → destination`, and the context is only created inside `unlock()` (called from a user
+gesture) and safely no-ops if unavailable.
+
+v1.1.0 gain staging was measured, not guessed: every weight × preset was rendered offline with
+Chromium's `OfflineAudioContext` and checked for peak dBFS, clipping, RMS, crest factor, DC offset,
+decay and band balance (see `CHANGELOG.md`). The ceiling is −1.4 dBFS even when three hits stack
+(counter Breaker → Slam → KO), with zero clipped samples.
+
+## Kit layout (download ZIP)
+
+```
+hitfeel-juice-kit-v1.1.0/
+  hitfeel.js        the module (zero dependencies, ES module, MIT)
+  CHANGELOG.md
+  LICENSE
+  package.json
+  README.md
+  demo/             the Impact Lab sandbox — optional, imports ../hitfeel.js
+    index.html
+    app.js
+    styles.css
+    favicon.svg
+```
+
+ES modules do not load from `file://`. Serve the unzipped folder with any static server —
+`python3 -m http.server 8000` → open `http://localhost:8000/demo/` — or drop `hitfeel.js` straight
+into your own bundle and skip `demo/`.
 
 ## Files
 
 ```
 impact-lab/
   index.html   page shell (canvas, touch bar, tuning strip)
-  styles.css   editoral layout (bone paper / charcoal ink / vermilion)
+  styles.css   editorial layout (bone paper / charcoal ink / vermilion)
   app.js       game logic, poses, rendering (imports hitfeel.js)
   hitfeel.js   the module — zero dependencies, ES module, MIT
+  CHANGELOG.md version history
   package.json "hitfeel-juice-kit"
   LICENSE      MIT
 ```
@@ -163,8 +190,9 @@ impact-lab/
 
 ## Honest limits
 
-- The procedural SFX were balanced by measurement (peak, decay, layer balance) and automated run
-  checks — not by a human ear on a real speaker. Treat the mix numbers as a starting point.
+- The procedural SFX were balanced by measurement — an offline `OfflineAudioContext` render of the
+  exact graph plus peak / RMS / band analysis — and automated run checks. Nobody has listened to it on
+  real speakers yet. Treat the mix as a measured starting point, not a mix engineer's sign-off.
 - Automatic checks ran in headless Chromium (desktop 1440×900 @2x and 390×844 touch). Safari /
   Firefox audio and `ctx.roundRect` behaviour were not exercised here.
 - Canvas HUD text is drawn in a 1280×720 world, so it is small on a phone in portrait; the touch
@@ -172,3 +200,19 @@ impact-lab/
 - `hitfeel.js` is 2D canvas-oriented: particles and flashes assume a 2D context, not WebGL sprites.
 
 MIT © 2026 Mingyu Jeong
+
+## v1.1.0 (2026-12-26) — what changed
+
+- **Fighter anatomy**: arms are no longer one stretched line from shoulder to glove. Each arm is
+  two segments (upper 46 / forearm 48 pose units) solved with 2-bone IK against a 90-unit reach cap,
+  so an elbow always exists and a glove can never fly out past the arm. Jab / Breaker gained a small
+  lunge step, Parry and the hurt pose go through the same solver.
+- **SLAM rebuilt**: a jump-slam. The fighter winds up overhead, leaps (the leap height is solved from
+  the dummy's height, so an airborne dummy is chased up to and spiked), hammers down onto the top of
+  the dummy's face and lands in a lunge with the rear arm as counterweight. The impact point is now
+  the real glove position, not a hard-coded offset.
+- **SFX rebalanced against measurements**: see `CHANGELOG.md` — parry was 97 % > 2 kHz and
+  ~8 dB quieter than it should be, slam was 88 % sub-bass (50 Hz centroid), and v1.0.0 actually
+  clipped on single slam / ko hits (+0.6 / +0.9 dBFS) and on stacked KO (+1.0 dBFS). All fixed:
+  no clipped sample in any of the 18 weight × preset renders or in the combo / KO-stack renders.
+- Full version history: `CHANGELOG.md`.
