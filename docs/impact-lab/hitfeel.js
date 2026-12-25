@@ -730,7 +730,10 @@ export class HitFeel {
     this.hitstopT = Math.max(this.hitstopT, ms);
     if (ms >= this.superT) { this.superT = ms; this.superDur = ms; this.superKind = kind; }
     if (slowmo > 0) this.pendingSlowmo = { ms: slowmo, scale: slowmoScale };
-    if (invert > 0) this.invertT = Math.max(this.invertT, invert);
+    // the cut-in owns the frame: clear any invert frame still running (e.g. a Parry invert)
+    // so a super freeze always draws in the caller's own palette
+    this.invertT = 0;
+    if (invert > 0) this.invertT = invert;
     if (zoomPunch > 0) this.triggerZoom({ punch: zoomPunch, freq: zoomFreq, zeta: zoomZeta, x, y });
     if (screenFlash > 0) this.triggerFlash({ screenFlash });
     this.stats.freezes++;

@@ -54,7 +54,8 @@ Versions follow semver on the module; the demo ships in the same folder.
   `triggerHit`, `overrides` work unchanged). Their `sfx.event` dispatches to a dedicated voice.
 - **`superFreeze({ ms, kind, slowmo, slowmoScale, invert, screenFlash, zoomPunch, x, y })`** — a
   named hitstop you draw yourself; while it lasts `superFreezeActive` is true, `superFreezeKind` is
-  your label and `superFreezeK` runs 0 → 1 in real time. Respects the `hitstop` layer.
+  your label and `superFreezeK` runs 0 → 1 in real time. Respects the `hitstop` layer. It clears any
+  invert frame still running (e.g. a Parry invert), so a cut-in always draws in your palette.
 - **`afterimage({ life, alpha, draw })` + `drawAfterimages(ctx)`** — fading ghost trail with your own
   draw callback, updated in real time (keeps clearing through hitstop). Respects the `flash` layer.
 - **`meterFull({ pitch, screenFlash })`** — clean chime + crisp flash for a full meter. Respects
