@@ -40,6 +40,41 @@ button { font: inherit; color: inherit; cursor: pointer; }
 canvas#stage { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--bone); border: 2px solid var(--ink); touch-action: none; }
 .touch { display: none; }
 
+/* v1.2.0 skill bar (attached under the canvas) */
+.skillbar { display: grid; grid-template-columns: repeat(3, 1fr) auto; border: 2px solid var(--ink); border-top: 0; background: var(--bone-3); }
+.skillbar .skill {
+  position: relative; overflow: hidden; appearance: none; background: transparent; border: 0; border-right: 2px solid var(--ink);
+  display: grid; grid-template-columns: 34px 1fr auto; align-items: center; column-gap: 9px; padding: 0 11px 0 0; min-height: 50px; text-align: left;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.skillbar .skill > * { position: relative; z-index: 1; }
+.skill .sk-key {
+  align-self: stretch; display: grid; place-items: center; background: var(--ink); color: var(--bone);
+  font-family: var(--display); font-weight: 400; font-size: 23px; line-height: 1; letter-spacing: .02em;
+}
+.skill .sk-name { font-family: var(--display); font-weight: 400; font-size: 20px; letter-spacing: .035em; line-height: 1; display: flex; flex-direction: column; gap: 4px; white-space: nowrap; }
+.skill .sk-name small { font-family: var(--mono); font-size: 9px; letter-spacing: .15em; color: var(--ink-2); }
+.skill .sk-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-family: var(--mono); font-size: 10px; line-height: 1; white-space: nowrap; }
+.skill .sk-cost { font-weight: 400; letter-spacing: .08em; color: var(--ink); }
+.skill .sk-state { font-style: normal; letter-spacing: .1em; color: var(--ink-2); }
+.skill .sk-sweep { position: absolute; z-index: 0; left: 34px; right: 0; top: 0; height: 0%; background: rgba(23,19,14,0.17); pointer-events: none; }
+.skill.ready .sk-key { background: var(--accent); color: #FFF9EF; }
+.skill.ready .sk-state { color: var(--accent); font-weight: 700; }
+.skill.ready .sk-cost { color: var(--ink); }
+.skill.locked .sk-name, .skill.cooling .sk-name { color: var(--ink-2); }
+.skill.locked .sk-cost { color: var(--accent); }
+.skill.locked .sk-state { color: var(--ink-2); }
+.skill.cooling .sk-state { color: var(--ink); }
+.skill.down { background: var(--ink); color: var(--bone); }
+.skill.down .sk-name, .skill.down .sk-state, .skill.down .sk-cost { color: var(--bone); }
+.skill.down .sk-name small { color: var(--bone); }
+.skillbar .skill-fill {
+  appearance: none; background: transparent; border: 0; padding: 0 11px; font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+  line-height: 1.25; text-align: center; color: var(--ink-2);
+}
+.skillbar .skill-fill:hover { background: var(--ink); color: var(--bone); }
+.skillbar .skill:focus-visible, .skillbar .skill-fill:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+
 /* tuning panel */
 .panel { margin-top: 10px; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
 .row { display: flex; align-items: center; gap: 10px 16px; padding: 8px 0; flex-wrap: wrap; }
@@ -98,6 +133,14 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1.5px solid var(--ink);
   .touch button.down small { color: var(--bone); }
   .touch button.parry.down { background: var(--accent); border-color: var(--accent); }
   .foot .keys { display: none; }
+  .skillbar { grid-template-columns: repeat(3, 1fr) 46px; }
+  .skillbar .skill { grid-template-columns: 28px 1fr; column-gap: 6px; padding: 0 6px 0 0; min-height: 50px; }
+  .skill .sk-key { font-size: 18px; }
+  .skill .sk-name { grid-column: 2; grid-row: 1; font-size: 17px; gap: 0; }
+  .skill .sk-name small { display: none; }
+  .skill .sk-meta { grid-column: 2; grid-row: 2; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; font-size: 9.5px; }
+  .skill .sk-sweep { left: 28px; }
+  .skillbar .skill-fill { padding: 0 4px; font-size: 9px; letter-spacing: .06em; }
 }
 @media (max-width: 760px) {
   .page { padding: 10px 12px 14px; }
@@ -113,4 +156,7 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1.5px solid var(--ink);
 @media (max-width: 420px) {
   .touch button { font-size: 16px; padding: 10px 2px 8px; }
   .stat { display: none; }
+  .skillbar .skill { min-height: 46px; grid-template-columns: 26px 1fr; }
+  .skill .sk-name { font-size: 15px; }
+  .skill .sk-sweep { left: 25px; }
 }

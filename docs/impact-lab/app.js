@@ -67,6 +67,8 @@ const tuneBody = document.getElementById('tuneBody');
 const presetSeg = document.getElementById('presetSeg');
 const layerInputs = [...document.querySelectorAll('#switches input')];
 const touchButtons = [...document.querySelectorAll('#touchBar button')];
+const skillButtons = [...document.querySelectorAll('#skillBar button[data-skill]')];
+const fillSpBtn = document.getElementById('fillSpBtn');
 
 /* ------------------------------------------------------------------ *
  *  Hit-feel kit
@@ -89,10 +91,16 @@ const S = {
   standoff: STANDOFF_DEFAULT,
   combo: 0, comboT: 0, comboTMax: 1.75, comboPop: 1, best: 0,
   parries: 0, counters: 0, bounces: 0, walls: 0, kos: 0, hurts: 0, whiffs: 0,
+  guardBreaks: 0, skillsUsed: { blitz: 0, upper: 0, burst: 0 },
   floaters: [], dust: [], embers: [], smears: [], cracks: [], scuffs: [], wallCracks: [], log: [],
   stamp: null, hintT: 7,
   flashTarget: 'dummy',
   keys: { left: false, right: false },
+  // ---- v1.2.0 special meter
+  meter: 50, meterPrev: 50, meterHitT: 0, meterFullT: 0, meterPop: 1, meterGain: 0, apexT: 0,
+  skillCd: { blitz: 0, upper: 0, burst: 0 },
+  deny: null,            // { type, kind, t } — gauge feedback when a skill is locked
+  cutIn: null,           // { seed } — CRIMSON BURST cut-in state
 };
 
 const fighter = {
@@ -112,6 +120,7 @@ const dummy = {
   tilt: new Spring(5.2, 0.11),
   squash: new SquashBody(24, 0.36),
   koT: 0, alpha: 1, spawnT: 1, broken: false, bounces: 0,
+  guardT: 0, launchedByUpper: false, burstKO: false,
 };
 
 /* ------------------------------------------------------------------ *
@@ -123,11 +132,41 @@ const ATTACKS = {
   slam:    { label: 'SLAM',    weight: 'slam',  startup: 0.24, active: 0.07, total: 0.78, cancelAt: 0.56, dmg: 46 },
   parry:   { label: 'PARRY',   weight: 'parry', startup: 0.0,  active: 0.34, total: 0.50, cancelAt: 0.28, dmg: 10 },
 };
+
+/* ---- v1.2.0 signature skills: meter cost, cooldown, timing ------------------ */
+const METER_MAX = 100;
+const METER_GAIN = { jab: 6, breaker: 12, slam: 14, counterBonus: 18, parryBonus: 25 };
+const SKILLS = {
+  blitz: {
+    key: 'q', order: 0, label: 'BLITZ DASH', short: 'BLITZ', sub: '3-HIT FLURRY',
+    cost: 20, cd: 2.5, weight: 'blitz', dmg: 6,
+    startup: 0.10, active: 0.20, total: 0.46, cancelAt: 0.34,
+    hits: [0.10, 0.19, 0.28], hitstop: [32, 36, 62], hitDmg: [6, 6, 12],
+    dashBy: 20,            // how much closer the dash closes (standoff − dashBy)
+    ghostAt: [0.0, 0.026, 0.052, 0.078],
+  },
+  upper: {
+    key: 'e', order: 1, label: 'BREAKER UPPER', short: 'UPPER', sub: 'GUARD BREAK',
+    cost: 30, cd: 4.5, weight: 'upper', dmg: 26,
+    startup: 0.12, active: 0.07, total: 0.66, cancelAt: 0.40,
+  },
+  burst: {
+    key: 'r', order: 2, label: 'CRIMSON BURST', short: 'BURST', sub: 'FINISHER',
+    cost: 100, cd: 8.0, weight: 'burst', dmg: 84,
+    startup: 0.06, active: 0.08, total: 0.95, cancelAt: 0.80,
+    freeze: 280,           // ms super-freeze / cut-in
+  },
+};
+for (const [k, v] of Object.entries(SKILLS)) ATTACKS[k] = v;
+
 const CANCEL = {
-  jab: ['jab', 'breaker', 'slam', 'parry'],
-  breaker: ['slam', 'jab', 'parry'],
+  jab: ['jab', 'breaker', 'slam', 'parry', 'blitz'],
+  breaker: ['slam', 'jab', 'parry', 'blitz'],
   slam: ['parry'],
-  parry: ['jab', 'breaker', 'slam', 'parry'],
+  parry: ['jab', 'breaker', 'slam', 'parry', 'blitz', 'upper', 'burst'],
+  blitz: ['upper', 'slam', 'jab', 'parry', 'blitz'],
+  upper: ['slam', 'jab', 'blitz', 'parry'],
+  burst: ['parry'],
 };
 
 /* ------------------------------------------------------------------ *
@@ -190,10 +229,35 @@ tuneBtn.addEventListener('click', () => setTuneOpen(tuneBody.hidden));
 if (window.innerWidth < 760) { setTuneOpen(false); S.hintT = 0; }
 syncLayerUi();
 
+/* ---- v1.2.0 skill bar (DOM): ready / locked / cooling sweep + meter cost ---- */
+const skillUiCache = new Map();
+function syncSkillUi() {
+  for (const btn of skillButtons) {
+    const type = btn.dataset.skill, sk = SKILLS[type];
+    const cd = S.skillCd[type];
+    const cool = cd > 0, poor = S.meter < sk.cost;
+    const cls = cool ? 'cooling' : poor ? 'locked' : 'ready';
+    const state = cool ? `${cd.toFixed(1)}s` : poor ? `NEED ${Math.ceil(sk.cost - S.meter)} SP` : 'READY';
+    const sweep = cool ? `${Math.round(clamp(cd / sk.cd, 0, 1) * 100)}%` : '0%';
+    const key = cls + '|' + state;
+    let prev = skillUiCache.get(type);
+    if (!prev) { prev = { class: '', state: '', sweep: '' }; skillUiCache.set(type, prev); }
+    if (prev.cls !== cls) {
+      btn.classList.remove('ready', 'locked', 'cooling');
+      btn.classList.add(cls);
+      btn.dataset.state = cls;
+      prev.cls = cls;
+    }
+    if (prev.state !== state) { btn.querySelector('.sk-state').textContent = state; prev.state = state; }
+    if (prev.sweep !== sweep) { btn.querySelector('.sk-sweep').style.height = sweep; prev.sweep = sweep; }
+    void key;
+  }
+}
+
 /* ------------------------------------------------------------------ *
  *  Input
  * ------------------------------------------------------------------ */
-const KEYMAP = { j: 'jab', z: 'jab', k: 'breaker', x: 'breaker', u: 'slam', ' ': 'slam', l: 'parry', c: 'parry' };
+const KEYMAP = { j: 'jab', z: 'jab', k: 'breaker', x: 'breaker', u: 'slam', ' ': 'slam', l: 'parry', c: 'parry', q: 'blitz', e: 'upper', r: 'burst' };
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -203,7 +267,7 @@ window.addEventListener('keydown', (e) => {
   const act = KEYMAP[k];
   if (act) {
     e.preventDefault();
-    if (!e.repeat) tryAttack(act);
+    if (!e.repeat) tryAction(act);
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -215,13 +279,22 @@ window.addEventListener('blur', () => { S.keys.left = S.keys.right = false; });
 
 for (const btn of touchButtons) {
   const act = btn.dataset.act;
-  const down = (e) => { e.preventDefault(); unlockAudio(); btn.classList.add('down'); tryAttack(act); };
+  const down = (e) => { e.preventDefault(); unlockAudio(); btn.classList.add('down'); tryAction(act); };
   const up = () => btn.classList.remove('down');
   btn.addEventListener('pointerdown', down);
   btn.addEventListener('pointerup', up);
   btn.addEventListener('pointercancel', up);
   btn.addEventListener('pointerleave', up);
   btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+for (const btn of skillButtons) {
+  const type = btn.dataset.skill;
+  const down = (e) => { e.preventDefault(); unlockAudio(); if (tryAction(type)) { btn.classList.add('down'); setTimeout(() => btn.classList.remove('down'), 110); } };
+  btn.addEventListener('pointerdown', down);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+if (fillSpBtn) {
+  fillSpBtn.addEventListener('click', () => { unlockAudio(); fillMeter(); });
 }
 
 function startAttack(type) {
@@ -231,6 +304,17 @@ function startAttack(type) {
   if (type === 'parry') hf.beep(1500, 0.035, { gain: 0.03, type: 'triangle', to: 2100 });
   else hf.playWhoosh(ATTACKS[type].weight);
   if (S.hintT > 1.2) S.hintT = 1.2;
+}
+
+/** Route a LIGHT action: standard attack or metered skill. */
+function tryAction(type) {
+  if (SKILLS[type]) return trySkill(type);
+  return tryAttack(type);
+}
+function startAction(type) {
+  if (SKILLS[type]) return startSkill(type);
+  startAttack(type);
+  return true;
 }
 
 function tryAttack(type) {
@@ -245,9 +329,111 @@ function tryAttack(type) {
 }
 
 /* ------------------------------------------------------------------ *
+ *  v1.2.0 — meter + skills
+ * ------------------------------------------------------------------ */
+function canUseSkill(type) {
+  return S.skillCd[type] <= 0 && S.meter >= SKILLS[type].cost;
+}
+
+/** Gauge feedback when a skill is locked (cooldown running or not enough SP). */
+function denySkill(type, kind) {
+  S.deny = { type, kind, t: 0.55 };
+  if (kind === 'sp') hf.beep(150, 0.07, { gain: 0.035, type: 'square', to: 120 });
+  else hf.beep(210, 0.05, { gain: 0.03, type: 'square' });
+}
+
+function trySkill(type) {
+  const f = fighter, sk = SKILLS[type];
+  if (f.staggerT > 0.14) return false;
+  S.inputs++;
+  if (S.skillCd[type] > 0) { denySkill(type, 'cd'); return false; }
+  if (S.meter < sk.cost) { denySkill(type, 'sp'); return false; }
+  if (!f.act) return startSkill(type);
+  const A = ATTACKS[f.act.type];
+  if (f.act.t >= A.cancelAt && CANCEL[f.act.type].includes(type)) return startSkill(type);
+  f.buffer = { type, t: BUFFER_TIME };
+  return false;
+}
+
+function startSkill(type) {
+  const sk = SKILLS[type], f = fighter;
+  if (!canUseSkill(type)) { denySkill(type, S.skillCd[type] > 0 ? 'cd' : 'sp'); return false; }
+  S.meterPrev = S.meter;
+  S.meter = Math.max(0, S.meter - sk.cost);
+  S.meterGain = -sk.cost;
+  S.meterHitT = 0.4;
+  S.skillCd[type] = sk.cd;
+  S.skillsUsed[type] += 1;
+  f.act = { type, t: 0, hit: false, hits: [false, false, false], ghosts: 0 };
+  f.buffer = null;
+  f.slamAnchor = null;
+  if (S.hintT > 1.2) S.hintT = 1.2;
+  note(`skill:${type} sp=${S.meter}`);
+  if (type === 'blitz') {
+    const dir = f.facing;
+    addDustBurst(f.x, GROUND, 8, -dir, 0.9);
+    S.smears.push({ kind: 'trail', x0: f.x, x1: f.x, y: GROUND - 150, t: 0, dur: 0.26, w: 150, alpha: 0.5, color: INK, edge: ACCENT });
+    hf.playWhoosh('blitz');
+  } else if (type === 'upper') {
+    hf.playWhoosh('upper');
+    addDust(f.x, GROUND, 4, { dir: -f.facing, power: 0.5 });
+  } else if (type === 'burst') {
+    // super-freeze cut-in first; the strike lands when the freeze releases
+    const froze = hf.superFreeze({
+      ms: sk.freeze, kind: 'burst',
+      zoomPunch: 0.05, zoomFreq: 22, zoomZeta: 0.55,
+      x: clamp(f.x + f.facing * 110, 100, W - 100), y: GROUND - 210,
+    });
+    S.cutIn = { seed: 1 + Math.floor(Math.random() * 998), froze };
+    S.flashTarget = 'fighter';
+    // the cut-in is accompanied by the charge suck-in (plays only if the freeze actually froze —
+    // with HITSTOP off the whole drama is gone, which is the point of the A/B switch)
+    if (froze) hf.playEvent('burstCharge', 1);
+    if (S.meterFullT > 0) S.meterFullT = 0;
+  }
+  return true;
+}
+
+function fillMeter() {
+  S.meterPrev = S.meter;
+  S.meter = METER_MAX;
+  S.meterHitT = 0.4;
+  S.meterPop = 1.3;
+  S.skillCd.blitz = 0; S.skillCd.upper = 0; S.skillCd.burst = 0;
+  note('sp:fill');
+}
+
+/** Add SP (battle actions). Fires the meter-full cue on crossing 100. */
+function gainMeter(n) {
+  if (n <= 0) return;
+  const before = S.meter;
+  S.meter = Math.min(METER_MAX, S.meter + n);
+  if (S.meter === before) return;
+  S.meterPrev = before;
+  S.meterGain = n;
+  S.meterHitT = 0.38;
+  S.meterPop = 1.22;
+  if (before < METER_MAX && S.meter >= METER_MAX) {
+    S.meterFullT = 1.0;
+    hf.meterFull({ screenFlash: 0.1 });
+    note('sp:MAX');
+  }
+}
+
+/** Real-time ticker (cooldowns, meter flashes) — runs on raw frame time, not game time. */
+function tickReal(dt) {
+  for (const k of Object.keys(S.skillCd)) if (S.skillCd[k] > 0) S.skillCd[k] = Math.max(0, S.skillCd[k] - dt);
+  if (S.meterHitT > 0) S.meterHitT = Math.max(0, S.meterHitT - dt);
+  if (S.meterFullT > 0) S.meterFullT = Math.max(0, S.meterFullT - dt);
+  if (S.deny) { S.deny.t -= dt; if (S.deny.t <= 0) S.deny = null; }
+  S.meterPop += (1 - S.meterPop) * Math.min(1, dt * 16);
+  if (S.meterFullT > 0) S.meterPop = Math.max(S.meterPop, 1 + 0.09 * S.meterFullT);
+}
+
+/* ------------------------------------------------------------------ *
  *  Readout (DOM)
  * ------------------------------------------------------------------ */
-function setReadout(label, dmg, ev, counter) {
+function setReadout(label, dmg, ev, counter, prefix = '') {
   const bits = [];
   bits.push(dmg > 0 ? `${dmg} DMG` : '');
   bits.push(ev.hitstop > 0 ? `HITSTOP ${Math.round(ev.hitstop)} ms` : 'HITSTOP off');
@@ -255,7 +441,7 @@ function setReadout(label, dmg, ev, counter) {
   bits.push(ev.zoom > 1.0005 ? `ZOOM ×${ev.zoom.toFixed(3)}` : 'ZOOM off');
   bits.push(ev.sparks > 0 ? `${ev.sparks} SPARKS` : 'FX off');
   bits.push(ev.sfx ? 'SFX on' : 'SFX off');
-  readoutEl.textContent = `${counter ? 'COUNTER · ' : ''}${label} — ${bits.filter(Boolean).join(' · ')}`;
+  readoutEl.textContent = `${prefix}${counter ? 'COUNTER · ' : ''}${label} — ${bits.filter(Boolean).join(' · ')}`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -351,6 +537,11 @@ function addWallCrack(side, y) {
  * ------------------------------------------------------------------ */
 function dummyCenter() { return [dummy.x, GROUND - dummy.h - 207]; }
 
+/** True while the dummy is open to a COUNTER (winding up, striking, recovering, or staggered). */
+function counterWindow(d) {
+  return d.phase === 'tele' || d.phase === 'strike' || d.phase === 'recover' || (d.counterWin > 0 && d.phase === 'stun');
+}
+
 function parryActive() {
   const a = fighter.act;
   return !!a && a.type === 'parry' && a.t <= ATTACKS.parry.active;
@@ -361,27 +552,42 @@ function spawnSmear(type) {
   const p = computeFighterPose();
   f.pose = p;
   const dir = f.facing;
-  const W = (pt) => [f.x + dir * FSC * (p.step + pt[0]), GROUND + FSC * (p.yOff + pt[1])];
-  const sh = W(p.shF);
-  let prev, tgt;
-  if (type === 'slam') { prev = W([18, -226]); tgt = W(p.handF); }
-  else {
-    const am = aimLocal(f, p.yOff, type); if (type === 'breaker') am[1] -= 14;
-    prev = W(p.handF); tgt = W(am);
-  }
-  const a0 = Math.atan2(prev[1] - sh[1], prev[0] - sh[0]);
-  const a1 = Math.atan2(tgt[1] - sh[1], tgt[0] - sh[0]);
-  const R = Math.max(96, Math.hypot(tgt[0] - sh[0], tgt[1] - sh[1]));
+  const Wp = (pt) => [f.x + dir * FSC * (p.step + pt[0]), GROUND + FSC * (p.yOff + pt[1])];
+  const sh = Wp(p.shF);
+  const ang = (pt) => Math.atan2(pt[1] - sh[1], pt[0] - sh[0]);
+  const rad = (pt) => Math.max(96, Math.hypot(pt[0] - sh[0], pt[1] - sh[1]));
 
-  if (type === 'jab') {
-    S.smears.push({ kind: 'streak', cx: sh[0], cy: sh[1], len: R, angle: a1, t: 0, dur: 0.13, alpha: 0.78, color: INK, edge: ACCENT });
+  if (type === 'jab' || type === 'blitzR' || type === 'blitzF') {
+    const tgt = type === 'jab' ? Wp(aimLocal(f, p.yOff, 'jab')) : Wp(p.handF);
+    const a1 = ang(tgt), R = rad(tgt);
+    const big = type === 'blitzF';
+    S.smears.push({
+      kind: 'streak', cx: sh[0], cy: sh[1], len: R, angle: a1, t: 0,
+      dur: big ? 0.16 : type === 'jab' ? 0.13 : 0.11,
+      alpha: big ? 0.72 : type === 'jab' ? 0.78 : 0.56, color: INK, edge: ACCENT,
+    });
   } else if (type === 'breaker') {
     // crescent sweeping upward into the rising fist
+    const am = aimLocal(f, p.yOff, 'breaker'); am[1] -= 14;
+    const tgt = Wp(am);
+    const a1 = ang(tgt), R = rad(tgt);
     S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.62, r1: R * 1.12, lo: a1, hi: a1 + 0.95, t: 0, dur: 0.18, alpha: 0.62, color: INK, edge: ACCENT });
   } else if (type === 'slam') {
-    let s0 = a0, s1 = a1;
+    const a0 = ang(Wp([18, -226])), tgt = Wp(p.handF);
+    let s0 = a0, s1 = ang(tgt);
+    const R = rad(tgt);
     if (s1 - s0 > Math.PI) s0 += TAU; else if (s1 - s0 < -Math.PI) s0 -= TAU;
     S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.62, r1: R * 1.04, lo: Math.min(s0, s1), hi: Math.max(s0, s1) + 0.2, t: 0, dur: 0.22, alpha: 0.4, color: INK, edge: ACCENT });
+  } else if (type === 'upper') {
+    // rising crescent from the low coil to the extended fist
+    const a0 = ang(Wp([30, -56])), tgt = Wp(p.handF), a1 = ang(tgt), R = rad(tgt);
+    S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.5, r1: R * 1.08, lo: Math.min(a0, a1) - 0.12, hi: Math.max(a0, a1) + 0.14, t: 0, dur: 0.2, alpha: 0.66, color: INK, edge: ACCENT });
+    S.smears.push({ kind: 'streak', cx: sh[0], cy: sh[1], len: R * 1.02, angle: a1, t: 0, dur: 0.14, alpha: 0.6, color: INK, edge: ACCENT });
+  } else if (type === 'burst') {
+    // the finisher: one long twin streak + a wide ink crescent behind it
+    const tgt = Wp(p.handF), a1 = ang(tgt), R = rad(tgt);
+    S.smears.push({ kind: 'arc', cx: sh[0], cy: sh[1], r0: R * 0.48, r1: R * 1.16, lo: a1 - 0.85, hi: a1 + 0.85, t: 0, dur: 0.26, alpha: 0.5, color: ACCENT, edge: INK });
+    S.smears.push({ kind: 'streak', cx: sh[0], cy: sh[1], len: R * 1.06, angle: a1, t: 0, dur: 0.22, alpha: 0.86, color: INK, edge: ACCENT });
   }
 }
 
@@ -409,7 +615,7 @@ function doHit(type) {
 
   const air = d.h > 3;
   note(`hit:${type}${air ? ':air' : ''} hp=${d.hp}`);
-  const counter = d.phase === 'tele' || d.phase === 'strike' || d.phase === 'recover' || (d.counterWin > 0 && d.phase === 'stun');
+  const counter = counterWindow(d);
 
   S.combo += 1; S.comboT = S.comboTMax; S.comboPop = 1.42;
   if (S.combo > S.best) { S.best = S.combo; bestEl.textContent = '×' + S.best; }
@@ -462,6 +668,8 @@ function doHit(type) {
 
   const dead = applyDamage(cx, cy, dmg, counter, ix + dir * (S.combo % 2 ? -30 : 30), iy - 24);
   if (tag) addTag(cx, cy - 142, tag, counter ? 'counter' : 'launch');
+  gainMeter(METER_GAIN[type] || 0);
+  if (counter) gainMeter(METER_GAIN.counterBonus);
   setReadout(A.label, dmg, ev, counter);
   if (dead) doKO(dir);
 }
@@ -489,8 +697,185 @@ function doParry() {
   addEmbers(ix, iy, 12);
   addDust(d.x, GROUND, 4, { dir: -dir, power: 0.7 });
   const dead = applyDamage(cx, cy, 10, false, ix + dir * 22, iy - 30);
-  setReadout('PARRY', 10, ev, false);
+  gainMeter(METER_GAIN.parryBonus);
+  setReadout('PARRY', 10, ev, false, `+${METER_GAIN.parryBonus} SP · `);
   if (dead) doKO(dir);
+}
+
+/* ------------------------------------------------------------------ *
+ *  v1.2.0 — skill hit handlers
+ * ------------------------------------------------------------------ */
+function bumpCombo(pop = 1.4) {
+  S.combo += 1; S.comboT = S.comboTMax; S.comboPop = pop;
+  if (S.combo > S.best) { S.best = S.combo; bestEl.textContent = '×' + S.best; }
+}
+
+/** Q — BLITZ DASH: 3-hit flurry with micro-hitstops 32 → 36 → 62 ms. */
+function doBlitzHit(i) {
+  const f = fighter, d = dummy, dir = f.facing, A = SKILLS.blitz;
+  const [cx, cy] = dummyCenter();
+  f.pose = computeFighterPose();
+  const air = d.h > 3;
+  const last = i === 2;
+  const counter = counterWindow(d);
+  const hs = A.hitstop[i];
+  const dmg = Math.round(A.hitDmg[i] * (counter ? 1.25 : 1));
+  note(`hit:blitz${i + 1} hp=${d.hp}`);
+  bumpCombo(last ? 1.46 : 1.34);
+  if (counter) S.counters += 1;
+
+  // impact sits on the dummy's front face (the glove is IK-solved separately)
+  const ix = cx - dir * 46 + rand(-1, 1) * 10;
+  const iy = GROUND - d.h - (last ? 190 : i === 0 ? 232 : 206) + rand(-1, 1) * 8;
+  const ov = {
+    hitstop: hs,
+    screenFlash: last ? 0.2 : 0.07,
+    zoomPunch: last ? 0.026 : 0.011,
+    shakeAmp: last ? 12 : 5,
+    burst: last ? 74 : 36,
+    burstDur: last ? 115 : 80,
+    sparks: last ? 15 : 6,
+    sparkLife: last ? 0.3 : 0.2,
+    knockback: last ? 300 : 70,
+    squashTarget: last ? 0.3 : 0.16,
+  };
+  S.flashTarget = 'dummy';
+  const ev = hf.triggerHit({ weight: 'blitz', x: ix, y: iy, dir, angle: last ? 0.2 : (i === 0 ? -0.45 : 0.3), combo: S.combo, target: d.squash, attacker: f.squash, overrides: ov });
+
+  d.phase = 'stun'; d.stunned = false; d.counterWin = 0; d.teleT = 0; d.beep2 = false;
+  d.staggerT = Math.max(d.staggerT, last ? 0.42 : 0.26);
+  if (last) {
+    d.vx += dir * 240; d.vy = Math.max(d.vy, 200); d.h = Math.max(d.h, 0.01);
+    addDust(d.x - dir * 8, GROUND, air ? 0 : 3, { dir, power: 0.6 });
+    addScuff(d.x, GROUND, dir, 30);
+    addEmbers(ix, iy, 7);
+  } else {
+    d.vx += dir * 34;
+  }
+  d.tilt.kick(dir * ev.knockback.x * 0.00042);
+  addTag(cx, cy - 150, counter ? 'COUNTER' : last ? 'FLURRY!' : 'BLITZ', counter ? 'counter' : last ? 'launch' : 'bounce');
+  const dead = applyDamage(cx, cy, dmg, counter, ix + dir * (i % 2 ? 18 : -18), iy - 26);
+  setReadout(last ? 'BLITZ — FINISH' : `BLITZ ${i + 1}/3`, dmg, ev, counter, `SP −${SKILLS.blitz.cost} · `);
+  if (dead) doKO(dir);
+}
+
+/** E — BREAKER UPPER: rising armor-breaker; shatters guard, launches high (apex slow-mo). */
+function doUpperHit() {
+  const f = fighter, d = dummy, dir = f.facing, A = SKILLS.upper;
+  const [cx, cy] = dummyCenter();
+  f.pose = computeFighterPose();
+  const air = d.h > 3;
+  const counter = counterWindow(d);
+  const guard = d.phase !== 'ko' && !d.stunned && d.guardT <= 0;
+  const dmg = Math.round(A.dmg * (counter ? 1.25 : 1));
+  const ix = f.x + dir * f.pose.fistWX;                 // real glove position (IK solved)
+  const iy = GROUND + f.pose.fistWY;
+  note(`hit:upper${guard ? ':guard' : ''}${counter ? ':counter' : ''} hp=${d.hp}`);
+  bumpCombo(1.44);
+  if (counter) S.counters += 1;
+
+  const ov = guard ? {
+    hitstop: 168, slowmo: 240, screenFlash: 0.34, burst: 150, burstDur: 220,
+    sparks: 28, sparkSpeed: 1480, debris: 14, zoomPunch: 0.056, shakeAmp: 19, shakeRot: 0.006,
+  } : null;
+  S.flashTarget = 'dummy';
+  const ev = hf.triggerHit({ weight: 'upper', x: ix, y: iy, dir, angle: dir > 0 ? -1.0 : Math.PI + 1.0, combo: S.combo, target: d.squash, attacker: f.squash, overrides: ov });
+
+  d.phase = 'stun'; d.stunned = false; d.counterWin = 0; d.teleT = 0; d.beep2 = false;
+  d.staggerT = Math.max(d.staggerT, 0.75);
+  d.launchedByUpper = true;
+  d.burstKO = false;
+  if (air) { d.vy = Math.max(d.vy, 1000); d.vx += dir * 170; }
+  else { d.vy = 1000; d.vx = dir * 250; d.h = Math.max(d.h, 0.01); d.bounces = 0; }
+  d.tilt.kick(dir * ev.knockback.x * 0.0005 + dir * 0.5);
+
+  if (guard) {
+    // ---- GUARD BREAK: crisp shatter burst, extra freeze, opens the counter window
+    S.guardBreaks += 1;
+    d.guardT = 1.15; d.stunned = true; d.counterWin = 1.15; d.staggerT = Math.max(d.staggerT, 1.15);
+    hf.triggerHitstop(58);
+    hf.triggerBurst({ x: cx, y: cy + 8, radius: 168, dur: 200, angle: 0, spikes: 9, inner: 0.64, color: PAPER });
+    hf.triggerSparks({ x: cx, y: cy + 10, angle: 0, count: 16, speed: 1050, spread: 1.6, life: 0.44, colors: [BONE, BRASS, ACCENT, INK] });
+    hf.triggerDebris({ x: cx, y: cy + 4, angle: -1.2, count: 10, speed: 880 });
+    if (hf.layers.flash) hf.triggerFlash({ screenFlash: 0.3, flash: 0.14 });
+    hf.beep(190, 0.15, { gain: 0.075, type: 'sawtooth', to: 70 });
+    addTag(cx, cy - 152, 'GUARD BREAK', 'wall');
+  } else {
+    addTag(cx, cy - 146, counter ? 'COUNTER' : air ? 'JUGGLE' : 'LAUNCH', counter ? 'counter' : 'launch');
+  }
+  addDust(d.x - dir * 4, GROUND, 4, { dir, power: 0.9 });
+  addEmbers(ix, iy, 10);
+  const dead = applyDamage(cx, cy, dmg, counter, cx, cy - 60);
+  setReadout('BREAKER UPPER', dmg, ev, counter, `SP −${A.cost}${guard ? ' · GUARD BREAK' : ''} · `);
+  if (dead) { d.launchedByUpper = false; doKO(dir); }
+}
+
+/** R — CRIMSON BURST: full-meter finisher. Double-fist strike → rocket into the wall → KO burst. */
+function doBurstHit() {
+  const f = fighter, d = dummy, dir = f.facing, A = SKILLS.burst;
+  const [cx, cy] = dummyCenter();
+  f.pose = computeFighterPose();
+  const counter = counterWindow(d);
+  const dmg = Math.round(A.dmg * (counter ? 1.25 : 1));
+  note(`hit:burst hp=${d.hp}`);
+  bumpCombo(1.6);
+  if (counter) S.counters += 1;
+
+  const ix = f.x + dir * (f.pose.fistWX - 22);
+  const iy = GROUND + f.pose.fistWY;
+  S.flashTarget = 'dummy';
+  const ev = hf.triggerHit({ weight: 'burst', x: cx, y: cy, dir, angle: 0, combo: S.combo, target: d.squash, attacker: f.squash });
+  // extra full-screen shockwave rings riding on the same layer switches
+  hf.triggerBurst({ x: cx, y: cy, radius: 252, dur: 460, angle: 0.2, spikes: 16, inner: 0.72, color: ACCENT });
+  hf.triggerBurst({ x: cx, y: cy, radius: 128, dur: 260, angle: 0.5, spikes: 12, inner: 0.42, color: INK });
+  addEmbers(cx, cy, 26);
+  addDustBurst(d.x, GROUND, 18, 0, 1.6);
+  addCrack(d.x, GROUND, 1.5);
+  addScuff(d.x, GROUND, dir, 120);
+
+  const alive = d.phase !== 'ko';
+  d.phase = 'stun'; d.stunned = false; d.counterWin = 0; d.guardT = 0; d.teleT = 0; d.beep2 = false;
+  d.staggerT = 1.2; d.launchedByUpper = false; d.burstKO = alive;
+  d.vy = 620; d.vx = dir * 1950; d.h = Math.max(d.h, 1); d.bounces = 0;
+  d.tilt.kick(dir * 2.2);
+  addTag(cx, cy - 150, 'CRIMSON BURST', 'counter');
+  const dead = applyDamage(cx, cy, dmg, counter, cx + dir * 20, cy - 50);
+  setReadout('CRIMSON BURST', dmg, ev, counter, `SP −${A.cost} · `);
+  if (dead) { d.burstKO = false; doKO(dir); }
+}
+
+/** Per-frame tick for the active skill (called from updateGame with game dt). */
+function tickSkill(act, dt) {
+  const type = act.type, sk = SKILLS[type];
+  if (type === 'blitz') {
+    // ghost trail through the dash
+    while (act.ghosts < sk.ghostAt.length && act.t >= sk.ghostAt[act.ghosts]) {
+      // each ghost lags further behind the fighter so the short 20 px dash still reads as a trail
+      const back = 4 + 9 * (sk.ghostAt.length - 1 - act.ghosts);
+      spawnGhost({ life: 0.22, alpha: act.ghosts < 2 ? 0.55 : 0.42, color: act.ghosts % 2 ? ACCENT : INK, x: fighter.x + fighter.recoil.x - fighter.facing * back });
+      act.ghosts++;
+    }
+    for (let i = 0; i < sk.hits.length; i++) {
+      if (!act.hits[i] && act.t >= sk.hits[i]) {
+        act.hits[i] = true;
+        spawnSmear(i === 0 ? 'jab' : i === 1 ? 'blitzR' : 'blitzF');
+        doBlitzHit(i);
+        if (!fighter.act) break;
+      }
+    }
+  } else if (type === 'upper') {
+    if (!act.hit && act.t >= sk.startup) {
+      act.hit = true;
+      spawnSmear('upper');
+      doUpperHit();
+    }
+  } else if (type === 'burst') {
+    if (!act.hit && act.t >= sk.startup) {
+      act.hit = true;
+      spawnSmear('burst');
+      doBurstHit();
+    }
+  }
 }
 
 function doHurt() {
@@ -531,6 +916,7 @@ function respawnDummy() {
   d.broken = false; d.phase = 'idle'; d.staggerT = 0; d.stunned = false; d.counterWin = 0;
   d.timer = 2.4; d.alpha = 1; d.spawnT = 0; d.tilt.reset(); d.squash.reset(); d.bounces = 0;
   d.teleT = 0; d.strikeT = 0; d.recT = 0; d.beep2 = false;
+  d.guardT = 0; d.launchedByUpper = false; d.burstKO = false;
 }
 
 function groundBounce(impact) {
@@ -575,6 +961,7 @@ function wallSplat(side) {
   d.vy = Math.max(d.vy * 0.5 + 140, 300);
   d.h = Math.max(d.h, 0.01);
   d.bounces = 0; d.phase = 'stun'; d.staggerT = Math.max(d.staggerT, 0.35); d.stunned = false;
+  d.launchedByUpper = false;
   S.flashTarget = 'dummy';
   const ev = hf.triggerHit({
     weight: 'heavy', x: wallX - side * 10, y: cy, dir: -side, angle: side > 0 ? Math.PI - 0.35 : 0.35, combo: S.combo,
@@ -587,7 +974,8 @@ function wallSplat(side) {
   addScuff(wallX - side * 70, GROUND, -side, 60);
   const dead = applyDamage(d.x, cy, 8, true, d.x - side * 4, cy - 34);
   setReadout('WALL SPLAT', 8, ev, true);
-  if (dead) doKO(-side);
+  if (d.burstKO) { d.burstKO = false; doKO(-side); }   // CRIMSON BURST: the wall impact is the KO blow
+  else if (dead) doKO(-side);
 }
 
 function startTele() {
@@ -644,17 +1032,20 @@ function updateGame(dt) {
   if (f.act) {
     const A = ATTACKS[f.act.type];
     f.act.t += dt;
-    if (f.act.type !== 'parry' && !f.act.hit && f.act.t >= A.startup) {
+    if (SKILLS[f.act.type]) {
+      tickSkill(f.act, dt);
+    } else if (f.act.type !== 'parry' && !f.act.hit && f.act.t >= A.startup) {
       f.act.hit = true;
       spawnSmear(f.act.type);
       doHit(f.act.type);
     }
     if (f.act) {
       if (f.buffer && f.act.t >= A.cancelAt && CANCEL[f.act.type].includes(f.buffer.type)) {
-        startAttack(f.buffer.type);
+        const b = f.buffer; f.buffer = null;
+        startAction(b.type);
       } else if (f.act.t >= A.total) {
         f.act = null;
-        if (f.buffer) startAttack(f.buffer.type);
+        if (f.buffer) { const b = f.buffer; f.buffer = null; startAction(b.type); }
       }
     }
   }
@@ -663,13 +1054,18 @@ function updateGame(dt) {
   const dx = d.x - f.x;
   if (!f.act && Math.abs(dx) > 24) f.facing = dx >= 0 ? 1 : -1;
   if (d.phase !== 'ko' || d.koT < 0.25) {
-    const targetX = clamp(d.x - f.facing * (S.standoff - (d.h > 2 ? 14 : 0)), WALL_L + 46, WALL_R - 46);
+    let gap = S.standoff - (d.h > 2 ? 14 : 0);
+    let rate = 9, vmax = 1200;
+    // BLITZ DASH: the gap closes fast during the dash instead of the normal glide
+    if (f.act && f.act.type === 'blitz' && f.act.t < SKILLS.blitz.hits[0]) { gap = S.standoff - SKILLS.blitz.dashBy; rate = 26; vmax = 2600; }
+    const targetX = clamp(d.x - f.facing * gap, WALL_L + 46, WALL_R - 46);
     const want = targetX - f.x;
-    f.x += clamp(want * Math.min(1, dt * 9), -1200 * dt, 1200 * dt);
+    f.x += clamp(want * Math.min(1, dt * rate), -vmax * dt, vmax * dt);
   }
 
   // ---- dummy timers
   d.tilt.update(dt); d.squash.update(dt);
+  if (d.guardT > 0) d.guardT = Math.max(0, d.guardT - dt);
   if (d.spawnT < 1) d.spawnT = Math.min(1, d.spawnT + dt * 4.5);
   if (d.counterWin > 0) d.counterWin -= dt;
   if (d.ghostDelay > 0) d.ghostDelay -= dt;
@@ -740,6 +1136,7 @@ function updateGame(dt) {
     for (let i = arr.length - 1; i >= 0; i--) { arr[i].life -= dt; if (arr[i].life <= 0) arr.splice(i, 1); }
   }
   if (S.stamp) { S.stamp.t += dt; if (S.stamp.t >= S.stamp.dur) S.stamp = null; }
+  if (S.apexT > 0) S.apexT = Math.max(0, S.apexT - dt);
 
   // pose for next render (and for the next spawnSmear)
   f.pose = computeFighterPose();
@@ -753,9 +1150,20 @@ function updateDummyPhysics(dt) {
     d.h += d.vy * dt;
     d.x += d.vx * dt;
     d.vx *= Math.exp(-0.35 * dt);
+    // v1.2.0 — BREAKER UPPER: brief slow-motion peak at the top of the launch
+    // (time to read the juggle and press U for the air spike)
+    if (d.launchedByUpper && d.vy <= 0 && d.h > 30 && d.phase !== 'ko') {
+      d.launchedByUpper = false;
+      hf.triggerHitstop(70, { slowmo: 260, slowmoScale: 0.22 });
+      hf.triggerZoom({ punch: 0.03, freq: 34, zeta: 0.5, x: d.x, y: GROUND - d.h - 207 });
+      hf.triggerSparks({ x: d.x, y: GROUND - d.h - 120, angle: -Math.PI / 2, count: 6, speed: 520, spread: 0.8, life: 0.3 });
+      S.apexT = 0.5;
+      note('APEX');
+    }
     wallCheck();
     if (d.h <= 0) {
       d.h = 0;
+      d.launchedByUpper = false;
       if (d.phase === 'ko') { d.vy = 0; d.vx *= 0.4; }
       else if (d.vy < -430 && d.bounces < 3) {
         groundBounce(-d.vy);
@@ -829,11 +1237,13 @@ function finishPose(p) {
 }
 
 /** Desired contact point on the dummy, converted into pose space (pre-1.15 scale). */
+const AIM_OFF = { slam: [34, 52], upper: [42, 43], burst: [34, 4], blitz: [42, 18] };   // [inset, height above centre]
 function aimLocal(f, yOff, type) {
   const d = dummy, dir = f.facing;
   const cx = d.x, cy = GROUND - d.h - 207;
-  const wx = cx - dir * (type === 'slam' ? 34 : 40);
-  const wy = cy - (type === 'slam' ? 52 : 4);
+  const off = AIM_OFF[type] || [40, 4];
+  const wx = cx - dir * off[0];
+  const wy = cy - off[1];
   const lx = (wx - f.x) * dir / FSC;
   const ly = (wy - GROUND) / FSC - yOff;
   return [lx, ly];
@@ -959,6 +1369,95 @@ function computeFighterPose() {
       p.front = mix2(g, restF, b); p.rear = mix2(r, restR, b);
       p.lean = -0.1 * (1 - b); p.yOff = 5 * (1 - b);
     }
+  } else if (act.type === 'blitz') {
+    /* Q — BLITZ DASH: dash in low, then lead jab → rear cross → double-fist push.
+     * The extended pose is held AT each hit frame (hits fire on the hitstops' first frame). */
+    const h0 = A.hits[0], h1 = A.hits[1], h2 = A.hits[2];
+    const aimB = aimLocal(f, 0, 'blitz');
+    const extF = [aimB[0] - 2, aimB[1]];         // lead fist on the dummy's face area
+    const extR = [aimB[0] - 18, aimB[1] + 14];   // rear cross, slightly short + under
+    if (tt < h0) {
+      const u = easeOutCubic(clamp(tt / h0, 0, 1));
+      p.step = 12 * u; p.lean = 0.18 * u; p.torsoX = 12 * u; p.yOff = 6 * u;
+      p.front = mix2(restF, [22, -132], u); p.rear = mix2(restR, [10, -156], u);
+      p.frontFoot = [42 + 14 * u, -6]; p.rearFoot = [-46 - 12 * u, -6];
+    } else if (tt < h1) {
+      const r = easeInOutCubic(clamp((tt - h0 - 0.035) / (h1 - h0 - 0.035), 0, 1));
+      p.step = 12; p.lean = 0.2; p.torsoX = 15; p.yOff = 4;
+      p.front = mix2(extF, [26, -134], r);
+      p.rear = mix2([10, -156], [6, -140], r);
+      p.frontFoot = [56, -6]; p.rearFoot = [-58, -6];
+    } else if (tt < h2) {
+      const r = easeInOutCubic(clamp((tt - h1 - 0.035) / (h2 - h1 - 0.035), 0, 1));
+      p.step = 14; p.lean = 0.24; p.torsoX = 18; p.yOff = 3;
+      p.front = mix2([26, -134], [30, -146], r);
+      p.rear = mix2(extR, [10, -140], r);
+      p.frontFoot = [58, -6]; p.rearFoot = [-60, -6];
+    } else if (tt < A.cancelAt) {
+      const r = easeInOutCubic(clamp((tt - h2 - 0.03) / (A.cancelAt - h2 - 0.03), 0, 1));
+      p.step = 16; p.lean = 0.22; p.torsoX = 16; p.yOff = 2;
+      p.front = mix2(extF, [34, -142], r);
+      p.rear = mix2(extR, [6, -136], r);
+      p.frontFoot = [60, -6]; p.rearFoot = [-62, -6];
+    } else {
+      const b = easeInOutCubic(clamp((tt - A.cancelAt) / (A.total - A.cancelAt), 0, 1));
+      p.step = 16 * (1 - b); p.lean = 0.22 * (1 - b); p.torsoX = 16 * (1 - b); p.yOff = 2 * (1 - b);
+      p.front = mix2(extF, restF, b); p.rear = mix2(extR, restR, b);
+      p.frontFoot = mix2([60, -6], [42, -6], b); p.rearFoot = mix2([-62, -6], [-46, -6], b);
+    }
+  } else if (act.type === 'upper') {
+    /* E — BREAKER UPPER: drop low, then explode up with a rising lead-hand uppercut.
+     * Fully extended AT tt = startup (that is the hit frame the freeze holds). */
+    const S0 = A.startup, load = S0 * 0.45;
+    const riseY = -26, stepU = 14, leanU = -0.12, torsoU = 16;
+    const aimU = aimLocal(f, riseY, 'upper');
+    const extU = [aimU[0] - stepU, aimU[1]];
+    const coilF = [26, -64];
+    if (tt < load) {
+      const u = easeOutQuad(clamp(tt / load, 0, 1));
+      p.yOff = 18 * u; p.lean = 0.26 * u; p.torsoX = -2 * u;
+      p.front = mix2(restF, coilF, u);
+      p.frontFoot = [44, -6]; p.rearFoot = [-50, -6];
+    } else if (tt < S0) {
+      const e = easeOutCubic(clamp((tt - load) / (S0 - load), 0, 1));
+      p.yOff = lerp(18, riseY, e); p.lean = lerp(0.26, leanU, e); p.torsoX = lerp(-2, torsoU, e);
+      p.step = stepU * e;
+      p.front = mix2(coilF, extU, e); p.rear = mix2(restR, [18, -108], e);
+      p.frontFoot = mix2([44, -6], [56, -6], e); p.rearFoot = mix2([-50, -6], [-54, -12], e);
+    } else {
+      const b = easeInOutCubic(clamp((tt - S0 - 0.12) / (A.total - S0 - 0.12), 0, 1));
+      p.yOff = lerp(riseY, 0, b); p.lean = lerp(leanU, 0, b); p.torsoX = lerp(torsoU, 0, b);
+      p.step = stepU * (1 - b);
+      p.front = mix2(extU, restF, b); p.rear = mix2([18, -108], restR, b);
+      p.frontFoot = mix2([56, -6], [42, -6], b); p.rearFoot = mix2([-54, -12], [-46, -6], b);
+    }
+  } else if (act.type === 'burst') {
+    /* R — CRIMSON BURST: loaded low (shown under the cut-in), then a full-body
+     * double-fist cross that is fully extended AT tt = startup. */
+    const S0 = A.startup, load = S0 * 0.35;
+    const riseY = -8, stepB = 20, leanB = 0.3, torsoB = 20;
+    const aimB = aimLocal(f, riseY, 'burst');
+    const extF = [aimB[0], aimB[1]];
+    const extR = [aimB[0] - 28, aimB[1] + 18];
+    const loadF = [26, -108], loadR = [-10, -104];
+    if (tt < load) {
+      p.yOff = 10; p.lean = -0.26; p.torsoX = -14;
+      p.front = loadF; p.rear = loadR;
+      p.frontFoot = [40, -6]; p.rearFoot = [-52, -6];
+    } else if (tt < S0) {
+      const e = easeOutCubic(clamp((tt - load) / (S0 - load), 0, 1));
+      p.yOff = lerp(10, riseY, e); p.lean = lerp(-0.26, leanB, e); p.torsoX = lerp(-14, torsoB, e);
+      p.step = stepB * e;
+      p.front = mix2(loadF, extF, e); p.rear = mix2(loadR, extR, e);
+      p.frontFoot = mix2([40, -6], [62, -6], e); p.rearFoot = mix2([-52, -6], [-64, -6], e);
+    } else {
+      const hold = clamp((tt - S0) / 0.1, 0, 1);
+      const b = easeInOutCubic(clamp((tt - S0 - 0.34) / (A.total - S0 - 0.34), 0, 1));
+      p.yOff = lerp(riseY + 4 * hold, 0, b); p.lean = lerp(leanB + 0.06 * hold, 0, b); p.torsoX = lerp(torsoB + 2 * hold, 0, b);
+      p.step = stepB * (1 - b);
+      p.front = mix2(extF, restF, b); p.rear = mix2(extR, restR, b);
+      p.frontFoot = mix2([62, -6], [42, -6], b); p.rearFoot = mix2([-64, -6], [-46, -6], b);
+    }
   }
   return finishPose(p);
 }
@@ -967,6 +1466,7 @@ function computeFighterPose() {
  *  Render
  * ------------------------------------------------------------------ */
 let SCALE = 1, DPR = 1;
+let cutInPreviewK = null;       // QA only: force the cut-in overlay at this progress
 
 function resize() {
   const cw = canvas.clientWidth || 640;
@@ -1255,6 +1755,25 @@ function drawSmears() {
   for (const m of S.smears) {
     const k = clamp(m.t / m.dur, 0, 1);
     const a = Math.pow(1 - k, 1.45);
+    if (m.kind === 'trail') {
+      // BLITZ dash smear: a flat ink band that stretches out from the launch point to the fighter
+      const x1 = m.follow ? fighter.x : m.x1;
+      const sx0 = m.x0, sx1 = x1;
+      const xa = Math.min(sx0, sx1), xb = Math.max(sx0, sx1);
+      if (xb - xa < 4) continue;
+      const h = m.w * (0.55 + 0.45 * (1 - k));
+      ctx.save();
+      ctx.globalAlpha = Math.pow(1 - k, 1.15) * (m.alpha ?? 0.5);
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.moveTo(xa, m.y - h * 0.5); ctx.lineTo(xb, m.y - 12); ctx.lineTo(xb, m.y + 12); ctx.lineTo(xa, m.y + h * 0.5);
+      ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = Math.pow(1 - k, 1.15);
+      ctx.strokeStyle = m.edge; ctx.lineWidth = 4; ctx.lineCap = 'butt';
+      ctx.beginPath(); ctx.moveTo(xa, m.y - h * 0.42); ctx.lineTo(xb, m.y - 11); ctx.stroke();
+      ctx.restore();
+      continue;
+    }
     ctx.save();
     ctx.translate(m.cx, m.cy);
     if (m.kind === 'arc') {
@@ -1287,18 +1806,41 @@ function drawSmears() {
   }
 }
 
+/** Snapshot of the fighter's draw state — enough to redraw the same silhouette later (ghosts). */
+function spawnGhost({ life = 0.22, alpha = 0.5, color = INK, pose = null, x = null, facing = null } = {}) {
+  const f = fighter;
+  const snap = {
+    x: x ?? f.x + f.recoil.x, facing: facing ?? f.facing, pose: pose || computeFighterPose(),
+    sx: f.squash.scaleX, sy: f.squash.scaleY, time: S.time,
+  };
+  return hf.afterimage({
+    life, alpha,
+    draw: (c) => drawFighterShape({
+      x: snap.x, facing: snap.facing, pose: snap.pose, sx: snap.sx, sy: snap.sy, time: snap.time,
+      ink: color, acc: color, bone: color, brass: color, ghost: true,
+    }),
+  });
+}
+
 function drawFighter() {
   const f = fighter, p = f.pose;
   if (!p) return;
   const fl = S.flashTarget === 'fighter' ? hf.flash : 0;
-  const ink = mixHex(INK, WHITE_HOT, fl * 0.9);
-  const acc = mixHex(ACCENT, WHITE_HOT, fl * 0.55);
-  const bone = mixHex(BONE, INK, fl * 0.7);
+  drawFighterShape({
+    x: f.x + f.recoil.x, facing: f.facing, pose: p, sx: f.squash.scaleX, sy: f.squash.scaleY, time: S.time,
+    ink: mixHex(INK, WHITE_HOT, fl * 0.9), acc: mixHex(ACCENT, WHITE_HOT, fl * 0.55),
+    bone: mixHex(BONE, INK, fl * 0.7), brass: BRASS, ghost: false,
+  });
+}
 
+/** Draw the fighter (or a flat ghost of it — afterimages pass one colour for every part). */
+function drawFighterShape(st) {
+  const p = st.pose, ink = st.ink, acc = st.acc, bone = st.bone, ghost = !!st.ghost;
+  const t = st.time;
   ctx.save();
-  ctx.translate(f.x + f.recoil.x, GROUND);
-  ctx.scale(f.squash.scaleX, f.squash.scaleY);
-  ctx.scale(f.facing * FSC, FSC);
+  ctx.translate(st.x, GROUND);
+  ctx.scale(st.sx, st.sy);
+  ctx.scale(st.facing * FSC, FSC);
   ctx.translate(p.step || 0, 0);
   ctx.translate(0, p.yOff);
 
@@ -1327,15 +1869,17 @@ function drawFighter() {
   const shF = p.shF || rot(30, -142);
 
   // belt tail (secondary motion)
-  const bp = rot(-26, -90);
-  const sway = Math.sin(S.time * 7.5) * 4;
-  ctx.fillStyle = acc;
-  ctx.beginPath();
-  ctx.moveTo(bp[0] + 2, bp[1] - 2);
-  ctx.lineTo(bp[0] - 30, bp[1] + 8 + sway);
-  ctx.lineTo(bp[0] - 24, bp[1] + 21 + sway);
-  ctx.lineTo(bp[0] + 4, bp[1] + 8);
-  ctx.closePath(); ctx.fill();
+  if (!ghost) {
+    const bp = rot(-26, -90);
+    const sway = Math.sin(t * 7.5) * 4;
+    ctx.fillStyle = acc;
+    ctx.beginPath();
+    ctx.moveTo(bp[0] + 2, bp[1] - 2);
+    ctx.lineTo(bp[0] - 30, bp[1] + 8 + sway);
+    ctx.lineTo(bp[0] - 24, bp[1] + 21 + sway);
+    ctx.lineTo(bp[0] + 4, bp[1] + 8);
+    ctx.closePath(); ctx.fill();
+  }
 
   // rear arm (behind the torso) — upper arm + forearm, solved with 2-bone IK
   if (p.elbowR) {
@@ -1354,12 +1898,14 @@ function drawFighter() {
   ctx.moveTo(-25, -88); ctx.lineTo(31, -88); ctx.lineTo(43, -148);
   ctx.quadraticCurveTo(44, -157, 34, -158); ctx.lineTo(-12, -161);
   ctx.quadraticCurveTo(-23, -160, -23, -150); ctx.closePath(); ctx.fill();
-  // lapel slash
-  ctx.strokeStyle = bone; ctx.lineWidth = 5; ctx.lineCap = 'butt';
-  ctx.beginPath(); ctx.moveTo(30, -144); ctx.lineTo(-2, -102); ctx.stroke();
-  // shoulder pin + belt
-  ctx.fillStyle = BRASS; circle(25, -146, 6); ctx.fill();
-  ctx.fillStyle = acc; ctx.fillRect(-28, -98, 60, 10);
+  if (!ghost) {
+    // lapel slash
+    ctx.strokeStyle = bone; ctx.lineWidth = 5; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.moveTo(30, -144); ctx.lineTo(-2, -102); ctx.stroke();
+    // shoulder pin + belt
+    ctx.fillStyle = st.brass; circle(25, -146, 6); ctx.fill();
+    ctx.fillStyle = acc; ctx.fillRect(-28, -98, 60, 10);
+  }
   ctx.restore();
 
   // head
@@ -1367,18 +1913,20 @@ function drawFighter() {
   ctx.save();
   ctx.translate(hp[0], hp[1]); ctx.rotate(p.lean * 0.55);
   ctx.fillStyle = ink; rr(-23, -23, 46, 46, 10); ctx.fill();
-  ctx.fillStyle = bone; rr(-2, -13, 24, 9, 2); ctx.fill();
-  ctx.fillStyle = acc; ctx.fillRect(-23, -21, 46, 7);
-  const tw = Math.sin(S.time * 8) * 5;
-  ctx.beginPath(); ctx.moveTo(-23, -20); ctx.lineTo(-23 - 34, -28 + tw); ctx.lineTo(-23 - 30, -16 + tw); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(-23, -15); ctx.lineTo(-23 - 38, -6 - tw); ctx.lineTo(-23 - 17, -4 - tw); ctx.closePath(); ctx.fill();
+  if (!ghost) {
+    ctx.fillStyle = bone; rr(-2, -13, 24, 9, 2); ctx.fill();
+    ctx.fillStyle = acc; ctx.fillRect(-23, -21, 46, 7);
+    const tw = Math.sin(t * 8) * 5;
+    ctx.beginPath(); ctx.moveTo(-23, -20); ctx.lineTo(-23 - 34, -28 + tw); ctx.lineTo(-23 - 30, -16 + tw); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-23, -15); ctx.lineTo(-23 - 38, -6 - tw); ctx.lineTo(-23 - 17, -4 - tw); ctx.closePath(); ctx.fill();
+  }
   ctx.restore();
 
   // rear glove — chin guard, drawn in front of the torso
   {
     const [rx, ry] = p.handR || p.rear;
     ctx.fillStyle = acc; rr(rx - 15, ry - 15, 30, 30, 7); ctx.fill();
-    ctx.fillStyle = bone; ctx.fillRect(rx - 15, ry - 3, 30, 3.5);
+    if (!ghost) { ctx.fillStyle = bone; ctx.fillRect(rx - 15, ry - 3, 30, 3.5); }
   }
 
   // front arm + glove (lead hand) — shoulder → elbow → glove
@@ -1397,12 +1945,12 @@ function drawFighter() {
     }
     ctx.save(); ctx.translate(fx, fy);
     ctx.fillStyle = acc; rr(-19, -19, 38, 38, 8); ctx.fill();
-    ctx.fillStyle = bone; ctx.fillRect(-19, -5, 38, 4);
+    if (!ghost) { ctx.fillStyle = bone; ctx.fillRect(-19, -5, 38, 4); }
     ctx.restore();
   }
 
   // parry guard arc
-  if (p.guard > 0.01) {
+  if (!ghost && p.guard > 0.01) {
     ctx.save();
     ctx.globalAlpha = p.guard;
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 10; ctx.lineCap = 'round';
@@ -1465,6 +2013,150 @@ function drawFloaters() {
   }
 }
 
+/* v1.2.0 — SP meter + Q/E/R skill plates, drawn on the player's side of the HUD. */
+function drawSkillHud() {
+  const x = 46, w = 300, y = 598, h = 16;
+  const open = S.meter >= METER_MAX;
+  const shake = S.deny ? Math.sin(S.deny.t * 70) * (S.deny.t / 0.55) * 5 : 0;
+  ctx.save();
+  ctx.translate(shake, 0);
+  ctx.textBaseline = 'alphabetic';
+
+  // labels
+  ctx.font = `11px ${MONO}`; ctx.fillStyle = INK; ctx.textAlign = 'left';
+  ctx.fillText('SP', x, y - 6);
+  ctx.fillStyle = open ? ACCENT : INK;
+  ctx.fillText(S.deny ? (S.deny.kind === 'sp' ? 'NOT ENOUGH SP' : 'ON COOLDOWN') : open ? 'METER MAX' : 'SPECIAL', x + 22, y - 6);
+  ctx.fillStyle = INK; ctx.textAlign = 'right';
+  ctx.fillText(`${Math.floor(S.meter)} / ${METER_MAX}`, x + w, y - 6);
+
+  // bar
+  ctx.fillStyle = PAPER; ctx.fillRect(x, y, w, h);
+  const fillW = w * clamp(S.meter / METER_MAX, 0, 1);
+  ctx.fillStyle = open ? ACCENT : INK; ctx.fillRect(x, y, fillW, h);
+  // gain / spend flash on the changed segment
+  if (S.meterHitT > 0 && S.meterGain) {
+    const a = clamp(S.meterHitT / 0.38, 0, 1);
+    const lo = Math.min(S.meterPrev, S.meter) / METER_MAX * w;
+    const hi = Math.max(S.meterPrev, S.meter) / METER_MAX * w;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = S.meterGain > 0 ? ACCENT : PAPER;
+    ctx.fillRect(x + lo, y, hi - lo, h);
+    ctx.globalAlpha = 1;
+  }
+  // full-meter sweep
+  if (S.meterFullT > 0) {
+    const bx = x + (1 - S.meterFullT) * (w + 80) - 80;
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ctx.globalAlpha = clamp(S.meterFullT * 1.2, 0, 0.9); ctx.fillStyle = BONE;
+    ctx.fillRect(bx, y, 70, h);
+    ctx.restore();
+  }
+  // cost threshold ticks 20 / 30
+  ctx.fillStyle = PAPER;
+  for (const t of [SKILLS.blitz.cost, SKILLS.upper.cost]) ctx.fillRect(x + Math.round(w * t / METER_MAX) - 1, y, 2, h);
+  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+
+  // skill plates Q / E / R
+  const py = y + h + 5, ph = 30, pw = 96, gap = 6;
+  let px = x;
+  for (const type of ['blitz', 'upper', 'burst']) {
+    const sk = SKILLS[type];
+    const cd = S.skillCd[type], cool = cd > 0, poor = S.meter < sk.cost;
+    const ready = !cool && !poor;
+    const denied = S.deny && S.deny.type === type;
+    ctx.fillStyle = ready ? INK : PAPER;
+    ctx.fillRect(px, py, pw, ph);
+    if (cool) {
+      ctx.fillStyle = 'rgba(23,19,14,0.2)';
+      ctx.fillRect(px, py, pw, ph * clamp(cd / sk.cd, 0, 1));
+    }
+    // key chip
+    ctx.fillStyle = denied ? ACCENT : ready ? ACCENT : INK;
+    ctx.fillRect(px, py, 22, ph);
+    ctx.fillStyle = BONE;
+    ctx.font = `400 17px ${DISPLAY}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(sk.key.toUpperCase(), px + 11, py + ph / 2 + 2);
+    // name
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = `11px ${MONO}`;
+    ctx.fillStyle = ready ? BONE : INK;
+    ctx.fillText(sk.short, px + 27, py + 13);
+    // state line
+    ctx.font = `10px ${MONO}`;
+    const state = cool ? `${cd.toFixed(1)}s` : poor ? `${sk.cost} SP` : 'READY';
+    ctx.fillStyle = ready ? BRASS : poor ? ACCENT : INK;
+    ctx.fillText(state, px + 27, py + 25);
+    if (!ready) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(px, py, pw, ph); }
+    if (denied) { ctx.strokeStyle = ACCENT; ctx.lineWidth = 3; ctx.strokeRect(px - 2, py - 2, pw + 4, ph + 4); }
+    px += pw + gap;
+  }
+  ctx.restore();
+}
+
+/* v1.2.0 — CRIMSON BURST cut-in: ink field, vermilion speed lines, title band.
+ * Driven by hf.superFreezeK (real-time progress 0→1 through the super-freeze). */
+function drawBurstCutIn(k) {
+  const seed = S.cutIn ? S.cutIn.seed : 1;
+  const inK = clamp(k / 0.12, 0, 1);
+  const outK = clamp((k - 0.82) / 0.18, 0, 1);
+  const a = inK * (1 - outK);
+  const R = (i, m) => { const v = Math.sin(seed * 12.9898 + i * 78.233 + m) * 43758.5453; return v - Math.floor(v); };
+  ctx.save();
+
+  // ink field
+  ctx.globalAlpha = a * 0.95;
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, W, H);
+
+  // diagonal speed lines sweeping right → left
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.rotate(-0.21);
+  ctx.translate(-W / 2, -H / 2);
+  for (let i = 0; i < 26; i++) {
+    const r1 = R(i, 1), r2 = R(i, 2), r3 = R(i, 3);
+    const y = -120 + (i / 26) * (H + 240) + (r1 - 0.5) * 26;
+    const thick = 2 + r2 * 8;
+    const len = 260 + r1 * 820;
+    const speed = 2400 + r3 * 2600;
+    const x = W + 260 - ((speed * k + r1 * 1300) % (W + 1500));
+    ctx.globalAlpha = a * (0.3 + 0.6 * r3);
+    ctx.fillStyle = i % 4 === 0 ? BONE : i % 2 === 0 ? ACCENT : 'rgba(217,56,30,0.55)';   // flat vermilion / bone, no glow
+    ctx.fillRect(x, y, len, thick);
+  }
+  ctx.restore();
+
+  // title band: vermilion slab that slams in from the right
+  const slide = (1 - easeOutCubic(inK)) * 420;
+  ctx.save();
+  ctx.translate(slide, 0);
+  ctx.globalAlpha = a;
+  ctx.fillStyle = ACCENT;
+  ctx.beginPath();
+  ctx.moveTo(-120 + 46, 296); ctx.lineTo(W + 120 + 46, 296);
+  ctx.lineTo(W + 120 - 46, 468); ctx.lineTo(-120 - 46, 468);
+  ctx.closePath(); ctx.fill();
+  // hard ink rules above / below the slab
+  ctx.fillStyle = INK; ctx.fillRect(-120, 281, W + 240, 15); ctx.fillRect(-120, 468, W + 240, 15);
+  // small caption row
+  ctx.font = `13px ${MONO}`; ctx.fillStyle = BONE; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('R — ULTIMATE FINISHER — SP 100 SPENT', 92, 272);
+  // title
+  ctx.font = `400 150px ${DISPLAY}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = INK; ctx.fillText('CRIMSON BURST', W / 2 + 8, 388 + 8);
+  ctx.fillStyle = BONE; ctx.fillText('CRIMSON BURST', W / 2, 388);
+  ctx.restore();
+
+  // bottom-right key plate
+  ctx.globalAlpha = a;
+  ctx.fillStyle = BONE; ctx.fillRect(W - 152, H - 86, 106, 46);
+  ctx.fillStyle = INK; ctx.font = `13px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('R', W - 130, H - 62);
+  ctx.font = `400 25px ${DISPLAY}`; ctx.fillText('BURST', W - 84, H - 61);
+
+  ctx.restore();
+}
+
 function drawHud() {
   const d = dummy;
 
@@ -1491,6 +2183,28 @@ function drawHud() {
     ctx.fillStyle = PAPER; ctx.fillRect(x, y, w, h);
     ctx.fillStyle = fighter.hp > 35 ? INK : ACCENT; ctx.fillRect(x, y, w * clamp(fighter.hp / 100, 0, 1), h);
     ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
+  }
+
+  // ---- v1.2.0 SP meter + skill plates (player side, above GUARD)
+  drawSkillHud();
+
+  // ---- v1.2.0 apex prompt: the BREAKER UPPER launch hangs in slow-mo, U spikes
+  if (S.apexT > 0 && dummy.h > 40 && dummy.phase !== 'ko') {
+    const a = clamp(S.apexT / 0.12, 0, 1);
+    const bx = clamp(dummy.x, WALL_L + 70, WALL_R - 70), by = GROUND - dummy.h - 330;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(bx, Math.max(by, 96)); ctx.rotate(-0.05);
+    ctx.font = `400 30px ${DISPLAY}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const label = 'U · AIR SPIKE';
+    const tw = ctx.measureText(label).width + 44, ph = 44, sk = 9;
+    ctx.fillStyle = ACCENT;
+    ctx.beginPath();
+    ctx.moveTo(-tw / 2 + sk, -ph / 2); ctx.lineTo(tw / 2 + sk, -ph / 2);
+    ctx.lineTo(tw / 2 - sk, ph / 2); ctx.lineTo(-tw / 2 - sk, ph / 2);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = BONE; ctx.fillText(label, 0, 2);
+    ctx.restore();
   }
 
   // ---- combo plate (top-right, clear of the wall bar)
@@ -1530,16 +2244,16 @@ function drawHud() {
     ctx.restore();
   }
 
-  // ---- first-run hint
+  // ---- first-run hint (right-aligned: the SP meter + skill plates own the left corner)
   if (S.hintT > 0) {
     const a = clamp(S.hintT, 0, 1);
     ctx.save();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
     ctx.font = `14px ${MONO}`;
     ctx.fillStyle = `rgba(23,19,14,${0.82 * a})`;
-    ctx.fillText('J JAB   ·   K BREAKER (LAUNCH)   ·   U SLAM (SPIKE)   ·   L PARRY', W / 2, GROUND + 86);
+    ctx.fillText('J JAB · K BREAKER · U SLAM · L PARRY · Q BLITZ · E UPPER · R BURST', WALL_R - 18, GROUND + 86);
     ctx.fillStyle = `rgba(23,19,14,${0.55 * a})`;
-    ctx.fillText('CHAIN  J → J → K → U  (GROUND BOUNCE)   ·   HIT THE DUMMY DURING ITS WIND-UP FOR A COUNTER', W / 2, GROUND + 108);
+    ctx.fillText('CHAIN  J → J → Q → E → U → R   ·   PARRY OPENS R   ·   COUNTER = HIT DURING WIND-UP', WALL_R - 18, GROUND + 108);
     ctx.restore();
   }
 }
@@ -1561,6 +2275,7 @@ function render() {
   drawDummy();
   drawTelegraph();
   drawSmears();
+  hf.drawAfterimages(ctx);          // v1.2.0 — ghost trail sits behind the fighter
   drawFighter();
   drawDust();
   drawEmbers();
@@ -1569,6 +2284,12 @@ function render() {
   ctx.restore();
 
   drawHud();
+
+  // v1.2.0 — CRIMSON BURST cut-in rides the super-freeze (hitstop layer must be on)
+  if (cutInPreviewK != null) drawBurstCutIn(cutInPreviewK);
+  else if (hf.superFreezeActive && hf.superFreezeKind === 'burst') drawBurstCutIn(hf.superFreezeK);
+
+  syncSkillUi();
 
   // full-screen accent tint (impact flash)
   const sf = hf.screenFlash;
@@ -1598,6 +2319,7 @@ function frame(now) {
   const raw = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   if (!paused) {
+    tickReal(raw);                 // cooldowns + gauge flashes run on wall-clock time
     const dt = hf.update(raw);     // 0 during hitstop, scaled during slow-mo
     if (dt > 0) updateGame(dt);
   }
@@ -1615,21 +2337,47 @@ requestAnimationFrame(frame);
 window.ImpactLab = {
   hf, S, fighter, dummy,
   tryAttack,
+  trySkill,
+  SKILLS, ATTACKS,
   pause: () => { paused = true; },
   resume: () => { paused = false; last = performance.now(); },
+  // sandbox helpers (used by the QA scripts and handy in the console)
+  setMeter: (v) => { S.meter = clamp(v, 0, METER_MAX); S.meterPrev = S.meter; S.meterHitT = 0; },
+  fillMeter,
+  setCd: (type, v) => { if (type in S.skillCd) S.skillCd[type] = Math.max(0, v); },
+  skills: () => ({
+    meter: S.meter, cd: { ...S.skillCd },
+    ready: { blitz: canUseSkill('blitz'), upper: canUseSkill('upper'), burst: canUseSkill('burst') },
+    used: { ...S.skillsUsed }, guardBreaks: S.guardBreaks, guardT: dummy.guardT, launchedByUpper: dummy.launchedByUpper, burstKO: dummy.burstKO,
+    superFreeze: hf.superFreezeActive, superK: hf.superFreezeK, superKind: hf.superFreezeKind,
+    afterimages: hf.afterimages.length, freezeStats: hf.stats.freezes, afterStats: hf.stats.afterimages,
+  }),
   // freeze on one attack frame (photo / pose QA) — type null returns to idle
-  previewPose: (type, t = 0, { dummyH = 0, dummyX = null } = {}) => {
+  previewPose: (type, t = 0, { dummyH = 0, dummyX = null, standoff = null, facing = null } = {}) => {
     paused = true;
     dummy.h = dummyH; if (dummyX != null) dummy.x = dummyX;
+    if (facing != null) fighter.facing = facing;
+    if (standoff != null) {
+      S.standoff = standoff;
+      let gap = standoff;
+      // BLITZ closes the gap during its dash — put the fighter where the dash would be at t
+      if (type === 'blitz') { const A = SKILLS.blitz; gap = standoff - (t < A.hits[0] ? A.dashBy * (t / A.hits[0]) : A.dashBy); }
+      fighter.x = dummy.x - fighter.facing * gap;
+    }
     fighter.staggerT = 0;
-    fighter.act = type ? { type, t, hit: true } : null;
+    fighter.act = type ? { type, t, hit: type !== 'blitz', hits: [type === 'blitz' && t > 0.1, type === 'blitz' && t > 0.19, type === 'blitz' && t > 0.28], ghosts: 0 } : null;
     fighter.slamAnchor = null;
     fighter.pose = computeFighterPose();
     render();
     const q = fighter.pose;
     return { step: q.step, yOff: q.yOff, lean: q.lean, handF: q.handF, handR: q.handR, elbowF: q.elbowF, elbowR: q.elbowR,
-      shF: q.shF, fistWX: q.fistWX, fistWY: q.fistWY, clampedF: q.handFClamped, clampedR: q.handRClamped,
-      armLenF: Math.hypot(q.handF[0] - q.shF[0], q.handF[1] - q.shF[1]) };
+      shF: q.shF, shR: q.shR, fistWX: q.fistWX, fistWY: q.fistWY, clampedF: q.handFClamped, clampedR: q.handRClamped,
+      armLenF: Math.hypot(q.handF[0] - q.shF[0], q.handF[1] - q.shF[1]), armLenR: Math.hypot(q.handR[0] - q.shR[0], q.handR[1] - q.shR[1]), reachCap: ARM.reach };
+  },
+  // render one frame with the cut-in frozen at super-freeze progress k (photo QA)
+  previewCutIn: (k = 0.5) => {
+    paused = true; cutInPreviewK = k === null ? null : clamp(k, 0, 1); render();
+    return true;
   },
   stats: () => ({
     combo: S.combo, best: S.best, hits: hf.stats.hits,
@@ -1643,5 +2391,7 @@ window.ImpactLab = {
     audio: hf.audio.ctx ? hf.audio.ctx.state : 'none',
     layers: { ...hf.layers }, preset: hf.preset,
     camera: hf.camera, frozen: hf.frozen, timeScale: hf.timeScale,
+    meter: S.meter, skillCd: { ...S.skillCd }, skillsUsed: { ...S.skillsUsed }, guardBreaks: S.guardBreaks,
+    superFreeze: hf.superFreezeActive, afterimages: hf.afterimages.length,
   }),
 };

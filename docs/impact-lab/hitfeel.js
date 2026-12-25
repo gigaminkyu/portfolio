@@ -1,13 +1,17 @@
 /*!
- * hitfeel.js — Hit-Feel Juice Kit v1.1.0
+ * hitfeel.js — Hit-Feel Juice Kit v1.2.0
  * MIT License · zero dependencies · ES module
  *
  * Five layers of 2D hit feel in one small module:
- *   1. hitstop  — freeze frames scaled by hit weight (+ slow-mo, invert frames)
+ *   1. hitstop  — freeze frames scaled by hit weight (+ slow-mo, invert frames, super-freeze)
  *   2. shake    — directional spring-damped camera shake + zoom punch
- *   3. flash    — entity flash timer, screen tint, sparks, debris, starburst, knockback
+ *   3. flash    — entity flash timer, screen tint, sparks, debris, starburst, afterimages, knockback
  *   4. squash   — spring squash & stretch bodies for attacker and target
  *   5. sfx      — procedural Web Audio hits (thump / body / crack / ring / sub / sweep / whoosh)
+ *
+ * v1.2.0 adds the special-move layer: three skill weights (blitz / upper / burst),
+ * superFreeze() + afterimage() primitives for cut-ins and dash trails, a meterFull()
+ * chime cue, and four new synthesised events (blitz, upper, burst, meterFull).
  *
  * Quick start:
  *   import { HitFeel, SquashBody } from './hitfeel.js';
@@ -28,8 +32,12 @@
  *   const invert = hf.invert;               // 0 or 1, draw a white rect in 'difference' mode
  */
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 export const LAYERS = ['hitstop', 'shake', 'flash', 'squash', 'sfx'];
+/** Hit weights shipped in BASE_WEIGHTS (v1.2.0 adds the three skill weights). */
+export const WEIGHTS = ['light', 'heavy', 'slam', 'parry', 'ko', 'hurt', 'blitz', 'upper', 'burst'];
+/** Sound events synthesised outside the per-weight layer table (see SoundKit.playEvent). */
+export const SFX_EVENTS = ['blitz', 'upper', 'burst', 'burstCharge', 'meterFull'];
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -137,6 +145,49 @@ export const BASE_WEIGHTS = {
       ring: null, sub: null, sweep: null, whoosh: null,
     },
   },
+
+  /* ---- v1.2.0 skill weights ------------------------------------------------
+   * These carry the signature moves. Their `sfx.event` dispatches to a dedicated
+   * synthesised voice (SoundKit.playEvent); `sfx.whoosh` is the swing/dash air. */
+  blitz: {
+    hitstop: 34, slowmo: 0, slowmoScale: 0.25, invert: 0,
+    screenFlash: 0.06, flash: 0.06,
+    shakeAmp: 4, shakeFreq: 64, shakeZeta: 0.3, shakeRot: 0.002,
+    zoomPunch: 0.008, zoomFreq: 62, zoomZeta: 0.5,
+    sparks: 5, sparkSpeed: 820, sparkSpread: 0.42, sparkLife: 0.2,
+    debris: 0, debrisSpeed: 700,
+    burst: 34, burstDur: 80,
+    knockback: 110,
+    squashTarget: 0.16, squashAttacker: 0.08,
+    pitch: 1.16, comboStep: 0.16, variation: 0.05,
+    sfx: { event: 'blitz', whoosh: [560, 2100, 0.07, 0.07] },
+  },
+  upper: {
+    hitstop: 150, slowmo: 200, slowmoScale: 0.32, invert: 0,
+    screenFlash: 0.24, flash: 0.12,
+    shakeAmp: 15, shakeFreq: 38, shakeZeta: 0.28, shakeRot: 0.005,
+    zoomPunch: 0.046, zoomFreq: 34, zoomZeta: 0.5,
+    sparks: 20, sparkSpeed: 1400, sparkSpread: 0.5, sparkLife: 0.5,
+    debris: 8, debrisSpeed: 900,
+    burst: 112, burstDur: 190,
+    knockback: 180,
+    squashTarget: 0.38, squashAttacker: 0.2,
+    pitch: 1.0, comboStep: 0.2, variation: 0.03,
+    sfx: { event: 'upper', whoosh: [210, 820, 0.16, 0.08] },
+  },
+  burst: {
+    hitstop: 185, slowmo: 560, slowmoScale: 0.2, invert: 80,
+    screenFlash: 0.56, flash: 0.16,
+    shakeAmp: 28, shakeFreq: 26, shakeZeta: 0.24, shakeRot: 0.011,
+    zoomPunch: 0.082, zoomFreq: 28, zoomZeta: 0.5,
+    sparks: 34, sparkSpeed: 1700, sparkSpread: 1.6, sparkLife: 0.76,
+    debris: 26, debrisSpeed: 1150,
+    burst: 320, burstDur: 420,
+    knockback: 1200,
+    squashTarget: 0.5, squashAttacker: 0.25,
+    pitch: 1.0, comboStep: 0.2, variation: 0.02,
+    sfx: { event: 'burst', whoosh: null },
+  },
 };
 
 /* ------------------------------------------------------------------ *
@@ -184,6 +235,8 @@ function buildWeights(presetName) {
   const out = {};
   for (const [name, base] of Object.entries(BASE_WEIGHTS)) {
     const w = { ...base, sfx: { ...base.sfx } };
+    // skill weights carry a sound *event* (sfx.event) instead of a layer table; their
+    // pitch goes through the same preset / combo formula as the other weights.
     for (const [k, m] of Object.entries(preset.mult || {})) {
       if (typeof w[k] === 'number') w[k] *= m;
     }
@@ -259,7 +312,7 @@ export class SquashBody {
  * ------------------------------------------------------------------ */
 
 class SoundKit {
-  constructor({ muted = false, volume = 0.85 } = {}) {
+  constructor({ muted = false, volume = 0.78 } = {}) {
     this.ctx = null;
     this.master = null;
     this.comp = null;
@@ -279,16 +332,7 @@ class SoundKit {
     if (!AC) return null;
     try { this.ctx = new AC({ latencyHint: 'interactive' }); } catch { try { this.ctx = new AC(); } catch { return null; } }
     const c = this.ctx;
-    this.master = c.createGain();
-    this.master.gain.value = this.muted ? 0 : this.volume;
-    this.comp = c.createDynamicsCompressor();
-    this.comp.threshold.value = -4;
-    this.comp.knee.value = 8;
-    this.comp.ratio.value = 4;
-    this.comp.attack.value = 0.001;
-    this.comp.release.value = 0.1;
-    this.master.connect(this.comp);
-    this.comp.connect(c.destination);
+    this._buildBus(c, c.destination);
 
     const len = Math.floor(c.sampleRate * 2);
     const buf = c.createBuffer(1, len, c.sampleRate);
@@ -298,6 +342,41 @@ class SoundKit {
     this.unlocked = true;
     if (c.state === 'suspended') c.resume().catch(() => {});
     return c;
+  }
+
+  /**
+   * Safety limiter curve: identity up to `knee`, then a tanh shoulder that can never
+   * pass `ceiling` (full scale 1.0). v1.2.0 adds it after the compressor so stacked
+   * skill hits (burst → wall → KO) can never reach full scale, with zero effect on
+   * single hits whose peaks sit below the knee.
+   */
+  _clipCurve(knee = 0.82, ceiling = 0.87) {
+    const n = 4096;
+    const curve = new Float32Array(n);
+    const span = ceiling - knee;
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      const ax = Math.abs(x);
+      curve[i] = ax <= knee ? x : Math.sign(x) * (knee + span * Math.tanh((ax - knee) / span));
+    }
+    return curve;
+  }
+
+  /** Build the output bus: master gain → compressor → soft-clip limiter → destination. */
+  _buildBus(c, destination) {
+    this.master = c.createGain();
+    this.master.gain.value = this.muted ? 0 : this.volume;
+    this.comp = c.createDynamicsCompressor();
+    this.comp.threshold.value = -6;
+    this.comp.knee.value = 8;
+    this.comp.ratio.value = 4;
+    this.comp.attack.value = 0.001;
+    this.comp.release.value = 0.1;
+    this.limiter = c.createWaveShaper();
+    this.limiter.curve = this._clipCurve(0.82, 0.87);
+    this.master.connect(this.comp);
+    this.comp.connect(this.limiter);
+    this.limiter.connect(destination);
   }
 
   get ready() { return !!this.ctx && this.ctx.state === 'running'; }
@@ -426,30 +505,99 @@ class SoundKit {
     src.connect(f); f.connect(g); g.connect(this.master);
   }
 
-  play(sfx, pitch) {
+  /** Two-note clean chime (sine partials) — used by the meterFull cue. */
+  _chime(notes, dur, gain, t, p) {
+    const c = this.ctx;
+    for (const [freq, delay] of notes) {
+      const o = c.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(clamp(freq * p, 40, 16000), t + delay);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(gain, t + delay + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+      o.connect(g); g.connect(this.master);
+      o.start(t + delay); o.stop(t + delay + dur + 0.02);
+    }
+  }
+
+  /**
+   * v1.2.0 sound events — each is a fixed recipe of the same synth layers, so the
+   * whole kit stays one procedural graph and can be rendered offline for measuring.
+   * `pitch` scales every frequency (preset / combo colour).
+   */
+  _event(name, t, p) {
+    switch (name) {
+      case 'blitz':   // tight flurry tap: sharp crack + short mid 'shk' + low tick
+        this._crack([5600, 0.018, 0.30], t, p);
+        this._body([1500, 1.8, 0.038, 0.26], t, p);
+        this._thump([260, 120, 0.055, 0.22, 1.8], t, p);
+        this._sweep([760, 2100, 0.05, 0.06], t, p);
+        return true;
+      case 'upper':   // rising breaker: low thump + sub + up sweep + mid body + ring
+        this._thump([220, 56, 0.24, 0.40, 3.0], t, p);
+        this._thump([92, 44, 0.34, 0.16, 3.0], t, p);
+        this._sweep([230, 1500, 0.22, 0.17], t, p);
+        this._body([540, 0.85, 0.15, 0.25], t, p);
+        this._crack([2500, 0.042, 0.30], t, p);
+        this._ring([640, 0.36, 0.055], t, p);
+        return true;
+      case 'burst':   // finisher: stacked sub + long ring + big sweep + crack + accents
+        this._thump([170, 34, 0.52, 0.36, 3.6], t, p);
+        this._thump([96, 30, 0.72, 0.17, 3.2], t, p);
+        this._body([300, 0.8, 0.30, 0.32], t, p);
+        this._crack([2300, 0.06, 0.42], t, p);
+        this._ring([420, 0.80, 0.08], t, p);
+        this._sweep([300, 2400, 0.46, 0.115], t, p);
+        this._ring([1100, 0.35, 0.05], t, p);
+        return true;
+      case 'burstCharge':   // pre-freeze suck-in (the 0.28 s cut-in): rising sweep + whoosh + sub
+        this._sweep([60, 520, 0.27, 0.11], t, p);
+        this._whoosh([300, 2600, 0.27, 0.07], t, p);
+        this._thump([70, 46, 0.28, 0.12, 2.4], t, p);
+        return true;
+      case 'meterFull':   // subtle full-meter chime: clean fifth + tiny air tick
+        this._chime([[1046.5, 0], [1568.0, 0.055]], 0.16, 0.075, t, p);
+        this._crack([9000, 0.012, 0.05], t, p);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Play one named event ('blitz' | 'upper' | 'burst' | 'burstCharge' | 'meterFull'). */
+  playEvent(name, pitch = 1, t = null) {
+    if (!this.ready) return false;
+    const tt = t ?? this.ctx.currentTime + 0.002;
+    try { return this._event(name, tt, pitch); } catch { return false; }
+  }
+
+  play(sfx, pitch, t = null) {
     if (!this.ready || !sfx) return false;
-    const t = this.ctx.currentTime + 0.002;
+    const tt = t ?? this.ctx.currentTime + 0.002;
     try {
-      if (sfx.thump) this._thump(sfx.thump, t, pitch);
-      if (sfx.sub) this._thump(sfx.sub, t, pitch);
-      if (sfx.body) this._body(sfx.body, t, pitch);
-      if (sfx.crack) this._crack(sfx.crack, t, pitch);
-      if (sfx.ring) this._ring(sfx.ring, t, pitch);
-      if (sfx.sweep) this._sweep(sfx.sweep, t, pitch);
+      if (sfx.event) this._event(sfx.event, tt, pitch);
+      if (sfx.thump) this._thump(sfx.thump, tt, pitch);
+      if (sfx.sub) this._thump(sfx.sub, tt, pitch);
+      if (sfx.body) this._body(sfx.body, tt, pitch);
+      if (sfx.crack) this._crack(sfx.crack, tt, pitch);
+      if (sfx.ring) this._ring(sfx.ring, tt, pitch);
+      if (sfx.sweep) this._sweep(sfx.sweep, tt, pitch);
     } catch { return false; }
     return true;
   }
 
-  whoosh(sfx, pitch) {
+  whoosh(sfx, pitch, t = null) {
     if (!this.ready || !sfx || !sfx.whoosh) return false;
-    try { this._whoosh(sfx.whoosh, this.ctx.currentTime + 0.002, pitch); } catch { return false; }
+    const tt = t ?? this.ctx.currentTime + 0.002;
+    try { this._whoosh(sfx.whoosh, tt, pitch); } catch { return false; }
     return true;
   }
 
-  beep(freq, dur = 0.05, { gain = 0.05, type = 'square', to = null } = {}) {
+  beep(freq, dur = 0.05, { gain = 0.05, type = 'square', to = null, at = null } = {}) {
     if (!this.ready) return false;
     const c = this.ctx;
-    const t = c.currentTime + 0.001;
+    const t = at ?? c.currentTime + 0.001;
     try {
       const o = c.createOscillator();
       o.type = type;
@@ -481,7 +629,7 @@ export class HitFeel {
     this.motionScale = opts.motionScale ?? 1; // 0..1 global multiplier for shake + zoom only (reduced motion)
 
     this.weights = buildWeights(this.preset);
-    this.audio = new SoundKit({ muted: !!opts.muted, volume: opts.volume ?? 0.85 });
+    this.audio = new SoundKit({ muted: !!opts.muted, volume: opts.volume ?? 0.78 });
 
     // camera springs
     this.shakeX = new Spring(46, 0.3);
@@ -508,11 +656,17 @@ export class HitFeel {
     this.sparks = [];
     this.debris = [];
     this.bursts = [];
+    this.afterimages = [];    // v1.2.0 ghost trails (see afterimage / drawAfterimages)
+
+    // v1.2.0 super-freeze (dramatic cut-in pause: skill finishers)
+    this.superT = 0;          // ms remaining
+    this.superDur = 0;        // ms total
+    this.superKind = null;    // e.g. 'burst' — you decide how to draw it
 
     this.frozen = false;
     this.timeScale = 1;
     this.time = 0;
-    this.stats = { hits: 0, lastHit: null };
+    this.stats = { hits: 0, lastHit: null, freezes: 0, afterimages: 0 }; 
   }
 
   /* ---------- setup ---------- */
@@ -546,6 +700,8 @@ export class HitFeel {
     this.screenFlashPeak = 0; this.screenFlashT = 0; this.screenFlashVal = 0;
     this.shakeX.reset(); this.shakeY.reset(); this.shakeRotS.reset(); this.zoomS.reset();
     this.sparks.length = 0; this.debris.length = 0; this.bursts.length = 0;
+    this.afterimages.length = 0;
+    this.superT = 0; this.superDur = 0; this.superKind = null;
     this.frozen = false; this.timeScale = 1;
   }
 
@@ -557,6 +713,71 @@ export class HitFeel {
     if (slowmo > 0) this.pendingSlowmo = { ms: Math.max(slowmo, this.pendingSlowmo ? this.pendingSlowmo.ms : 0), scale: slowmoScale };
     if (invert > 0) this.invertT = Math.max(this.invertT, invert);
     return true;
+  }
+
+  /**
+   * Super-freeze — a named, longer freeze you draw yourself (e.g. an ultimate cut-in).
+   * It is a hitstop with a label: the game clock returns 0 for `ms`, and while it lasts
+   * `superFreezeActive` is true, `superFreezeKind` is your label and `superFreezeK` runs
+   * 0 → 1 over its real-time duration so overlays can animate through it.
+   * Respects the `hitstop` layer (OFF → returns false, no freeze, no cut-in) and, for the
+   * optional extras, the `shake` / `flash` layers.
+   * @returns {boolean} true when the freeze was scheduled
+   */
+  superFreeze({ ms = 280, kind = 'burst', slowmo = 0, slowmoScale = 0.25, invert = 0,
+                screenFlash = 0, zoomPunch = 0, zoomFreq = 24, zoomZeta = 0.55, x = null, y = null } = {}) {
+    if (!this.layers.hitstop || ms <= 0) return false;
+    this.hitstopT = Math.max(this.hitstopT, ms);
+    if (ms >= this.superT) { this.superT = ms; this.superDur = ms; this.superKind = kind; }
+    if (slowmo > 0) this.pendingSlowmo = { ms: slowmo, scale: slowmoScale };
+    if (invert > 0) this.invertT = Math.max(this.invertT, invert);
+    if (zoomPunch > 0) this.triggerZoom({ punch: zoomPunch, freq: zoomFreq, zeta: zoomZeta, x, y });
+    if (screenFlash > 0) this.triggerFlash({ screenFlash });
+    this.stats.freezes++;
+    return true;
+  }
+
+  /**
+   * Afterimage / ghost trail — push one fading ghost drawn by your own callback.
+   * `draw(ctx, alpha)` is called in world space (your camera transform is already applied)
+   * with `ctx.globalAlpha` pre-multiplied by the ghost's fade. Respects the `flash` layer.
+   * Draw them with `drawAfterimages(ctx)` before your entity so the ghosts sit behind it.
+   */
+  afterimage({ life = 0.24, alpha = 0.55, draw = null } = {}) {
+    if (!this.layers.flash || life <= 0) return false;
+    this.afterimages.push({ life, max: life, alpha, draw });
+    if (this.afterimages.length > 24) this.afterimages.shift();
+    this.stats.afterimages++;
+    return true;
+  }
+
+  /** Draw the afterimage pool (world space). Call before drawing the entity they ghost. */
+  drawAfterimages(ctx) {
+    for (const g of this.afterimages) {
+      const k = clamp(g.life / g.max, 0, 1);
+      ctx.save();
+      ctx.globalAlpha *= k * g.alpha;
+      if (g.draw) g.draw(ctx, k);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Full-meter cue: a clean chime (sfx layer) + a crisp screen flash (flash layer).
+   * @returns {{chime:boolean, flash:boolean}}
+   */
+  meterFull({ pitch = 1, screenFlash = 0.1 } = {}) {
+    const ev = { chime: false, flash: false };
+    if (this.layers.sfx) ev.chime = this.audio.playEvent('meterFull', pitch);
+    if (this.layers.flash && screenFlash > 0) { this.triggerFlash({ screenFlash }); ev.flash = true; }
+    return ev;
+  }
+
+  /** Play a named sound event without a hit (respects the sfx layer + mute). */
+  playEvent(name, pitch = 1) {
+    if (!this.layers.sfx) return false;
+    return this.audio.playEvent(name, pitch);
   }
 
   triggerShake({ amp = 5, freq = 46, zeta = 0.3, rot = 0, angle = 0, spread = 0.28 } = {}) {
@@ -768,11 +989,17 @@ export class HitFeel {
     dtReal = clamp(dtReal, 0, 1 / 20);
     let left = dtReal;
 
+    let usedFreeze = 0;
     if (this.hitstopT > 0) {
       const used = Math.min(this.hitstopT / 1000, left);
       this.hitstopT -= used * 1000;
       left -= used;
+      usedFreeze = used;
       if (this.hitstopT < 1e-6) this.hitstopT = 0;
+    }
+    if (this.superT > 0) {
+      this.superT = Math.max(0, this.superT - usedFreeze * 1000);
+      if (this.superT < 1e-6) { this.superT = 0; this.superKind = null; }
     }
     this.frozen = this.hitstopT > 0;
 
@@ -820,6 +1047,12 @@ export class HitFeel {
         const k = clamp(this.screenFlashT / this.screenFlashDur, 0, 1);
         this.screenFlashVal = this.screenFlashPeak * Math.pow(k, 1.5);
       }
+    }
+
+    // afterimages fade in real time so a trail keeps clearing even through hitstop
+    for (let i = this.afterimages.length - 1; i >= 0; i--) {
+      this.afterimages[i].life -= dtReal;
+      if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
     }
 
     // particles advance in game time (they hang frozen during hitstop)
@@ -873,6 +1106,11 @@ export class HitFeel {
   get screenFlash() { return this.screenFlashVal; }
   get invert() { return this.invertT > 0 ? 1 : 0; }
   get hitstopRemaining() { return this.hitstopT; }
+  /** v1.2.0 — true while a superFreeze() is running. */
+  get superFreezeActive() { return this.superT > 0; }
+  /** 0 → 1 real-time progress through the active super freeze (0 when inactive). */
+  get superFreezeK() { return this.superT > 0 && this.superDur > 0 ? clamp(1 - this.superT / this.superDur, 0, 1) : 0; }
+  get superFreezeKind() { return this.superKind; }
 
   /* ---------- drawing (call inside your camera transform) ---------- */
 

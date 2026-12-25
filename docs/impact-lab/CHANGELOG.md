@@ -3,6 +3,74 @@
 All notable changes to the Hit-Feel Juice Kit (`hitfeel.js`) and the Impact Lab demo.
 Versions follow semver on the module; the demo ships in the same folder.
 
+## 1.2.0 — 2026-12-26
+
+### Demo — special-move system (Impact Lab)
+
+- **SP meter (0–100, starts at 50).** Jab +6, Breaker +12, Slam +14, Counter bonus +18, Parry bonus
+  +25. Crossing 100 fires the meter-full cue (chime + gauge sweep + `METER MAX`). Drawn on the player
+  side of the HUD above GUARD: a 300×16 px bar with cost ticks at 20 / 30 and the newly gained or
+  spent segment flashing vermilion / paper.
+- **Three signature skills** (`Q` / `E` / `R`, keyboard or click/tap; always-visible DOM skill bar
+  under the canvas with cooldown sweep, SP cost, READY / `2.4s` / `NEED n SP` states, plus a sandbox
+  `SP FILL` button):
+  - **`Q` — BLITZ DASH** (20 SP, 2.5 s): closes 20 px in a 0.10 s dash with 4 ghost afterimages and
+    a flat ink trail, then a 3-hit flurry (6 / 6 / 12 dmg) with micro-hitstops **32 → 36 → 62 ms**.
+    Lead jab → rear cross → double-fist push; the extended pose is held at each hit frame.
+  - **`E` — BREAKER UPPER** (30 SP, 4.5 s): drops low (0.054 s) then explodes up in a rising lead-hand
+    uppercut that lands on the dummy's upper face. On a target with guard it triggers **GUARD BREAK**
+    (+58 ms freeze, bone starburst ring, shards, counter window 1.15 s) and launches the dummy to
+    ≈ 188 px; at the apex the game drops into a 70 ms freeze + 260 ms slow-mo (0.22) with an
+    `U · AIR SPIKE` prompt so the Slam juggle is readable.
+  - **`R` — CRIMSON BURST** (100 SP = full meter, 8.0 s): **super-freeze cut-in** (280 ms: ink field,
+    vermilion diagonal speed lines, slanted `CRIMSON BURST` slab, `R BURST` plate) → double-fist cross
+    (84 dmg, 185 ms hitstop, 560 ms slow-mo, 2 extra shockwave rings) → dummy rockets into the wall
+    (WALL SPLAT) → **KO burst** on the wall impact.
+- **Cancel / buffer routes**: `J → J → Q` (Blitz cancels Jab), `Q → E`, `E → U` (air spike),
+  `PARRY → R`. Buffered skills re-check SP and cooldown when they fire; a locked input shakes the
+  gauge, shows `NOT ENOUGH SP` / `ON COOLDOWN`, and the DOM plate outlines in vermilion.
+- **Every skill respects the A/B switches**: with `HIT-FEEL OFF` Blitz has no hitstop / sparks /
+  afterimages / SFX, and Crimson Burst has no freeze and **no cut-in** (the super-freeze is the gate),
+  so the same move reads completely flat. Presets scale the skill weights like any other weight
+  (arcade / heavy-melee / crisp-parry blitz hitstop: 34 / 49.3 / 24.5 ms).
+- **`LAST HIT` readout** names the skill and the SP spent, e.g.
+  `SP −30 · GUARD BREAK · BREAKER UPPER — 26 DMG · HITSTOP 168 ms · …`.
+- **Poses**: three new 2-bone IK pose branches (`blitz`, `upper`, `burst`) in `computeFighterPose`;
+  every hit-frame pose measured with `previewPose()` stays inside the 90-unit reach cap (max arm
+  length 88.3, `clamped` false on all 14 sampled frames).
+- `drawFighter()` was split into `drawFighterShape(state)` so afterimages are drawn by the same code.
+- Debug hook additions: `skills()`, `setMeter(n)`, `fillMeter()`, `setCd(type, s)`, `trySkill(type)`,
+  `previewPose(type, t, { standoff })` (understands the Blitz dash), `previewCutIn(k)`.
+
+### Module — `hitfeel.js` v1.2.0
+
+- `VERSION = '1.2.0'`. New exports: `WEIGHTS`, `SFX_EVENTS`.
+- **Skill weights** in `BASE_WEIGHTS`: `blitz`, `upper`, `burst` (full hit-feel tables, so presets,
+  `triggerHit`, `overrides` work unchanged). Their `sfx.event` dispatches to a dedicated voice.
+- **`superFreeze({ ms, kind, slowmo, slowmoScale, invert, screenFlash, zoomPunch, x, y })`** — a
+  named hitstop you draw yourself; while it lasts `superFreezeActive` is true, `superFreezeKind` is
+  your label and `superFreezeK` runs 0 → 1 in real time. Respects the `hitstop` layer.
+- **`afterimage({ life, alpha, draw })` + `drawAfterimages(ctx)`** — fading ghost trail with your own
+  draw callback, updated in real time (keeps clearing through hitstop). Respects the `flash` layer.
+- **`meterFull({ pitch, screenFlash })`** — clean chime + crisp flash for a full meter. Respects
+  `sfx` / `flash`.
+- **`playEvent(name, pitch)`** and five synthesised events: `blitz`, `upper`, `burst`, `burstCharge`,
+  `meterFull` (same primitive layers + a new two-note sine `_chime`).
+- **Sound bus re-levelled for stacked skill hits**: master 0.85 → **0.78**, compressor threshold
+  −4 → **−6 dBFS** (knee 8, 4:1, 1 ms / 0.1 s), and a **soft-clip safety limiter** (`WaveShaper`:
+  identity to 0.82, tanh shoulder to a 0.87 ceiling) after the compressor. `SoundKit._buildBus(ctx, dest)`
+  is now a public-ish builder so offline measurement renders the shipped bus.
+- Offline measurement (Chromium `OfflineAudioContext`, 47 compressed renders incl. 9 weights × 3
+  presets, 5 whooshes, 2 events, the v1.1 chain, the v1.1 KO stack, the `J→J→Q→E→U→R` skill chain ×3
+  and the CRIMSON BURST finisher ×6): **0 clipped samples, worst peak −1.26 dBFS**.
+- Note: the v1.1 analyzer script still rendered with the v1.0 compressor constants; v1.2.0 calls the
+  shipped bus builder, so the v1.1 numbers in the previous entry were measured on a quieter bus.
+
+### Docs
+
+- README: skills / meter section, new API entries, updated sound bus, v1.2.0 notes.
+- `package.json` → 1.2.0.
+
 ## 1.1.0 — 2026-12-26
 
 ### Demo — fighter rig (Impact Lab)
