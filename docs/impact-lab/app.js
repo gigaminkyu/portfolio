@@ -799,7 +799,7 @@ function doUpperHit() {
     hf.triggerDebris({ x: cx, y: cy + 4, angle: -1.2, count: 10, speed: 880 });
     if (hf.layers.flash) hf.triggerFlash({ screenFlash: 0.3, flash: 0.14 });
     hf.beep(190, 0.15, { gain: 0.075, type: 'sawtooth', to: 70 });
-    addTag(cx, cy - 152, 'GUARD BREAK', 'wall');
+    addTag(cx, cy - 190, 'GUARD BREAK', 'wall');
   } else {
     addTag(cx, cy - 146, counter ? 'COUNTER' : air ? 'JUGGLE' : 'LAUNCH', counter ? 'counter' : 'launch');
   }
@@ -1633,6 +1633,7 @@ function drawDummy() {
   ctx.fillRect(-54, -12, 6, 6); ctx.fillRect(48, -12, 6, 6);
 
   ctx.save();
+  ctx.translate(0, -d.h);          // v1.2.0 fix: the post + body really leave the floor when launched / juggled
   ctx.translate(0, -12); ctx.rotate(d.tilt.x); ctx.translate(0, 12);
 
   // post + coil slashes
@@ -1713,7 +1714,7 @@ function drawDummy() {
     ctx.fillStyle = ACCENT;
     for (let i = 0; i < 3; i++) {
       const a = a0 + (i * TAU) / 3;
-      circle(Math.cos(a) * 34, -352 + Math.sin(a) * 9, 6); ctx.fill();
+      circle(Math.cos(a) * 34, -352 - d.h + Math.sin(a) * 9, 6); ctx.fill();
     }
   }
   ctx.restore();
@@ -2122,7 +2123,7 @@ function drawBurstCutIn(k) {
     const x = W + 260 - ((speed * k + r1 * 1300) % (W + 1500));
     ctx.globalAlpha = a * (0.3 + 0.6 * r3);
     ctx.fillStyle = i % 4 === 0 ? BONE : i % 2 === 0 ? ACCENT : 'rgba(217,56,30,0.55)';   // flat vermilion / bone, no glow
-    ctx.fillRect(x, y, len, thick);
+    ctx.fillRect(x - len, y, len, thick);   // x is the line's leading (right) end
   }
   ctx.restore();
 
@@ -2191,10 +2192,11 @@ function drawHud() {
   // ---- v1.2.0 apex prompt: the BREAKER UPPER launch hangs in slow-mo, U spikes
   if (S.apexT > 0 && dummy.h > 40 && dummy.phase !== 'ko') {
     const a = clamp(S.apexT / 0.12, 0, 1);
-    const bx = clamp(dummy.x, WALL_L + 70, WALL_R - 70), by = GROUND - dummy.h - 330;
+    const cyA = GROUND - dummy.h - 207;
+    const bx = clamp(dummy.x - 118, WALL_L + 118, WALL_R - 118), by = clamp(cyA + 104, 140, GROUND - 120);
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(bx, Math.max(by, 96)); ctx.rotate(-0.05);
+    ctx.translate(bx, by); ctx.rotate(-0.05);
     ctx.font = `400 30px ${DISPLAY}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const label = 'U · AIR SPIKE';
     const tw = ctx.measureText(label).width + 44, ph = 44, sk = 9;

@@ -38,6 +38,11 @@ Versions follow semver on the module; the demo ships in the same folder.
 - **Poses**: three new 2-bone IK pose branches (`blitz`, `upper`, `burst`) in `computeFighterPose`;
   every hit-frame pose measured with `previewPose()` stays inside the 90-unit reach cap (max arm
   length 88.3, `clamped` false on all 14 sampled frames).
+- **Bug fix — the dummy's launch height is drawn.** v1.1 simulated `dummy.h` (launch / juggle physics)
+  but `drawDummy()` never translated the sprite, so an airborne dummy stayed glued to the floor while
+  the jump-SLAM struck the empty air above it. v1.2.0 offsets the post + body + flag + piston group by
+  `-d.h` (base plate, shadow squash and the stun orbit follow). BREAKER, BREAKER UPPER and the air SLAM
+  now visibly lift and chase the dummy.
 - `drawFighter()` was split into `drawFighterShape(state)` so afterimages are drawn by the same code.
 - Debug hook additions: `skills()`, `setMeter(n)`, `fillMeter()`, `setCd(type, s)`, `trySkill(type)`,
   `previewPose(type, t, { standoff })` (understands the Blitz dash), `previewCutIn(k)`.

@@ -279,6 +279,9 @@ MIT © 2026 Mingyu Jeong
   the events `blitz`, `upper`, `burst`, `burstCharge`, `meterFull`; `_buildBus()` and a soft-clip
   safety limiter; master 0.78, compressor threshold −6 dBFS. Measured: 47 renders, 0 clipped samples,
   worst peak −1.26 dBFS.
+- **Bug fix**: the dummy's launch height (`dummy.h`) is now actually drawn — v1.1 simulated launches
+  but left the dummy sprite on the floor, so the air SLAM hit the empty air above it. Launchers and
+  the air spike now line up visually.
 - Full version history: `CHANGELOG.md`.
 
 ## v1.1.0 (2026-12-26) — what changed
