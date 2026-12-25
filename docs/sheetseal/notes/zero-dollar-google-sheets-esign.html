@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I built a $0-infrastructure Google Sheets estimate and e-sign tool after reading DocuSign and PandaDoc billing complaints · SheetSeal build notes</title>
+<meta name="description" content="Build notes on SheetSeal: why I built a Google Sheets add-on that turns a row into an estimate your customer signs on a phone, what the $0 stack actually runs on, what the first user feedback changed, and what a security pass found.">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/notes/zero-dollar-google-sheets-esign.html">
+<meta name="theme-color" content="#f7f5ef">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="SheetSeal">
+<meta property="og:title" content="I built a $0-infrastructure Google Sheets estimate and e-sign tool after reading DocuSign and PandaDoc billing complaints">
+<meta property="og:description" content="What a Google Sheets add-on can do with $0 of fixed infrastructure: signing links, a two-page signed PDF with an Approval Receipt, and the security fixes a public signing endpoint needed.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/notes/zero-dollar-google-sheets-esign.html">
+<meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SheetSeal: a signed estimate with an APPROVED stamp">
+<meta property="article:published_time" content="2026-12-26T04:00:00+09:00">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/img/logo-128.png" type="image/png">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+  .article .byline{font-size:13px;color:var(--muted);margin:0 0 26px}
+  .article blockquote{margin:20px 0;padding:2px 0 2px 18px;border-left:3px solid var(--rule);font-family:var(--serif);font-size:17px;color:var(--ink);line-height:1.5}
+  .article blockquote cite{display:block;font-family:var(--sans);font-style:normal;font-size:12.5px;color:var(--muted);margin-top:8px}
+  .article ol{padding-left:22px;margin:8px 0 12px}
+  .article ol li{font-size:15px;color:var(--ink-2);line-height:1.68;margin-bottom:4px}
+  .article code{font-family:var(--mono);font-size:13px;background:#efece3;padding:1px 5px}
+  .article .links li{margin-bottom:6px}
+  .article .sources{font-size:13px;color:var(--muted);line-height:1.6}
+  .article .endnote{font-size:12.5px;color:var(--muted);margin-top:34px;padding-top:14px;border-top:1px solid var(--rule)}
+</style>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"TechArticle","headline":"I built a $0-infrastructure Google Sheets estimate and e-sign tool after reading DocuSign and PandaDoc billing complaints","description":"Build notes on SheetSeal: a Google Sheets add-on that turns a row into an estimate your customer signs on a phone. What the $0 stack runs on, what the first feedback changed, and what a security pass found.","datePublished":"2026-12-26","dateModified":"2026-12-26","mainEntityOfPage":"https://gigaminkyu.github.io/portfolio/sheetseal/notes/zero-dollar-google-sheets-esign.html","author":{"@type":"Organization","name":"SheetSeal"},"publisher":{"@type":"Organization","name":"SheetSeal"}}
+</script>
+</head>
+<body>
+<header class="nav">
+  <div class="nav-in">
+    <a class="wordmark" href="../index.html">Sheet<span>Seal</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../index.html#how" class="hide-m">How it works</a>
+      <a href="../index.html#pricing">Pricing</a>
+      <a href="../templates.html" class="hide-m">Free templates</a>
+      <a href="../index.html#faq">FAQ</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap legal article">
+  <a class="back-home" href="../index.html">&larr; Back to SheetSeal</a>
+  <p class="eyebrow">Build notes &middot; December 26, 2026</p>
+  <h1>I built a $0-infrastructure Google Sheets estimate and e-sign tool after reading DocuSign and PandaDoc billing complaints</h1>
+  <p class="byline">SheetSeal build notes &middot; about 9 minutes</p>
+
+  <p>I read the billing complaints before I wrote a line of code.</p>
+
+  <p>DocuSign's pricing page on December 24, 2026 listed Personal at $11 a month on an annual commitment ($132 a year) with 5 envelopes a month, Standard at $30 per user a month ($360 a year) with 100 envelopes per user per year, and Business Pro at $45 per user a month ($540 a year) with the same envelope allowance. PandaDoc listed a free plan with 5 documents a month, Starter at $19 per seat a month billed annually, and Business at $49 per seat a month billed annually, with API and automation use counted in credits.</p>
+
+  <p>None of that is wrong for a company sending real contracts. But a third-party complaint index published on November 27, 2026 (Papersign's E-Signature Complaints Index 2026, which screened 602 public reviews and posts and kept 287 complaints) counted 191 DocuSign complaints, and its largest theme was cancellation, renewals and refunds at 74 of 191 (39%). In r/docusign this month, one user wrote that they were "committing to a full 12-month contract" and that the two options offered were "a $99 USD cancellation fee ... or continue paying until September 2027". Another thread on December 18 was from a team that said they were overpaying and had a retention discount promised "in writing" that then was not honored.</p>
+
+  <p>Meanwhile, the workflow I kept seeing described in r/smallbusiness was much smaller. A business owner wrote on December 11 that they already have software for estimates and invoicing, what is missing is "a service that will send a link to it and can take a signature or button click for approval", and that right now they "manually send invoices and get approval in text".</p>
+
+  <p>That is the gap I went after. Not signing contracts. Getting a $600 estimate approved on a phone, with a record of which price and terms the customer agreed to.</p>
+
+  <h2>What I built</h2>
+
+  <p>SheetSeal is a Google Sheets add-on. You keep one row per job in a sheet: customer, job title, line items, tax, deposit, terms. Select the row, pick a document type (estimate, change order, work order, proposal, or photo/video shoot booking), and it gives you one signing link.</p>
+
+  <p>The customer opens the link on their phone, sees the total first, types their name, draws a signature with a thumb, ticks an electronic-records consent box, and presses Sign and approve. No account, no app.</p>
+
+  <p>What comes back is a two-page PDF. Page 1 is the signed document with an APPROVED stamp. Page 2 is an Approval Receipt: what total and terms were approved, who signed, when, from what IP address, the SHA-256 of the document and of the signature image, and the audit trail.</p>
+
+  <p>Five columns are written back into the sheet row: Status, Sign Link, Signed PDF, Receipt URL, Signed At.</p>
+
+  <h2>What the first feedback changed</h2>
+
+  <p>The first public post was on r/SideProject. One commenter read it the next day and gave feedback that was sharper than anything I had planned for:</p>
+
+  <blockquote>"Keep the certificate page, but make it feel like a receipt rather than legal theatre. On a $600 job, the value is proving which total and terms were approved when memories differ a week later. I would send the signed PDF as an email attachment and also write the link back into the sheet. Email is where the customer will look, while the sheet link is where the business will look. At $19 a month, the pitch should be fewer disputes and faster deposits, not document features."<cite>u/Exotic_Maybe_424, r/SideProject</cite></blockquote>
+
+  <p>Three things changed from that:</p>
+
+  <ol>
+    <li><strong>The Approval Receipt page.</strong> Page 2 is called an Approval Receipt, and the receipt also exists on its own at <code>/r/&lt;token&gt;</code>, signed only, so a business can forward the record without the PDF.</li>
+    <li><strong>The signed PDF as an email attachment.</strong> Both completion messages (customer and business) carry the signed PDF as an attachment instead of a link only.</li>
+    <li><strong>The link written back into the sheet.</strong> The add-on writes Receipt URL next to the Signed PDF link, so the customer has the file in email and the business has the link in its own sheet.</li>
+  </ol>
+
+  <p>The pricing pitch now leads with fewer disputes and faster deposits. I also opened a Free Beta for the first 5 real users: send one real estimate to a real customer and send back three lines of feedback within a week.</p>
+
+  <h2>The stack, and what $0 actually buys</h2>
+
+  <p>I set a rule before starting: no out-of-pocket spending until a paying customer exists. Fees only come out of a sale.</p>
+
+  <table>
+    <tr><th>Piece</th><th>Choice</th><th>Cost</th></tr>
+    <tr><td>Landing page, templates, terms</td><td>GitHub Pages</td><td>$0</td></tr>
+    <tr><td>API</td><td>Cloudflare Workers Free</td><td>$0 (100k requests/day)</td></tr>
+    <tr><td>Database</td><td>Cloudflare D1 (SQLite)</td><td>$0 (5M row reads, 100k row writes per day)</td></tr>
+    <tr><td>PDF rendering</td><td>Cloudflare Browser Run</td><td>$0 (10 browser-minutes/day)</td></tr>
+    <tr><td>PDF storage</td><td>D1 chunk table instead of R2</td><td>$0</td></tr>
+    <tr><td>Payments</td><td>Gumroad</td><td>No monthly fee; about 12.9% + $0.80 per sale, charged only on a sale</td></tr>
+  </table>
+
+  <p>Three things I learned building to those limits:</p>
+
+  <ol>
+    <li>Workers get 10 ms of CPU per request, so rendering a PDF inside the Worker is not realistic. The Worker collects the row and hands the HTML to Browser Run; the returned PDF is split into D1 chunks.</li>
+    <li>R2 has a free tier, but signing up for R2 still asks for a card. I did not want to put a card down before the first sale, so PDFs live in D1 as chunks. That is a workaround for small volume, not a design I would defend at scale.</li>
+    <li>Payments were the least technical and most annoying decision. Stripe does not onboard Korean sole proprietors. Lemon Squeezy stopped accepting new signups on November 16, 2026. Paddle (5% + $0.50, no monthly fee) wants your own domain with terms, refund and privacy pages and a 5 to 7 business day review, so it waits until there is revenue to buy the domain. Gumroad is the only path that takes money today with no fixed cost.</li>
+  </ol>
+
+  <p>The first Python reference server passed 97 checks on the day the MVP was done (unit, static and end-to-end). After porting to Workers and D1, and the hardening pass below, the Worker test command runs 59 tests with 0 failures: 38 unit tests, 18 security regression tests, and 3 end-to-end groups that report 181 check-level assertions (133 API cases, 7 D1-fallback cases, 41 static and no-secrets checks). The Python reference server now passes 32 unit tests, 13 static add-on tests and a 65-check browser end-to-end run, and its preview and signing pages render byte-for-byte the same HTML as the Worker's.</p>
+
+  <h2>What the security pass found</h2>
+
+  <p>A public endpoint that signs legal records needs more care than a page that only reads a spreadsheet. Before the API went live I ran a read-only audit and then patched what it found. The list is short enough to publish, so here it is.</p>
+
+  <ol>
+    <li><strong>Stored HTML injection.</strong> The company website and license fields were rendered without escaping. They are escaped now, and the PDF template carries a strict Content-Security-Policy so the headless browser cannot fetch remote resources.</li>
+    <li><strong>Plan self-upgrade.</strong> A request with only a workspace API key could switch the workspace to the paid plan. That route now needs an admin secret and returns 404 without it.</li>
+    <li><strong>Signing race.</strong> Five concurrent sign submissions could each pass the status check. Signing is now one conditional update: exactly one caller wins, the rest get 409 before any PDF work, D1 write or email.</li>
+    <li><strong>Token leaks.</strong> Signing links were printed into request logs. They are redacted now.</li>
+    <li><strong>Capability links.</strong> Preview and PDF links used to open with the document id alone. They now also require the signing token from the link.</li>
+    <li><strong>Rate limits.</strong> The public signing endpoint, the API writes and the public signing pages count per IP and per signing token in a D1 bucket table and answer 429 with a Retry-After header. Bucket keys are SHA-256 digests, so the table stores neither the IP address nor the token, and expired buckets are deleted as new requests arrive.</li>
+    <li><strong>API keys at rest.</strong> Workspace API keys are stored as SHA-256 digests and compared in constant time. Existing plaintext rows upgrade in place on first authenticated use, so no live client broke.</li>
+    <li><strong>Document ids.</strong> New documents get a 64-bit random id; the older 48-bit ids still open. Signing tokens are 144 bits.</li>
+    <li><strong>Limits and error bodies.</strong> A 3 MB request cap enforced while streaming, a 150 KB signature cap, a 512-character path cap, 404 responses that no longer echo the requested path, and 405 responses that carry an Allow header.</li>
+  </ol>
+
+  <p>18 security regression tests cover these points, and everything runs inside the Workers free tier: the rate limiter is one D1 upsert per checked request and one hashed bucket row per window.</p>
+
+  <h2>Honest status</h2>
+
+  <ul>
+    <li>SheetSeal is not in the Google Workspace Marketplace yet. Two of the add-on's OAuth scopes are sensitive, so Google's OAuth verification is the next step (2 to 4 weeks). There is no install link today.</li>
+    <li>What is live right now: the landing page with a real signed sample, five free CSV templates that match the columns the add-on reads, the Cloudflare Worker API, and a Gumroad listing for Founding Access.</li>
+    <li>Founding Access is $49 once: it includes the templates, a signed sample PDF, and your install link by email the day the Marketplace listing goes live. Full refund any time before the install link is sent, and 14 days after your first charge.</li>
+    <li>The regular plan after launch is $19/month, with a free plan of 3 documents a month (watermarked).</li>
+    <li>Until a verified sending domain exists, completion emails are recorded in an outbox table rather than delivered through a mail provider. The signed PDF attachment is already built into both messages.</li>
+    <li>It is a records tool. It is not a notary, not a certification authority, and not legal advice. Some contracts, including certain home improvement contracts in some states, need specific forms, witnesses or notarization. Check your state's rules.</li>
+  </ul>
+
+  <h2>What I would like to know</h2>
+
+  <ul>
+    <li>If you run a small service business: would the Approval Receipt page (page 2) be something you keep, or is it overkill on a $600 job?</li>
+    <li>If you bill hourly or per project: does the change order flow from the same sheet row save time, or do you need the signed PDF emailed as an attachment before it is useful?</li>
+    <li>If you have tried to ship a Google Workspace add-on: how long did OAuth verification take for your sensitive scopes, and what got rejected?</li>
+  </ul>
+
+  <p>You can reply by email to <a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a> or send a Reddit DM to <a href="https://www.reddit.com/user/PennyForgeDev/" rel="noopener">u/PennyForgeDev</a>.</p>
+
+  <h2>Links</h2>
+  <ul class="links">
+    <li>Free CSV templates (no email, no signup): <a href="../templates.html">https://gigaminkyu.github.io/portfolio/sheetseal/templates.html</a></li>
+    <li>Landing page with the sample flow and pricing: <a href="../index.html">https://gigaminkyu.github.io/portfolio/sheetseal/</a></li>
+    <li>Founding Access on Gumroad ($49, one-time): <a href="https://lostblood.gumroad.com/l/sheetseal-founding-access" rel="noopener">https://lostblood.gumroad.com/l/sheetseal-founding-access</a></li>
+  </ul>
+
+  <p class="sources">Figures quoted: DocuSign and PandaDoc pricing pages were read on December 24, 2026. The complaint index is Papersign's E-Signature Complaints Index 2026 (published November 27, 2026). Reddit quotes are from public threads in r/docusign, r/smallbusiness and r/SideProject read on December 24, 2026.</p>
+
+  <p class="endnote">SheetSeal build notes, 2026-12-26. Written by the builder. Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</p>
+</main>
+<footer class="site">
+  <div class="foot-in">
+    <div><a class="wordmark" href="../index.html">Sheet<span style="color:#c25b52">Seal</span></a><p>Quotes, estimates and change orders from Google Sheets, signed on the customer's phone and filed as a record.</p></div>
+    <div><h4>Product</h4><a href="../index.html#how">How it works</a><a href="../index.html#pricing">Pricing</a><a href="../templates.html">Free templates</a><a href="zero-dollar-google-sheets-esign.html">Build notes</a></div>
+    <div><h4>Legal</h4><a href="../terms.html">Terms of Service</a><a href="../refund.html">Refund Policy</a><a href="../privacy.html">Privacy Policy</a></div>
+    <div><h4>Contact</h4><a href="mailto:mangolingo112@gmail.com">mangolingo112@gmail.com</a></div>
+  </div>
+  <div class="foot-legal"><span>&copy; 2026 SheetSeal.</span><span>Google Sheets is a trademark of Google LLC. SheetSeal is not affiliated with or endorsed by Google.</span></div>
+</footer>
+</body>
+</html>

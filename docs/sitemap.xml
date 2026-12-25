@@ -32,9 +32,15 @@
   </url>
   <url>
     <loc>https://gigaminkyu.github.io/portfolio/sheetseal/</loc>
-    <lastmod>2026-12-22</lastmod>
+    <lastmod>2026-12-26</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://gigaminkyu.github.io/portfolio/sheetseal/notes/zero-dollar-google-sheets-esign.html</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
   </url>
   <url>
     <loc>https://gigaminkyu.github.io/portfolio/impact-lab/</loc>
