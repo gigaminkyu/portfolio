@@ -1,7 +1,8 @@
-// Transient VFX: dust puffs, sparks, embers, shockwave rings, sword arcs, roll afterimages, camera shake.
-// All pooled — zero allocations during play.
+// Transient VFX: dust puffs, sparks, embers, shockwave rings, sword arcs, blade ribbon trails,
+// lightning bolts, ground fissure rings, roll afterimages, camera shake. All pooled —
+// zero allocations during play.
 import * as THREE from '../vendor/three.module.min.js';
-import { clamp, lerp, rand, TAU } from './util.js';
+import { clamp, lerp, rand, TAU, easeOutCubic } from './util.js';
 
 function makeSpritePool(scene, tex, count, blending) {
   const pool = [];
@@ -27,20 +28,115 @@ function alloc(pool) {
   return best;
 }
 
+// ------------------------------------------------------------------ ribbon arc geometry
+/** Annular sector lying in the XZ plane, centred on +Z. UV.x along the arc, UV.y radial. */
+function makeArcGeometry(halfAngle = 1.15, r0 = 0.42, r1 = 1.0, seg = 30) {
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= seg; i++) {
+    const k = i / seg;
+    const a = -halfAngle + 2 * halfAngle * k;
+    const s = Math.sin(a), c = Math.cos(a);
+    pos.push(s * r0, 0, c * r0, s * r1, 0, c * r1);
+    uv.push(k, 0, k, 1);
+    if (i < seg) {
+      const a0 = i * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+      idx.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+// ------------------------------------------------------------------ blade ribbon trail
+/** Camera-facing ribbon swept between blade base & tip samples, additive, age-faded. */
+class BladeTrail {
+  constructor(scene, capacity = 26) {
+    this.cap = capacity;
+    this.samples = [];
+    this.active = false;
+    this.posArr = new Float32Array(capacity * 2 * 3);
+    this.alphaArr = new Float32Array(capacity * 2);
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.posArr, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphaArr, 1).setUsage(THREE.DynamicDrawUsage));
+    const idx = [];
+    for (let i = 0; i < capacity - 1; i++) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, b, c, b, d, c);
+    }
+    this.geo.setIndex(idx);
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(0xffe0a0) } },
+      vertexShader: 'attribute float aAlpha; varying float vA; void main(){ vA = aAlpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform vec3 uColor; varying float vA; void main(){ float a = clamp(vA, 0.0, 1.0); gl_FragColor = vec4(uColor * (0.55 + 0.45 * a) * a, a); }',
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+    });
+    this.mesh = new THREE.Mesh(this.geo, this.mat);
+    this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 6;
+    scene.add(this.mesh);
+  }
+
+  begin(color) {
+    this.samples.length = 0; this.active = true;
+    this.mat.uniforms.uColor.value.setHex(color);
+  }
+
+  push(bx, by, bz, tx, ty, tz, life = 0.24) {
+    if (!this.active) return;
+    const s = this.samples;
+    s.push({ bx, by, bz, tx, ty, tz, age: 0, life });
+    if (s.length > this.cap) s.shift();
+  }
+
+  end() { this.active = false; }
+
+  update(dt) {
+    const s = this.samples;
+    for (let i = s.length - 1; i >= 0; i--) {
+      s[i].age += dt;
+      if (s[i].age >= s[i].life) s.splice(i, 1);
+    }
+    const n = s.length;
+    if (n < 2) { this.mesh.visible = false; return; }
+    this.mesh.visible = true;
+    const pos = this.posArr, al = this.alphaArr;
+    for (let i = 0; i < this.cap; i++) {
+      if (i < n) {
+        const p = s[i];
+        const k = p.age / p.life;
+        const along = 0.3 + 0.7 * (i / Math.max(1, n - 1));
+        const a = Math.pow(Math.max(0, 1 - k), 1.35) * along;
+        pos[i * 6] = p.bx; pos[i * 6 + 1] = p.by; pos[i * 6 + 2] = p.bz;
+        pos[i * 6 + 3] = p.tx; pos[i * 6 + 4] = p.ty; pos[i * 6 + 5] = p.tz;
+        al[i * 2] = a * 0.18; al[i * 2 + 1] = a;
+      } else {
+        al[i * 2] = 0; al[i * 2 + 1] = 0;
+      }
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  clear() { this.samples.length = 0; this.active = false; this.mesh.visible = false; }
+}
+
 export class Effects {
   constructor(scene, tex) {
     this.scene = scene;
     this.tex = tex;
-    this.dustPool = makeSpritePool(scene, tex.smoke, 56, THREE.NormalBlending);
-    this.sparkPool = makeSpritePool(scene, tex.spark, 72, THREE.AdditiveBlending);
-    this.glowPool = makeSpritePool(scene, tex.glow, 28, THREE.AdditiveBlending);
-    this.emberPool = makeSpritePool(scene, tex.spark, 48, THREE.AdditiveBlending);
-    this.ghostPool = makeSpritePool(scene, tex.ghost, 10, THREE.AdditiveBlending);
+    this.dustPool = makeSpritePool(scene, tex.smoke, 64, THREE.NormalBlending);
+    this.sparkPool = makeSpritePool(scene, tex.spark, 96, THREE.AdditiveBlending);
+    this.glowPool = makeSpritePool(scene, tex.glow, 40, THREE.AdditiveBlending);
+    this.emberPool = makeSpritePool(scene, tex.spark, 64, THREE.AdditiveBlending);
+    this.ghostPool = makeSpritePool(scene, tex.ghost, 14, THREE.AdditiveBlending);
 
     // shockwave rings (flat on floor)
     this.rings = [];
     const ringGeo = new THREE.RingGeometry(0.925, 1.0, 80, 1);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
       const m = new THREE.Mesh(ringGeo, mat);
       m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 3;
@@ -48,15 +144,51 @@ export class Effects {
       this.rings.push({ active: false, mesh: m, r0: 0, r1: 1, t: 0, dur: 0.5, o: 1, life: 0 });
     }
 
-    // sword arc slashes
+    // sword arc sprites (billboard-ish crescent)
     this.slashes = [];
     const slashGeo = new THREE.PlaneGeometry(1, 1);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       const mat = new THREE.MeshBasicMaterial({ map: tex.slash, color: 0xfff1d0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
       const m = new THREE.Mesh(slashGeo, mat);
       m.rotation.order = 'YXZ'; m.visible = false; m.renderOrder = 4;
       scene.add(m);
-      this.slashes.push({ active: false, mesh: m, t: 0, dur: 0.18, size: 3, tilt: 0, o: 1, sweep: 0 });
+      this.slashes.push({ active: false, mesh: m, t: 0, dur: 0.18, size: 3, tilt: 0, o: 1, sweep: 0, life: 0 });
+    }
+
+    // 3D slash ribbon arcs (v2)
+    this.ribbons = [];
+    const arcGeo = makeArcGeometry();
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.MeshBasicMaterial({ map: tex.arc, color: 0xffe9b8, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const m = new THREE.Mesh(arcGeo, mat);
+      m.rotation.order = 'YXZ'; m.visible = false; m.renderOrder = 4;
+      scene.add(m);
+      this.ribbons.push({ active: false, mesh: m, t: 0, dur: 0.22, radius: 3, yaw: 0, sweep0: 0, sweep1: 0, tilt: 0, o: 1, w: 1, grow: 0.2, life: 0 });
+    }
+
+    // blade ribbon trails (v2)
+    this.trails = [new BladeTrail(scene, 26), new BladeTrail(scene, 20)];
+
+    // lightning bolts (v2)
+    this.bolts = [];
+    const boltGeo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({ map: tex.bolt, color: 0xffe2a0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const m = new THREE.Mesh(boltGeo, mat);
+      m.visible = false; m.renderOrder = 6;
+      scene.add(m);
+      this.bolts.push({ active: false, mesh: m, t: 0, dur: 0.24, w: 1.0, h: 9, o: 1, life: 0, spin: 0 });
+    }
+
+    // ground fissure rings (v2)
+    this.cracks = [];
+    const crackGeo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({ map: tex.crackRing, color: 0xffc470, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const m = new THREE.Mesh(crackGeo, mat);
+      m.rotation.x = -Math.PI / 2; m.position.y = 0.045; m.visible = false; m.renderOrder = 2;
+      scene.add(m);
+      this.cracks.push({ active: false, mesh: m, t: 0, dur: 1.3, r: 4, o: 0.95, life: 0, rot: 0 });
     }
 
     this.trauma = 0;
@@ -131,12 +263,12 @@ export class Effects {
     });
   }
 
-  ghost(pos, { yaw = 0, life = 0.26, color = 0xe8e0c8, yOffset = 0 } = {}) {
-    this._spawn(this.ghostPool, {
-      x: pos.x, y: 0.95 + yOffset, z: pos.z, vx: 0, vy: 0.15, vz: 0, life, s0: 1.15, s1: 1.35, o0: 0.55, o1: 0, color,
+  ghost(pos, { yaw = 0, life = 0.26, color = 0xe8e0c8, yOffset = 0, scale = 1 } = {}) {
+    const p = this._spawn(this.ghostPool, {
+      x: pos.x, y: 0.95 + yOffset, z: pos.z, vx: 0, vy: 0.15, vz: 0, life, s0: 1.15 * scale, s1: 1.35 * scale, o0: 0.55, o1: 0, color,
     });
-    const p = this.ghostPool.find((q) => q.maxLife === life && q.life === 0);
-    if (p) p.sprite.material.rotation = 0;
+    p.sprite.material.rotation = 0;
+    return p;
   }
 
   // ------------------------------------------------------------- meshes
@@ -160,6 +292,55 @@ export class Effects {
     m.material.color.setHex(color); m.material.opacity = opacity;
     return best;
   }
+
+  /** 3D slash ribbon arc (annular glow band sweeping around yaw). */
+  slashArc({ x, y = 1.05, z, yaw = 0, radius = 3.0, color = 0xffe9b8, dur = 0.22, tilt = 0, sweep = 0.95, flip = false, opacity = 1, w = 1, grow = 0.22, sweepStart = null } = {}) {
+    let best = this.ribbons[0];
+    for (const s of this.ribbons) { if (!s.active) { best = s; break; } if (s.life / s.dur > best.life / best.dur) best = s; }
+    const s0 = sweepStart ?? (flip ? sweep : -sweep), s1 = flip ? -sweep : sweep;
+    best.active = true; best.t = 0; best.life = 0; best.dur = dur; best.radius = radius; best.yaw = yaw;
+    best.sweep0 = s0; best.sweep1 = s1; best.tilt = tilt; best.o = opacity; best.w = w; best.grow = grow;
+    const m = best.mesh;
+    m.visible = true; m.position.set(x, y, z);
+    m.rotation.set(tilt, yaw + s0, 0);
+    m.scale.set(w, 1, radius);
+    m.material.color.setHex(color); m.material.opacity = opacity;
+    return best;
+  }
+
+  /** Jagged lightning strike from the sky onto (x, z). */
+  bolt(x, z, { color = 0xffe2a0, height = 10, w = 1.1, dur = 0.22, opacity = 1 } = {}) {
+    let best = this.bolts[0];
+    for (const b of this.bolts) { if (!b.active) { best = b; break; } if (b.life / b.dur > best.life / best.dur) best = b; }
+    best.active = true; best.t = 0; best.life = 0; best.dur = dur; best.w = w; best.h = height; best.o = opacity; best.spin = rand(-0.5, 0.5);
+    const m = best.mesh;
+    m.visible = true; m.position.set(x, height * 0.5, z);
+    m.rotation.set(0, rand(0, Math.PI), 0);
+    m.scale.set(w, height, 1);
+    m.material.color.setHex(color); m.material.opacity = opacity;
+    return best;
+  }
+
+  /** Golden ground fissure ring (persists briefly, grows fast, then fades). */
+  groundCrack({ x, z, r = 4.5, color = 0xffc470, dur = 1.4, opacity = 0.95 } = {}) {
+    let best = this.cracks[0];
+    for (const c of this.cracks) { if (!c.active) { best = c; break; } if (c.life / c.dur > best.life / best.dur) best = c; }
+    best.active = true; best.t = 0; best.life = 0; best.dur = dur; best.r = r; best.o = opacity; best.rot = rand(0, TAU);
+    const m = best.mesh;
+    m.visible = true; m.position.set(x, 0.045 + Math.random() * 0.006, z);
+    m.rotation.z = best.rot;
+    m.scale.set(r * 0.35, r * 0.35, 1);
+    m.material.color.setHex(color); m.material.opacity = 0;
+    return best;
+  }
+
+  // ------------------------------------------------------------- blade trails
+  trailStart(slot = 0, color = 0xffe0a0) { this.trails[slot].begin(color); }
+  trailPush(slot, bx, by, bz, tx, ty, tz, life = 0.24) { this.trails[slot].push(bx, by, bz, tx, ty, tz, life); }
+  trailStop(slot = 0) { this.trails[slot].end(); }
+
+  ribbonActiveCount() { let n = 0; for (const r of this.ribbons) if (r.active) n++; return n; }
+  trailSampleCount() { let n = 0; for (const t of this.trails) n += t.samples.length; return n; }
 
   // ------------------------------------------------------------- camera shake
   shake(amount) { this.trauma = clamp(this.trauma + amount, 0, 1); }
@@ -197,11 +378,44 @@ export class Effects {
       s.life += dt;
       const k = clamp(s.life / s.dur, 0, 1);
       const e = 1 - Math.pow(1 - k, 3);
-      s.mesh.scale.set(s.size * (0.72 + 0.36 * e), s.size * (0.72 + 0.36 * e), 1);
+      const sz = s.size * (0.72 + 0.36 * e);
+      s.mesh.scale.set(sz, sz, 1);
       s.mesh.material.opacity = s.o * (1 - k * k);
       if (s.sweep) s.mesh.rotation.z = lerp(-s.sweep, s.sweep, e);
       if (k >= 1) { s.active = false; s.mesh.visible = false; }
     }
+    for (const r of this.ribbons) {
+      if (!r.active) continue;
+      r.life += dt;
+      const k = clamp(r.life / r.dur, 0, 1);
+      const e = easeOutCubic(k);
+      const sc = r.radius * (0.86 + r.grow * e);
+      r.mesh.scale.set(r.w, 1, sc);
+      r.mesh.rotation.y = r.yaw + lerp(r.sweep0, r.sweep1, e);
+      r.mesh.material.opacity = r.o * Math.pow(1 - k, 1.25) * (0.65 + 0.35 * Math.min(1, k * 5));
+      if (k >= 1) { r.active = false; r.mesh.visible = false; }
+    }
+    for (const b of this.bolts) {
+      if (!b.active) continue;
+      b.life += dt;
+      const k = clamp(b.life / b.dur, 0, 1);
+      const flick = 0.72 + 0.28 * Math.sin(k * 50 + b.spin * 9);
+      b.mesh.material.opacity = b.o * (1 - k) * flick;
+      b.mesh.scale.x = b.w * (0.75 + 0.4 * Math.sin(k * 31 + 1.2));
+      if (k >= 1) { b.active = false; b.mesh.visible = false; }
+    }
+    for (const c of this.cracks) {
+      if (!c.active) continue;
+      c.life += dt;
+      const k = clamp(c.life / c.dur, 0, 1);
+      const grow = 0.35 + 0.65 * (1 - Math.pow(1 - Math.min(1, k * 5), 3));
+      c.mesh.scale.set(c.r * grow, c.r * grow, 1);
+      const fadeIn = Math.min(1, k * 14);
+      const fadeOut = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
+      c.mesh.material.opacity = c.o * fadeIn * Math.max(0, fadeOut);
+      if (k >= 1) { c.active = false; c.mesh.visible = false; }
+    }
+    for (const t of this.trails) t.update(dt);
   }
 
   _updatePool(pool, dt, speed) {
@@ -227,6 +441,10 @@ export class Effects {
     for (const pool of pools) for (const p of pool) { p.active = false; p.sprite.visible = false; }
     for (const r of this.rings) { r.active = false; r.mesh.visible = false; }
     for (const s of this.slashes) { s.active = false; s.mesh.visible = false; }
+    for (const r of this.ribbons) { r.active = false; r.mesh.visible = false; }
+    for (const b of this.bolts) { b.active = false; b.mesh.visible = false; }
+    for (const c of this.cracks) { c.active = false; c.mesh.visible = false; }
+    for (const t of this.trails) t.clear();
     this.trauma = 0;
   }
 }

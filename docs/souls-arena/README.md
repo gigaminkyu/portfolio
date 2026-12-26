@@ -1,11 +1,12 @@
-# The Pillar Warden — 기둥의 파수꾼
+# The Pillar Warden — 기둥의 파수꾼 (v2.0 Ember Arts)
 
-**3D 소울류 1룸 보스 아레나.** 부서지는 금 간 석주 6개, 넘어뜨리면 바닥이 타는 화로 4개, 기둥을 차고 뛰어오르는 도약→낙하 공격, 잔해를 손 짚고 넘는 파쿠르, 기둥 뒤에 숨어 보스 돌진을 유도하면 기둥이 박살나며 보스가 3초 스턴에 빠진다.
+**3D 소울류 1룸 보스 아레나 — 콤보 스킬 · EMBER 오의 · 처형 일격 · 고딕 비주얼 업그레이드.**
+v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화로 4개 전도/화상·기둥 도약·잔해 볼트·보스 돌진 유도 3초 스턴·패링/체간·에스트)를 그대로 유지하면서, 분지형 콤보 체인 + EMBER 게이지 오의 + 3D 검기 리본/블레이드 트레일 + 고딕 다크판타지 실루엣/조명으로 갈아입혔다.
 
 - 라이브: <https://gigaminkyu.github.io/portfolio/souls-arena/>
 - 원본: `work/souls-arena/` · 배포: `portfolio/docs/souls-arena/`
 - 스택: 순수 HTML5 + ES Modules + **Three.js r160 로컬 번들**(`vendor/three.module.min.js`, MIT) — 빌드 스텝 0, CDN·외부 요청 0, 이미지·사운드 파일 0장
-- 모든 텍스처는 런타임 `CanvasTexture` 18종, 모든 소리는 Web Audio 합성, 모든 모델은 기본 도형 조합
+- 모든 텍스처는 런타임 `CanvasTexture` 23종, 모든 소리는 Web Audio 합성, 모든 모델·물리(망토 Verlet 포함)는 코드
 
 ---
 
@@ -15,17 +16,81 @@
 |---|---|---|
 | 이동 | `WASD` / 방향키 (카메라 기준) | 좌하단 조이스틱 |
 | 구르기 (무적 0.05–0.30s, 스태미나 20) | `Space` / `Shift` | **구르기/도약** 버튼 |
-| **기둥 차고 도약 → 낙하 내려찍기** | 온전한 기둥 2.15m 안에서 기둥 쪽 입력 + `Space` → 공중에서 `J`/좌클릭 | 같은 버튼 → 공중에서 **약공** |
-| **잔해 뛰어넘기(볼트)** | 부서진 기둥 밑동·상자·배럴 0.95m 안에서 그쪽 입력 + `Space` | 같은 버튼 |
-| 약공 3연타 (14 / 16 / 24) | `J` / 좌클릭 | **약공** |
-| 강공 (38, 기둥 1방 파괴) | `K` / 우클릭 | **강공** |
+| **J → J → J** 3연타 (14 / 16 / 24) | `J` / 좌클릭 | **약공** |
+| **J → K** 엠버 돌진 찌르기 (Ember Thrust, 34) | 2타 안에 `K` | 약공 → **강공** |
+| **J → J → J → K** 낙뢰 내려찍기 (Sunder Slam, 55 AoE) | 3타 후 `K` | 약공×3 → **강공** |
+| **구르기 → J** 회피 돌진 베기 (Roll Slash, 22) | 구르기 중/직후 0.28s 안에 `J` | 구르기 → **약공** |
+| **기둥 도약 / 잔해 볼트 → J** 공중 처단 내려찍기 (Plunge Cleave, 60 AoE) | 공중에서 `J` | 약공 |
+| **패링 → J** ★ 처형 일격 (RIPOSTE, 110) | 체간 붕괴·스턴 중 근접 `J` | 약공 |
+| **E** 화염 베기 (Cinder Arc, 45 · EMBER 40) | `E` | **화염** 버튼 |
+| **Q** 강습 돌진 (Lance Dash, 36 · EMBER 35 · 무적) | `Q` | **강습** 버튼 |
+| E→Q / Q→K 체인 보너스 | `CHAIN ×1.35` | 동일 |
+| 강공 단독 (38, 기둥 1방 파괴) | `K` / 우클릭 | **강공** |
 | 패링 (0.03–0.20s 판정) | `F` / `L` | **패링** |
 | 에스트 플라스크 ×3 (+45) | `R` | **에스트** |
-| 락온 토글 | `Tab` / `Q` (기본 ON) | **락온** (기본 ON) |
+| 락온 토글 | `Tab` (기본 ON) | **락온** (기본 ON) |
 | 카메라 자유 회전 | 캔버스 클릭 → 포인터 락 + 마우스 | — (락온 카메라) |
 | 음소거 / 일시정지 / 도움말 | `M` / `P` / `H` | — |
 
-체간(자세) 게이지: 보스 체간 100. 패링 성공 시 +50, 강타·낙하 공격으로 누적. 가득 차면 **체간 붕괴 2.6초** — 받는 대미지 1.5배.
+체간(자세) 게이지: 보스 체간 100. 패링 성공 시 +50, 강타·낙하 공격으로 누적. 가득 차면 **체간 붕괴 2.6초** — 받는 대미지 1.5배, 이때 `J`가 **RIPOSTE**로 이어진다.
+
+---
+
+## v2 — 콤보 스킬 & EMBER 오의
+
+### 분지형 콤보 체인 (입력 버퍼 0.32s + 캔슬 윈도우)
+
+| 입력 | 기술 | 피해/체간 | 히트스톱 | 특징 |
+|---|---|---|---|---|
+| `J` | 1타 가로 베기 | 14 / 9 | 45ms | 금빛 리본 아크 + 블레이드 트레일 |
+| `J → J` | 2타 역방향 올려베기 | 16 / 10 | 60ms | 아크 방향 반전, 스파크 증가 |
+| `J → J → J` | 3타 회전 마무리 | 24 / 15 | 75ms | 스핀 아크 + 카메라 펀치 |
+| `J → K` / `J → J → K` | **Ember Thrust** 돌진 찌르기 | 34 / 20 | 80ms | 22m/s 전방 돌진, 경로 위 상자·화로·기둥 타격, 주황 화염 리본 |
+| `J → J → J → K` | **Sunder Slam** 낙뢰 내려찍기 | 55 / 30 (반경 4.2) | 110ms | 하늘에서 낙뢰 3줄기 + 황금 균열 링 + 이중 충격파 — **금 간 기둥·상자·화로까지 파괴** |
+| `구르기 → J` | **Roll Slash** 회피 돌진 베기 | 22 / 14 | 60ms | 구르기 캔슬(0.10s 이후) 또는 구르기 직후 0.28s 윈도우, 넓은 초승달 검기 |
+| `볼트/기둥도약 → J` | **Plunge Cleave** 공중 처단 | 60 / 40 (반경 4.6) | 110ms | 황금 균열 링 + 카메라 줌 펀치 + 낙뢰 |
+| `패링/스턴 → J` | ★ **RIPOSTE** 처형 일격 | **110** | **140ms** | 짧은 슬로모(0.26s) + 카메라 줌 클로즈업 + 폭발적 금/주황 스파크 + `RIPOSTE` 배너. 체간 붕괴를 소비하고 보스는 휘청 후 복귀 |
+
+- 모든 검격에 **실제 3D 검기 리본 아크 메시**(가산 혼합 glow, 스윕·확산·페이드) + **블레이드 리본 트레일**(검 밑동→끝을 프레임마다 샘플링한 나선형 리본, 커스텀 셰이더로 나이 감쇠)이 붙는다.
+- 콤보가 올라갈수록 히트스톱(45→60→75→110→140ms)·카메라 펀치/줌·스파크 수·SFX 피치(+7%/단계)가 커진다.
+- 우측 **콤보 카운터**: `3 HIT`, 기술명(`J · J · J` / `EMBER THRUST` / `SUNDER SLAM` / `ROLL SLASH` / `PLUNGE CLEAVE` / `RIPOSTE` / `CINDER ARC` / `LANCE DASH` / `CHAIN · K`), 체인 열리면 `CHAIN ×1.35`.
+
+### EMBER 게이지 (0–100) & 오의
+
+- **충전**: 콤보 적중(5/6/8, 강공 10) · 패링 +20 · 기둥 유도 +15 · 화상 틱 +2 · 플런지 +16 · 처형 +25. HUD 좌상단 `EMBER` 바(40 이상에서 `ready` 금테).
+- **`E` — Cinder Arc (화염 베기, EMBER 40, 쿨 1.0s)**: 전방 부채꼴(반경 6.8m·±0.9rad) 거대 화염 검기 파동 — 45 피해·체간 26, 범위 안의 **화로를 넘뜨려 바닥을 불태우고** 상자·기둥도 파괴.
+- **`Q` — Lance Dash (강습 돌진, EMBER 35, 쿨 1.8s)**: 0.02–0.26s **무적 프레임**의 고속 관통 돌진(24m/s) + 4개 잔상, 관통 피해 36·체간 20.
+- **체인 보너스**: `E → Q`(1.5s 안) 또는 `Q → K` 연계 시 배율 **×1.35** 적용 + `CHAIN ×1.35` 표시·전용 차임·카운터 증가. (E: 45 → Q 49 / Q: 36 → K 51)
+- 데스크톱 좌하단 **E/Q 각진 미니멀 스킬 슬롯**(쿨다운 마스크·준비 상태 금테), 모바일 터치 패드에 **화염(E)/강습(Q)** 버튼(50px, 겹침 0).
+
+---
+
+## v2 — 고딕 비주얼 & 디자인 업그레이드
+
+### 플레이어 — THE FALLEN
+- 박스 팔다리 → **다층 흉갑(육각 흉갑 + 3단 복부 라멜 + 고릿 + 금 켈)**, **날카로운 3단 견갑(스파이크 셸)**, **기사 투구(뾰족 정수리 + 발광 바이저 슬릿 + 볼가드 + 크레스트)** + **5절 깃털 플룸**(속도에 따라 뒤로 눕는다).
+- **Verlet 물리 망토**: 6×8(48점) 격자 천 시뮬레이션(중력·바람·감쇠·3회 제약 반복·바닥 충돌·법선 재계산)이 어깨에서 실제로 휘날린다 — 금 간 금박 테두리·균열 무늬 `capeTexture`.
+- **룬 각인 롱소드**: 발광 절삭날 양쪽 엣지 + 룬 풀러(교차 글리프) + 각진 퀼리언 가드 + 금 폴멜.
+
+### 보스 — THE PILLAR WARDEN
+- 박스형 로보트 → **웅장한 고딕 판금 실루엣**: 6각 흉갑 2단 적층 + 켈 + 스파이크 칼라, **층층 겹친 견갑(아이코사헤드론 + 2단 스파이어 플레이트 + 금 트림)**, 3단 다리(퀴스·콘 니코프·그리브·웨지 사바톤·스퍼), **뾰족 왕관 + 두 개의 거대한 굽은 뿔 투구**, 분노한 브로우·발광 눈 슬릿·이마 보석.
+- **회전하는 엠버 코어 링 3겹**(금 링 + 룬 틱 링 + 내부 링, 각각 다른 축·속도로 회전) + 발광 옥타헤드론 코어.
+- **찢어진 다크 망토 띠 6장**(양쪽 3장씩, 금박 끝단, 달려들 때 크게 휘날림).
+- **양날 룬 대검**: 발광 엣지 2겹·룬 풀러·교차 룬 글리프·긴 퀼리언·코어 보석.
+- **제2형태 `EMBER UNBOUND`**: 대검 엣지·룬·눈이 불타는 오렌지로 각성, **어깨 틈새 엠버 벤트가 점등**, 아레나 외곽 엠버 라이트 14개·창문·갓레이가 붉게 물들고 림라이트가 주황으로 전환.
+
+### 아레나 & 건축
+- **기둥**: 매끈한 원기둥 → **12홈 플루티드 고딕 석주**(정점 변위 지오메트리) + 8각 2단 받침·금 몰딩·4잎 보스 + 금 인레이 밴드 + **종형 주두·8각 아바쿠스·4 코로켓·아치 스프링거·첨탑 피니클**; 부서지면 **9니 톱니 잔해 밑동**(파편 왕관 + 금 균열 링).
+- **바닥**: **어두운 습석 플래그스톤**(물웅덩이·젖은 하이라이트 스트릭 텍스처) + Phong 스페큘러로 달빛/화로 반사, **중앙 봉인진 회전** + 반대 회전하는 내부 룬 링(발광 펄스, 2페이즈에 적열).
+- **화로**: 삼각 철제 발판(발톱·X 브레이스·2겹 링) + 늘어진 사슬 3줄 × 3링 + 삼각 핀리얼 + **이글거리는 숯 침대(8개 숯덩이)** + **2층 불꽃(외부 3 + 흰 코어 2 스프라이트)** + **위로 솟는 불씨 파티클** + 화로별 주황 포인트라이트 4개(점멸).
+- **조명/대기**: 차가운 청회색 달빛 + **쿨 백 림라이트**(실루엣 분리) + 따뜻한 프론트 림 + 화로 포인트라이트 + **갓레이 빛줄기 6개**(가산 콘, 천천히 흔들림) + **부유하는 불씨 78 + 잿가루 64**(상승/표류) + 모트 150 + 별 260 + 달 + 거리 Fog.
+- **벽**: 높낮이 다른 20각 폐허 벽 + 버트레스 + **고딕 첨탑(스파이어·금 파이널)** + **란셋 창 발광**(달빛 → 2페이즈에 붉게).
+
+### HUD (다크 미니멀 금/아이보리 선 유지 — 둥근 카드·네온 그라데이션 없음)
+- 좌상단: HP·스태미나 + **EMBER 바(0–100, 40 ready 금테)** + 에스트.
+- 좌하단: **`E` CINDER ARC / `Q` LANCE DASH 각진 슬롯**(쿨다운 마스크, 준비 금테, EMBER 부족 시 흐림). 모바일에서는 숨기고 터치 패드 왼쪽 열에 **화염/강습 버튼**.
+- 우측: **콤보 카운터**(`N HIT` + 기술명 + `CHAIN ×1.35`).
+- 기존 보스 바·체간 바·상태(`STAGGERED · STUNNED · BURNING · PHASE II · POSTURE BREAK NEAR`)·배너(`RIPOSTE` 금색) 유지.
 
 ---
 
@@ -37,87 +102,46 @@
 |---|---|---|
 | ① 가로 휩쓰기 | 오른쪽 어깨 젖힘 + 부채꼴 경고 0.72s (2페이즈 0.6s) | 전방 5.4m·±76°, 22 피해. **패링 가능** |
 | ② 내려찍기 + 충격파 | 검을 머리 위로 + 착탄점 원형 경고 0.9s | 직격 2.65m 28 피해(**패링 가능**), 충격파 반경 2.2→9.2m 16 피해(구르기 무적만 통과). 충격파는 **온전한 기둥에 막힌다** |
-| ③ 돌진 | 웅크림 + 15m 차선 경고 0.7s | 17m/s(2페이즈 19), 32 피해·넉다운. **기둥에 박히면 기둥 박살 + 보스 −45 + 3.0초 스턴** |
+| ③ 돌진 | 웅크림 + 15m 차선 경고 0.7s | 17m/s(2페이즈 19), 32 피해·넉다운. **온전한 기둥에 박히면 기둥 박살 + 보스 −45 + 3.0초 스턴**(EMBER +15) |
 | ④ 화염 휠윈드 (2페이즈) | 검 점화 + 4.6m 원형 경고 0.9s | 2초간 회전 돌진, 0.55초마다 반경 4.35m 18 피해 |
 
-보스의 휩쓰기·내려찍기·돌진·휠윈드는 주변 석주·상자·화로도 함께 부순다. 즉 **보스에게 화로를 넘겨줄 수도 있다** — 화로가 넘어지면 불 지대가 생기고 파수꾼은 그 안에서 스스로 탄다.
+보스의 공격은 주변 석주·상자·화로도 함께 부순다 — **화로를 보스 쪽으로 넘겨줄 수도 있다**.
 
 ---
 
-## 파괴·환경 상호작용 (전부 실제 시뮬레이션)
-
-### 파괴 가능 오브젝트
+## 파괴·환경 상호작용 (전부 실제 시뮬레이션 · v1 그대로 유지)
 
 | 오브젝트 | 수명 | 파괴 시 |
 |---|---|---|
-| **금 간 석주 6개** (반경 9m 링) | HP 2 (약공 1·강공 2·낙하 1·충격파 1·돌진 즉시 파괴) | 금박 균열 셸 점등 → 박살: 돌 파편 16 + **금 파편 4**(InstancedMesh 물리 — 중력 26, 바닥 반사 0.32, 회전, 벽 반사), 돌먼지 2층, 금빛 섬광, 히트스톱 60ms, 카메라 셰이크. 밑동(높이 0.95m)은 **볼트 대상**으로 남는다 |
-| **나무 상자 3 + 배럴 4** | 1타 | 구르기로 들이받아도 파괴. 목재 파편 11–12 + 철편 2, 먼지·불똥. 보스가 지나가면 밟고 부순다 |
-| **화로 4개** | 1회 전도 | 공격·구르기·보스 공격으로 넘어가며 0.42s 회전 → **바닥 화염 지대**(반경 2.7m, 14초), 그을음 데칼 영구 잔존. 지대 안의 보스는 **화상 22 dps + 체간 10/s**, 플레이어도 9 dps. 불똥·화염 스프라이트 14개·가산 지면 글로우·점광원 |
+| **금 간 석주 6개** (반경 9m 링) | HP 2 (약공 1·강공/엠버 스러스트 1·낙하/선더 1·충격파 1·돌진 즉시) | 금박 균열 셸 점등 → 박살: 돌 파편 16 + 금 파편 4(InstancedMesh 물리 — 중력 26, 바닥 반사 0.32, 회전, 벽 반사), 돌먼지 2층, 금빛 섬광, 히트스톱 60ms, 균열 링, 셰이크. 밑동(0.95m)은 **볼트 대상** |
+| **나무 상자 3 + 배럴 4** | 1타 | 구르기·대시로 들이받아도 파괴. 목재 파편 11–12 + 철편 2. 보스가 지나가면 밟고 부순다 |
+| **화로 4개** | 1회 전도 | 공격·구르기·보스 공격·Cinder Arc로 넘어가며 0.42s 회전 → **바닥 화염 지대**(반경 2.7m, 14초), 그을음 데칼 영구 잔존. 지대 안의 보스는 **화상 22 dps + 체간 10/s + EMBER +2/tick**, 플레이어도 9 dps |
 
 ### 외부 오브젝트 활용 이동 3종
-
-1. **기둥 차고 도약(Pillar Leap) → 낙하 내려찍기(Plunge)** — 온전한 기둥 2.15m 안에서 기둥 쪽으로 입력 + `Space`(스태미나 18). `vy 9.6`(약 1.9m 상승)로 기둥을 차고 튀어나가고 공중에서 공격을 누르면 `vy −13.5`로 급강하. 착지 반경 4.6m 판정: **60 피해(3연타 3타 24의 2.5배)**, 체간 +40, 히트스톱 100ms, 이중 충격파 링, 파편·먼지. 주변 석주(2.9m)·상자(2.8m)·화로(2.3m)도 함께 부순다.
-2. **잔해 넘기(Vault)** — 부서진 기둥 밑동(0.95m)·상자(0.98m)·배럴(1.08m) 0.95m 안에서 그쪽 입력 + `Space`(스태미나 8). 0.5초 아치 궤적(정점 높이 = 장애물 높이+0.62m)으로 손을 짚고 넘으며, 착지 후 0.75초 이동속도 +26%.
-3. **기둥 방패 / 유도** — 돌진 경로에 온전한 석주가 있으면 **보스가 기둥을 박살내고 스스로 −45 HP + 3.0초 스턴**(`PILLAR REDIRECT`). 내려찍기 충격파는 확산 중 석주에 닿으면 석주에 1 데미지를 주고 그 각도 뒤로는 **차단**된다(석주가 부서지면 통과). 기둥 뒤에 숨은 플레이어는 무피해.
-
-### 바닥에 남는 전투 흔적 (리셋 전까지)
-
-- 물리 파편(석재 420 / 목재 220 / 금편 80 인스턴스 풀)은 굴러 멈춘 자리에 그대로 쌓인다
-- 화로가 넘어진 자리의 검은 그을음(스코치 데칼 12장 풀), 화염이 꺼진 뒤의 잿빛 먼지
-- 부서진 석주의 금 간 밑동 6개
-
-### 전투 손맛
-
-- 구르기 i-frame(0.05–0.30s)·잔상 고스트 스프라이트·시작 먼지
-- 3연타 콤보 입력 버퍼(0.32s)·강공·공중 낙하
-- 패링 성공: 금속 파편 34+12개, 섬광, 120ms 히트스톱, 충격 링, 보스 체간 +50 → 2회 패링으로 체간 붕괴
-- 히트스톱(약 40ms·3타 60ms·강공 75ms·파괴 60ms·낙하 100ms·패링 120ms), 트라우마 기반 카메라 셰이크
-- Web Audio 절차 합성 SFX 20여 종(스윙, 타격, 강타, 석주 파괴, 패링 금속음, 구르기 바람, 도약, 낙하, 화로 점화, 화상, 포효, 에스트, 승리/패배 종, 컴프레서 + 마스터 게인)
-- HUD: 다크 미니멀 — 가는 금/아이보리 라인, 각진 바(둥근 카드·네온 그라데이션 없음), 보스 대형 체력바 + 체간 바 + 상태(BURNING · STAGGERED · STUNNED 2.9s · PHASE II), 상황 프롬프트(`SPACE — 기둥 차고 도약` 등), 시네마틱 배너
-
----
-
-## 아레나·연출
-
-- 20각 폐허 벽(일부 무너진 아치로 달이 보임), 버트레스, 낙석 10개, 바닥 석재 512px 캔버스 텍스처(7×7 타일), 중앙 금빛 봉인진(1024px 캔버스)
-- 달 스프라이트 + 별 260개 + 부유 먼지 150개(가산 포인트)
-- 조명: 헤미스피어 + 달 방향광 + 림 방향광 + 화로/화염 추적 점광원 1개(반짝임)
-- 톤매핑 ACES Filmic, Fog, SRGB 출력
-- 255 draw call / 16.6k 삼각형 — 외장 GPU 없이 SwiftShader(소프트웨어 WebGL)에서도 ~15–20 fps, 하드웨어 GPU에서는 60 fps를 겨냥한 경량 구조
+1. **기둥 차고 도약(Pillar Leap) → 낙하 내려찍기(Plunge Cleave)** — 온전한 기둥 2.15m 안에서 기둥 쪽 입력 + `Space`(스태미나 18). `vy 9.6` 상승 후 공중 `J` → `vy −13.5` 급강하. 반경 4.6m **60 피해**, 체간 +40, 히트스톱 110ms, 황금 균열 링·이중 충격파·낙뢰. 주변 석주·상자·화로도 파괴.
+2. **잔해 넘기(Vault)** — 부서진 기둥 밑동·상자·배럴 0.95m 안에서 그쪽 입력 + `Space`(스태미나 8). 0.5초 아치 궤적, 착지 후 0.75초 이동속도 +26%. 공중에서 `J` → **Plunge Cleave**.
+3. **기둥 방패 / 유도** — 돌진 경로에 온전한 석주가 있으면 **보스가 기둥을 박살내고 스스로 −45 HP + 3.0초 스턴**(`PILLAR REDIRECT`). 내려찍기 충격파는 석주에 1 데미지를 주고 그 뒤로 차단된다.
 
 ---
 
 ## 디버그 / 쇼츠 캡처 훅 — `window.__SOULS_DEBUG__`
 
-`but → therefore` 쇼츠 캡처용으로 시뮬레이션을 완전 결정론적으로 돌린다. `pause()` 후 `step(dt)`(고정 1/60s 서브스텝)로 원하는 프레임을 정확히 잡는다.
+`pause()` 후 `step(dt)`(고정 1/60s 서브스텝)로 원하는 프레임을 정확히 잡는다.
 
 ```js
-__SOULS_DEBUG__.pause();                       // RAF 시뮬 정지 (렌더는 계속)
-__SOULS_DEBUG__.step(1/60);                    // dt만큼 서브스텝 + 렌더 + 상태 반환
-__SOULS_DEBUG__.advance(1/60);                 // 렌더 없이 서브스텝 (빠른 루프용)
-__SOULS_DEBUG__.reset();                       // 아레나·보스·플레이어 전체 리셋
-__SOULS_DEBUG__.getState();                    // 상태 스냅샷 (아래)
-__SOULS_DEBUG__.setOverview(true|false);       // 전체 조망 시네마틱 카메라
-__SOULS_DEBUG__.hideBanner();
-
-// 컷 전용 트리거 — 위치·카메라·상태를 한 번에 세팅
-__SOULS_DEBUG__.triggerBossChargeIntoPillar(idx?)  // 보스가 석주에 돌진 → 박살 + 3초 스턴
-__SOULS_DEBUG__.triggerBrazierTopple(idx?)         // 화로 전도 → 화염 지대 + 그 위에 보스
-__SOULS_DEBUG__.triggerPillarLeap(idx?)            // 플레이어가 기둥을 차고 도약
-__SOULS_DEBUG__.plunge()                           // 공중 낙하 내려찍기
-__SOULS_DEBUG__.triggerParry()                     // 보스 휩쓰기 + 다음 타격을 자동 패링 (연속 2회 → 체간 붕괴)
-__SOULS_DEBUG__.triggerVault()                     // 가장 가까운 낮은 잔해를 넘는다
-
-// 조작 미러
-__SOULS_DEBUG__.attackLight() / attackHeavy() / pressParry() / roll() / estus() / toggleLock()
+__SOULS_DEBUG__.pause(); step(1/60); advance(1/60); reset(); getState(); setOverview(true|false); hideBanner();
+// v1 컷 트리거
+__SOULS_DEBUG__.triggerBossChargeIntoPillar(idx?) / triggerBrazierTopple(idx?) / triggerPillarLeap(idx?)
+__SOULS_DEBUG__.plunge() / triggerParry() / triggerVault()
+// 조작 미러 (v2 추가: E/Q 오의·EMBER)
+__SOULS_DEBUG__.attackLight() / attackHeavy() / cinder() / lance() / setEmber(0..100) / pressParry() / roll() / estus() / toggleLock()
 ```
 
-`getState()` 필수 필드:
+`getState()` 핵심 필드: `playerHp`, `bossHp`, `stamina`, `intactPillars`, `brokenPillars`, `debrisCount`, `activeFires`, `lastAction`, `fps`
++ v1 확장(`bossPosture`, `bossPhase`, `bossState`, `bossStunned`, `bossBurning`, `cratesIntact`, `braziersUpright`, `hitstop`, `parryCount`, `leapCount`, `plungeCount`, `vaultCount`, …)
++ **v2 확장**: `ember`, `emberMax`, `skillECd`, `skillQCd`, `attackKind`, `attackIndex`, `attackT`, `playerInvuln`, `rollSlashWindow`, `chainFrom`, `chainActive`, `chainT`, `attackMult`, `comboHits`, `comboLabel`, `chainFlash`, `thrustCount`, `sunderCount`, `rollSlashCount`, `riposteCount`, `cinderCount`, `lanceCount`, `chainCount`, `vaultCleaveCount`, `lanceGhosts`, `ribbonsActive`, `trailSamples`, `capeNodes`, `capeTip`, `camZoom`, `camPunch`, `slowmo`, `arenaPhase`, `dashDist`.
 
-`playerHp`, `bossHp`, `stamina`, `intactPillars`, `brokenPillars`, `debrisCount`, `activeFires`, `lastAction`, `fps`
-+ 확장: `playerMaxHp`, `staminaMax`, `estus`, `playerState`, `playerPos`, `airborne`, `lockOn`, `bossMaxHp`, `bossPosture`, `bossPhase`, `bossState`, `bossStunned`, `bossBurning`, `bossPos`, `cratesIntact`, `braziersUpright`, `hitstop`, `parryCount`, `leapCount`, `plungeCount`, `vaultCount`, `rollCount`, `lightCount`, `heavyCount`, `hitCount`, `dodgeCount`, `pillarShatterCount`, `crateBreakCount`, `brazierToppleCount`, `blockedCount`, `bossStaggerCount`, `victory`, `defeat`, `overview`, `camYaw`, `audioReady`, `time`, `frames`, `started`, `paused`.
-
-쿼리 파라미터: `?autostart=1`(타이틀 스킵), `?touch=1` / `?notouch=1`(터치 UI 강제), `?debug=1` 무관.
+쿼리 파라미터: `?autostart=1`(타이틀 스킵), `?touch=1` / `?notouch=1`(터치 UI 강제).
 
 ---
 
@@ -125,26 +149,22 @@ __SOULS_DEBUG__.attackLight() / attackHeavy() / pressParry() / roll() / estus() 
 
 ```
 work/souls-arena/
-  index.html            HUD 마크업 · 스타트/엔드 스크린 · 터치 컨트롤
-  style.css             다크 미니멀 HUD (각진 바·가는 금선·세리프 대문자), 모바일 레이아웃(390×844)
+  index.html            HUD 마크업(EMBER 바·E/Q 슬롯·콤보 카운터) · 터치 버튼 8개 · 스크린
+  style.css             다크 미니멀 HUD(각진 바·가는 금선), 모바일 레이아웃(390×844, 겹침 0)
   favicon.svg
   src/
-    main.js             렌더러 · 카메라 · 입력(키보드/마우스 포인터락/터치 조이스틱) · RAF · __SOULS_DEBUG__
-    game.js             플레이어 상태기계 · 보스 AI(4패턴+2페이즈) · 전투/패링/체간 · 카메라 · 포즈 애니메이션 · 트리거
-    arena.js            바닥·벽·달·별·먼지, 석주 6, 화로 4, 상자·배럴 7, 파편 InstancedMesh 물리, 화염 지대, 그을음, 조명
-    rigs.js             플레이어("THE FALLEN")·보스("THE PILLAR WARDEN") 절차 리그(기본 도형)
-    effects.js          풀링 VFX: 먼지·불똥·금속 파편·잔상·충격파 링·검 아크·카메라 셰이크
-    textures.js         CanvasTexture 18종(석재 바닥·벽·기둥·금 균열·봉인진·그을음·불꽃·연기·검 아크·차선 경고·달·천 등)
-    audio.js            Web Audio 절차 합성 SFX (컴프레서 + 마스터)
-    hud.js              HP/스태미나/에스트, 보스 바·체간 바·상태, 배너, 프롬프트, 스크린
+    main.js             렌더러 · 카메라 · 입력(E/Q 포함) · RAF · __SOULS_DEBUG__
+    game.js             플레이어 상태기계(+thrust/sunder/roll_slash/riposte/cinder/lance) · 보스 AI · EMBER/체인/콤보 · 카메라 펀치/줌 · 포즈
+    arena.js            습석 바닥·회전 봉인진·고딕 벽/첨탑/란셋 · 플루티드 석주 6 · 화로 4 · 파편 물리 · 화염 지대 · 갓레이 · 앰비언트 불씨/잿가루 · 조명 · 2페이즈 점등
+    rigs.js             플레이어/보스 절차 리그(다층 판금·투구·룬 검) + VerletCape(6×8)
+    effects.js          풀링 VFX: 먼지·불똥·파편·잔상·충격파·검 아크·3D 슬래시 리본·블레이드 트레일(셰이더)·낙뢰·지면 균열 링·셰이크
+    textures.js         CanvasTexture 23종(습석 바닥·플루티드 기둥·금 균열·봉인진·불꽃·아크 리본·낙뢰·균열 링·갓레이·망토·달·천 등)
+    audio.js            Web Audio 절차 합성 SFX 28종(thrust·sunder·riposte·cinder·lance·chain·emberReady 추가)
+    hud.js              HP/스태미나/EMBER/에스트, E/Q 슬롯, 콤보/체인, 보스 바·체간·상태, 배너, 프롬프트, 스크린
     util.js             수학·시드 RNG
-  vendor/
-    three.module.min.js Three.js r160 (MIT, 로컬 번들)
-    THREE-LICENSE.txt
-  tools/
-    verify.py           Playwright 검증 + 증거 캡처 (로컬 · --docs · --live)
-  LICENSE               MIT (+ 번들 고지)
-  README.md
+  vendor/three.module.min.js  Three.js r160 (MIT, 로컬 번들)
+  tools/verify.py       Playwright 검증 + 증거 캡처 (로컬 · --docs · --live)
+  LICENSE · README.md
 ```
 
 ---
@@ -156,31 +176,30 @@ LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools
 LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools/verify.py --live   # 라이브
 ```
 
-Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL(`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`).
-`pause()` → 고정 1/60s `step`으로 결정론적으로 돌리고, 실제 키보드 이벤트(`KeyW/J/K/F/R/Space/Tab`)·터치 탭·조이스틱 포인터 이벤트도 함께 검증한다.
+Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL. `pause()` → 고정 1/60s `step`으로 결정론적으로 돌리고, 실제 키보드(`KeyW/J/K/E/Q/F/R/Space/Tab`)·터치 탭·조이스틱 이벤트도 함께 검증한다.
 
-**결과 (2026-12-27, 커밋 `d9009aa`):** 로컬 79/79 · `docs/` 빌드 79/79 · **라이브(`https://gigaminkyu.github.io/portfolio/souls-arena/`) 79/79 PASS** — 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0. 리포트: `reports/evidence-2026-12-27/souls-arena-verify-{local,docs,live}.json`.
+**결과 (2026-12-27, v2)**: 로컬 177/177 · `docs/` 빌드 177/177 · **라이브 177/177 PASS** — 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0.
+리포트: `reports/evidence-2026-12-27/souls-arena-v2-verify-{local,docs,live}.json` (v1 기록은 같은 폴더의 `souls-arena-verify-*.json`과 `souls-0{1..5}-*.png`에 보존).
 
 증거 스크린샷 `reports/evidence-2026-12-27/`:
 
 | 파일 | 내용 |
 |---|---|
-| `souls-01-arena-start.png` | 시작 아레나 조망 — 보스·석주 6·화로 4·상자/배럴·봉인진 |
-| `souls-02-pillar-shatter.png` | 보스 돌진 → 석주 박살 + 물리 파편 비산 + `PILLAR REDIRECT` + `STUNNED` |
-| `souls-03-brazier-fire.png` | 화로 전도 → 바닥 화염 지대 + `BURNING` 보스 |
-| `souls-04-pillar-leap.png` | 기둥 차고 도약 → 공중 낙하 내려찍기(황금 궤적) |
-| `souls-05-mobile.png` | 390×844 모바일 — 터치 버튼 6개 + 조이스틱 + HUD |
+| `souls-v2-01-arena.png` | v1과 같은 구도의 조망 — 고딕 첨탑 벽·회전 봉인진·플루티드 석주·화로·보스 새 실루엣·플레이어 망토 |
+| `souls-v2-02-combo-slash.png` | `E` Cinder Arc 적중 — 화염 리본 아크·불씨·화로 전도·`1 HIT / CINDER ARC / CHAIN ×1.35`·E 쿨다운 |
+| `souls-v2-03-riposte.png` | 2회 패링 → 체간 붕괴 → `J` **RIPOSTE** — 카메라 줌 클로즈업·금/주황 스파크·`RIPOSTE` 배너·`1 HIT` |
+| `souls-v2-04-pillar-shatter.png` | v1과 같은 구도의 돌진 유도 — 금 간 고딕 석주 박살 + 물리 파편 + `PILLAR REDIRECT` + `STUNNED 2.9s` + 톱니 잔해 밑동 |
+| `souls-v2-05-mobile.png` | 390×844 모바일 — 터치 버튼 8개(화염 E·강습 Q 포함, 겹침 0) + EMBER 바 + 조이스틱 + HUD |
 
-핵심 단언: `intactPillars` 6→5 · `brokenPillars` 0→1 · `debrisCount > 0` · `activeFires > 0` · `bossHp` 감소(돌진 1000→955, 화상 996→976, 낙하 1000→940) · `bossState == 'stunned'` · `parryCount` 2회 → `bossState == 'stagger'` · `vaultCount` 1 · `plungeCount` 1.
+핵심 단언(v2 추가분): `J→J→J` 14/16/24 & 히트스톱 45/60/75ms · `J→K` **Ember Thrust 34** · `J→J→J→K` **Sunder Slam 55** + 금 간 석주 박살 + 상자/화로 파괴 · `구르기→J` **Roll Slash 22**(구르기 중 캔슬·직후 윈도우 둘 다) · `볼트→J` **Plunge Cleave** · `패링→J` **RIPOSTE 110** (히트스톱 140ms·슬로모·카메라 줌·배너 DOM) · `E` **Cinder Arc 45**(EMBER −40·쿨다운·화로 전도·체인 개방) · `Q` **Lance Dash 36**(무적·잔상 4·EMBER −35) · `E→Q` 49 / `Q→K` 51 (`CHAIN ×1.35`) · 리본 아크/블레이드 트레일 샘플 · Verlet 망토 이동 · 2페이즈 아레나 점등 · 모바일 8버튼 겹침 0·E/Q 탭 동작.
 
 ---
 
 ## 한계 · 다음
 
 - 사운드는 Web Audio 합성이라 코드상 오프라인 렌더·무클리핑만 확인했고 **사람 귀 청음과 Safari/Firefox 재생은 미검증**이다.
-- 밸런스(보스 1000 HP·패턴 간격)는 자동 검증만 통과한 초기값이라 사람 손 플레이 데이터가 필요하다.
-- 보스 1종·1룸 한정. 모바일은 단일 터치 조이스틱(멀티터치 동시 입력은 버튼별 포인터 분리로 지원).
-- SwiftShader 소프트웨어 렌더링에서는 15–20 fps 수준(하드웨어 GPU 기준 설계).
+- 밸런스(보스 1000 HP·EMBER 수급·오의 피해)는 자동 검증만 통과한 수치라 사람 손 플레이 데이터가 필요하다.
+- 보스 1종·1룸 한정. SwiftShader 소프트웨어 렌더링에서는 10–20 fps 수준(하드웨어 GPU 기준 설계).
 
 ## 라이선스
 

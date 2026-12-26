@@ -1,10 +1,15 @@
-// DOM HUD: player bars, boss bar + posture, cinematic banner, context prompt, start/end screens.
+// DOM HUD: player bars (+ EMBER gauge), boss bar + posture, E/Q skill slots, combo/chain counter,
+// cinematic banner, context prompt, start/end screens.
 export class Hud {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
       hpFill: $('hpFill'), hpGhost: $('hpGhost'), staminaFill: $('staminaFill'),
       estusCount: $('estusCount'), estusBox: $('estusBox'),
+      emberFill: $('emberFill'), emberVal: $('emberVal'), emberBar: $('emberBar'),
+      skillE: $('skillE'), skillQ: $('skillQ'), cdE: $('cdE'), cdQ: $('cdQ'),
+      skillBar: $('skillBar'),
+      combo: $('comboCounter'), comboHits: $('comboHits'), comboName: $('comboName'), comboChain: $('comboChain'),
       hudBoss: $('hudBoss'), bossFill: $('bossFill'), bossGhost: $('bossGhost'),
       postureFill: $('postureFill'), bossStatus: $('bossStatus'), postureBar: $('postureFill')?.parentElement,
       banner: $('banner'), bannerMain: $('bannerMain'), bannerSub: $('bannerSub'),
@@ -12,11 +17,15 @@ export class Hud {
       startScreen: $('startScreen'), endScreen: $('endScreen'),
       endEyebrow: $('endEyebrow'), endTitle: $('endTitle'), endSub: $('endSub'), endStats: $('endStats'),
       pausedNote: $('pausedNote'), hurtFlash: $('hurtFlash'),
+      touchE: document.querySelector('.tbtn[data-act="cinder"]'),
+      touchQ: document.querySelector('.tbtn[data-act="lance"]'),
     };
     this.hpGhost = 100; this.bossGhost = 1000;
     this.bannerT = 0;
     this.flash = 0;
     this.bossVisible = false;
+    this._comboShow = false; this._comboHitsText = ''; this._comboLabel = '\u0000'; this._chainText = '\u0000';
+    this._skillState = '';
   }
 
   setPlayer(p) {
@@ -28,6 +37,47 @@ export class Hud {
     this.el.estusCount.textContent = '× ' + p.estus;
     this.el.estusBox.classList.toggle('empty', p.estus <= 0);
     this.hpTarget = hpPct;
+    if (p.ember !== undefined) {
+      const ePct = Math.max(0, Math.min(100, (p.ember / (p.emberMax || 100)) * 100));
+      if (this.el.emberFill) this.el.emberFill.style.width = ePct.toFixed(1) + '%';
+      if (this.el.emberVal) this.el.emberVal.textContent = String(Math.round(p.ember));
+      if (this.el.emberBar) {
+        this.el.emberBar.classList.toggle('ready', p.ember >= 40);
+        this.el.emberBar.classList.toggle('full', p.ember >= 99.5);
+      }
+    }
+  }
+
+  setSkills(s) {
+    const ep = s.eMaxCd > 0 ? Math.max(0, Math.min(1, s.eCd / s.eMaxCd)) : 0;
+    const qp = s.qMaxCd > 0 ? Math.max(0, Math.min(1, s.qCd / s.qMaxCd)) : 0;
+    if (this.el.cdE) this.el.cdE.style.height = (ep * 100).toFixed(1) + '%';
+    if (this.el.cdQ) this.el.cdQ.style.height = (qp * 100).toFixed(1) + '%';
+    const state = (s.eReady ? '1' : '0') + (s.qReady ? '1' : '0') + (s.eCd > 0 ? '1' : '0') + (s.qCd > 0 ? '1' : '0');
+    if (state !== this._skillState) {
+      this._skillState = state;
+      if (this.el.skillE) { this.el.skillE.classList.toggle('ready', !!s.eReady); this.el.skillE.classList.toggle('cooling', s.eCd > 0); this.el.skillE.classList.toggle('low', !s.eReady && !(s.eCd > 0)); }
+      if (this.el.skillQ) { this.el.skillQ.classList.toggle('ready', !!s.qReady); this.el.skillQ.classList.toggle('cooling', s.qCd > 0); this.el.skillQ.classList.toggle('low', !s.qReady && !(s.qCd > 0)); }
+      if (this.el.touchE) { this.el.touchE.classList.toggle('ready', !!s.eReady); this.el.touchE.classList.toggle('cooling', s.eCd > 0); }
+      if (this.el.touchQ) { this.el.touchQ.classList.toggle('ready', !!s.qReady); this.el.touchQ.classList.toggle('cooling', s.qCd > 0); }
+    }
+  }
+
+  setCombo(c) {
+    if (c.show !== this._comboShow) {
+      this._comboShow = c.show;
+      this.el.combo.classList.toggle('show', c.show);
+    }
+    const hitsText = c.hits > 0 ? c.hits + ' HIT' : '';
+    if (hitsText !== this._comboHitsText) { this._comboHitsText = hitsText; this.el.comboHits.textContent = hitsText; }
+    const label = c.label || '';
+    if (label !== this._comboLabel) { this._comboLabel = label; this.el.comboName.textContent = label; }
+    const chainText = c.chain ? 'CHAIN ×' + (c.chainMul || 1.35).toFixed(2) : '';
+    if (chainText !== this._chainText) {
+      this._chainText = chainText;
+      this.el.comboChain.textContent = chainText;
+      this.el.combo.classList.toggle('chain', !!c.chain);
+    }
   }
 
   setBoss(b) {
@@ -46,6 +96,7 @@ export class Hud {
 
   banner(main, sub = '', kind = 'bone', dur = 1.7, small = false) {
     const b = this.el.banner;
+    b.style.transition = ''; b.style.opacity = '';
     this.el.bannerMain.textContent = main;
     this.el.bannerSub.textContent = sub;
     b.className = 'banner show ' + kind + (small ? ' small' : '');
@@ -122,5 +173,6 @@ export class Hud {
     this.el.hurtFlash.style.opacity = '0';
     this.hpGhost = this.hpTarget ?? 100;
     this.el.hpGhost.style.width = (this.hpGhost ?? 100) + '%';
+    this.setCombo({ hits: 0, label: '', chain: false, show: false });
   }
 }

@@ -85,15 +85,71 @@ export class AudioEngine {
     this._noise({ dur: heavy ? 0.22 : 0.13, type: 'bandpass', freq: heavy ? 1300 : 2100, freqEnd: heavy ? 260 : 480, q: 1.6, gain: heavy ? 0.34 : 0.24, attack: 0.02 });
   }
 
-  hit(heavy = false) {
-    const t = heavy ? 1.0 : 1.0;
-    this._tone({ type: 'sine', freq: heavy ? 118 : 170, freqEnd: heavy ? 38 : 58, dur: heavy ? 0.22 : 0.13, gain: 0.62 * t });
-    this._tone({ type: 'triangle', freq: heavy ? 520 : 760, freqEnd: 180, dur: 0.07, gain: 0.22 });
-    this._noise({ dur: heavy ? 0.16 : 0.09, type: 'lowpass', freq: heavy ? 1400 : 2100, freqEnd: 220, q: 0.8, gain: heavy ? 0.42 : 0.3 });
+  hit(heavy = false, pitch = 1) {
+    const p = pitch;
+    this._tone({ type: 'sine', freq: (heavy ? 118 : 170) * p, freqEnd: (heavy ? 38 : 58) * p, dur: heavy ? 0.22 : 0.13, gain: 0.62 });
+    this._tone({ type: 'triangle', freq: (heavy ? 520 : 760) * p, freqEnd: 180 * p, dur: 0.07, gain: 0.22 });
+    this._noise({ dur: heavy ? 0.16 : 0.09, type: 'lowpass', freq: (heavy ? 1400 : 2100) * p, freqEnd: 220, q: 0.8, gain: heavy ? 0.42 : 0.3 });
     this._noise({ dur: 0.03, type: 'highpass', freq: 3600, q: 0.5, gain: 0.18 });
   }
 
-  heavyHit() { this.hit(true); this._tone({ type: 'sine', freq: 62, freqEnd: 28, dur: 0.35, gain: 0.5 }); }
+  heavyHit(pitch = 1) { this.hit(true, pitch); this._tone({ type: 'sine', freq: 62 * pitch, freqEnd: 28, dur: 0.35, gain: 0.5 }); }
+
+  // ------------------------------------------------------------- v2 arts
+  /** Ember Thrust — tearing lunge whoosh + ignition crackle. */
+  thrust() {
+    this._noise({ dur: 0.3, type: 'bandpass', freq: 2600, freqEnd: 320, q: 1.3, gain: 0.4, attack: 0.008 });
+    this._tone({ type: 'sawtooth', freq: 180, freqEnd: 70, dur: 0.26, gain: 0.22 });
+    this._noise({ dur: 0.4, type: 'highpass', freq: 3200, q: 0.6, gain: 0.12, delay: 0.03 });
+  }
+
+  /** Sunder Slam — sky crack then thunderous slam. */
+  sunder() {
+    this._noise({ dur: 0.09, type: 'highpass', freq: 2000, q: 0.5, gain: 0.5, attack: 0.001 });
+    this._tone({ type: 'square', freq: 1400, freqEnd: 220, dur: 0.09, gain: 0.2 });
+    this._tone({ type: 'sine', freq: 110, freqEnd: 24, dur: 0.62, gain: 0.8, delay: 0.14 });
+    this._noise({ dur: 0.55, type: 'lowpass', freq: 1300, freqEnd: 70, q: 0.7, gain: 0.7, delay: 0.14 });
+    this._tone({ type: 'sine', freq: 392, freqEnd: 98, dur: 0.5, gain: 0.16, delay: 0.02 });
+  }
+
+  /** Riposte / Reckoning — steel shriek, sub drop, ringing gold. */
+  riposte() {
+    this._noise({ dur: 0.06, type: 'highpass', freq: 2600, q: 0.5, gain: 0.55, attack: 0.001 });
+    [980, 1560, 2340, 3120, 4190].forEach((f, i) => this._tone({ type: i % 2 ? 'triangle' : 'sine', freq: f, dur: 0.62 - i * 0.06, gain: 0.24 - i * 0.03, attack: 0.002 }));
+    this._tone({ type: 'sine', freq: 150, freqEnd: 30, dur: 0.5, gain: 0.78 });
+    this._noise({ dur: 0.4, type: 'lowpass', freq: 1800, freqEnd: 110, q: 0.8, gain: 0.55 });
+    this._tone({ type: 'sine', freq: 523.3, dur: 1.0, gain: 0.14, delay: 0.05 });
+    this._tone({ type: 'sine', freq: 784, dur: 0.9, gain: 0.09, delay: 0.08 });
+  }
+
+  /** Cinder Arc — roaring fan of fire. */
+  cinder() {
+    this._noise({ dur: 0.5, type: 'bandpass', freq: 240, freqEnd: 1500, q: 0.8, gain: 0.5, attack: 0.06 });
+    this._noise({ dur: 0.7, type: 'highpass', freq: 2800, q: 0.5, gain: 0.14, attack: 0.1, delay: 0.08 });
+    this._tone({ type: 'sawtooth', freq: 92, freqEnd: 46, dur: 0.55, gain: 0.34, attack: 0.04 });
+    this._tone({ type: 'sine', freq: 330, freqEnd: 140, dur: 0.4, gain: 0.14, delay: 0.1 });
+  }
+
+  /** Lance Dash — piercing supersonic streak. */
+  lance() {
+    this._noise({ dur: 0.22, type: 'bandpass', freq: 3200, freqEnd: 700, q: 2.2, gain: 0.45, attack: 0.004 });
+    this._tone({ type: 'sawtooth', freq: 620, freqEnd: 140, dur: 0.26, gain: 0.22 });
+    this._tone({ type: 'sine', freq: 74, freqEnd: 36, dur: 0.3, gain: 0.5 });
+    this._noise({ dur: 0.34, type: 'highpass', freq: 2400, q: 0.6, gain: 0.12, delay: 0.06 });
+  }
+
+  /** Chain bonus chime — two ascending tones. */
+  chain() {
+    this._tone({ type: 'triangle', freq: 659, dur: 0.18, gain: 0.2 });
+    this._tone({ type: 'triangle', freq: 988, dur: 0.26, gain: 0.22, delay: 0.07 });
+    this._tone({ type: 'sine', freq: 1319, dur: 0.3, gain: 0.1, delay: 0.12 });
+  }
+
+  /** Ember gauge full — soft resonant bell. */
+  emberReady() {
+    this._tone({ type: 'sine', freq: 880, dur: 0.5, gain: 0.14, attack: 0.01 });
+    this._tone({ type: 'sine', freq: 1320, dur: 0.45, gain: 0.07, delay: 0.04 });
+  }
 
   parry() {
     // steel on steel: inharmonic partials + sharp transient

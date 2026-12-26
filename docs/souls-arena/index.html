@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<canvas id="stage" aria-label="3D 소울류 보스 아레나. WASD 이동, Space 구르기·기둥 도약·넘기, J 약공, K 강공, F 패링, R 에스트, Tab 락온."></canvas>
+<canvas id="stage" aria-label="3D 소울류 보스 아레나. WASD 이동, Space 구르기·기둥 도약·넘기, J 약공, K 강공, E 화염 베기, Q 강습 돌진, F 패링, R 에스트, Tab 락온."></canvas>
 <div class="vignette" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 <div class="hurt-flash" id="hurtFlash" aria-hidden="true"></div>
@@ -33,6 +33,11 @@
     <i id="hpGhost"></i><b id="hpFill"></b>
   </div>
   <div class="bar stamina" role="meter" aria-label="Stamina"><b id="staminaFill"></b></div>
+  <div class="ember-row">
+    <span class="ember-label">EMBER</span>
+    <div class="bar ember" id="emberBar" role="meter" aria-label="Ember gauge"><b id="emberFill"></b></div>
+    <span class="ember-val" id="emberVal">0</span>
+  </div>
   <div class="estus" id="estusBox" title="에스트 플라스크 (R)">
     <svg viewBox="0 0 24 32" aria-hidden="true">
       <path d="M9 2h6v5l4 6v13a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V13l4-6z" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -43,6 +48,27 @@
     <kbd>R</kbd>
   </div>
 </section>
+
+<!-- ───────────── v2: E / Q skill slots (desktop) ───────────── -->
+<section class="skillbar" id="skillBar" aria-label="Ember arts">
+  <div class="skill" id="skillE" title="화염 베기 — EMBER 40">
+    <kbd>E</kbd>
+    <div class="sk-txt"><b>CINDER ARC</b><span>화염 베기 · 40</span></div>
+    <i class="sk-cd" id="cdE"></i>
+  </div>
+  <div class="skill" id="skillQ" title="강습 돌진 — EMBER 35">
+    <kbd>Q</kbd>
+    <div class="sk-txt"><b>LANCE DASH</b><span>강습 돌진 · 35</span></div>
+    <i class="sk-cd" id="cdQ"></i>
+  </div>
+</section>
+
+<!-- ───────────── v2: combo / chain counter ───────────── -->
+<aside class="combo-counter" id="comboCounter" aria-label="Combo counter">
+  <b class="combo-hits" id="comboHits"></b>
+  <span class="combo-name" id="comboName"></span>
+  <em class="combo-chain" id="comboChain"></em>
+</aside>
 
 <!-- ───────────── boss HUD ───────────── -->
 <section class="hud-boss" id="hudBoss" aria-label="Boss status">
@@ -67,8 +93,9 @@
 <aside class="legend" id="legend" aria-label="Controls">
   <div><kbd>WASD</kbd> 이동</div>
   <div><kbd>SPACE</kbd> 구르기 · 기둥 도약 · 잔해 넘기</div>
-  <div><kbd>J</kbd> / 좌클릭 약공 3연타 · <kbd>K</kbd> / 우클릭 강공</div>
-  <div><kbd>F</kbd> 패링 (성공 시 체간 붕괴)</div>
+  <div><kbd>J</kbd> 약공 3연타 → <kbd>K</kbd> 콤보 파생 강공</div>
+  <div><kbd>E</kbd> 화염 베기 · <kbd>Q</kbd> 강습 돌진</div>
+  <div><kbd>F</kbd> 패링 → <kbd>J</kbd> 처형 일격</div>
   <div><kbd>R</kbd> 에스트 · <kbd>TAB</kbd> 락온 · <kbd>M</kbd> 음소거</div>
   <div><kbd>H</kbd> 도움말 숨기기 · <kbd>P</kbd> 일시정지</div>
 </aside>
@@ -80,6 +107,8 @@
     <div class="joy-knob" id="joyKnob"></div>
   </div>
   <div class="touch-buttons">
+    <button type="button" class="tbtn small skill-btn" data-act="cinder" aria-label="화염 베기">화염<small>E</small></button>
+    <button type="button" class="tbtn small skill-btn" data-act="lance" aria-label="강습 돌진">강습<small>Q</small></button>
     <button type="button" class="tbtn small" data-act="parry" aria-label="패링">패링</button>
     <button type="button" class="tbtn big" data-act="light" aria-label="약공">약공</button>
     <button type="button" class="tbtn mid" data-act="context" aria-label="구르기 또는 기둥 도약">구르기<small>도약</small></button>
@@ -96,10 +125,11 @@
     <h1>THE PILLAR WARDEN</h1>
     <p class="kr">기둥의 파수꾼</p>
     <ul class="feat">
-      <li><b>부서지는 석주</b> 금 간 기둥을 두 번 베거나, 보스 돌진을 유도해 박살내라</li>
-      <li><b>넘어지는 화로</b> 화로를 차 넘기면 바닥이 불탄다 — 보스도 탄다</li>
-      <li><b>기둥을 딛는 도약</b> 기둥을 차고 솟아 낙하 공격, 잔해는 손 짚고 뛰어넘는다</li>
-      <li><b>패링과 체간</b> 금속이 부딪히는 순간을 노려 보스를 무너뜨려라</li>
+      <li><b>콤보 파생</b> J→J→J 3연타, J→K 돌진 찌르기, J→J→J→K 낙뢰 내려찍기 · 구르기→J 회피 베기</li>
+      <li><b>EMBER 오의</b> E 화염 베기(화로 점화) · Q 강습 돌진 → E→Q / Q→K <i>CHAIN ×1.35</i></li>
+      <li><b>처형 일격</b> 패링으로 체간을 무너뜨리고 J — RIPOSTE 110 피해</li>
+      <li><b>부서지는 석주 · 화로</b> 금 간 기둥을 박살내고, 화로를 넘겨 바닥을 태워라</li>
+      <li><b>기둥 도약</b> 기둥을 차고 솟아 낙하 처단, 잔해는 손 짚고 뛰어넘어 처단한다</li>
     </ul>
     <button type="button" id="startBtn" class="btn-primary">ENTER THE ARENA</button>
     <p class="hint">CLICK OR PRESS ENTER · HEADPHONES RECOMMENDED</p>

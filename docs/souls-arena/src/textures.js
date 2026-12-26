@@ -33,32 +33,41 @@ function addGrain(ctx, w, h, rng, amp = 14) {
   ctx.putImageData(img, 0, 0);
 }
 
-// ---------------------------------------------------------------- stone floor
+// ---------------------------------------------------------------- stone floor (wet gothic flagstones)
 export function floorTexture() {
   const S = 512, c = makeCanvas(S, S), x = c.getContext('2d'), rng = mulberry32(1337);
-  x.fillStyle = '#2a2e39'; x.fillRect(0, 0, S, S);
+  x.fillStyle = '#20242e'; x.fillRect(0, 0, S, S);
   const rows = 4, cols = 4, rh = S / rows, cw = S / cols;
   for (let r = 0; r < rows; r++) {
     const off = (r % 2) * cw * 0.5;
     for (let k = -1; k <= cols; k++) {
       const cx = k * cw + off, cy = r * rh;
-      const v = 52 + Math.floor(rng() * 22);
-      const tint = rng() * 8;
-      x.fillStyle = `rgb(${v + 4},${v + 7},${v + 17 + tint})`;
+      const v = 44 + Math.floor(rng() * 26);
+      const tint = rng() * 10;
+      x.fillStyle = `rgb(${v + 2},${v + 6},${v + 18 + tint})`;
       x.fillRect(cx + 2, cy + 2, cw - 4, rh - 4);
-      // bevel: light top edge, dark bottom edge
-      x.fillStyle = 'rgba(210,220,240,0.07)'; x.fillRect(cx + 2, cy + 2, cw - 4, 2);
-      x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(cx + 2, cy + rh - 5, cw - 4, 3);
+      // bevel: crisp moonlit top edge, deep bottom edge
+      x.fillStyle = 'rgba(190,210,245,0.10)'; x.fillRect(cx + 2, cy + 2, cw - 4, 2);
+      x.fillStyle = 'rgba(0,0,0,0.4)'; x.fillRect(cx + 2, cy + rh - 5, cw - 4, 3);
       // chisel marks
-      x.strokeStyle = 'rgba(0,0,0,0.13)'; x.lineWidth = 1;
-      for (let m = 0; m < 5; m++) {
+      x.strokeStyle = 'rgba(0,0,0,0.16)'; x.lineWidth = 1;
+      for (let m = 0; m < 6; m++) {
         const mx = cx + 8 + rng() * (cw - 16), my = cy + 8 + rng() * (rh - 16);
         x.beginPath(); x.moveTo(mx, my); x.lineTo(mx + (rng() - 0.5) * 34, my + (rng() - 0.5) * 12); x.stroke();
+      }
+      // wet sheen: dark pooled stain + cold highlight streak (reads as standing water)
+      if (rng() < 0.72) {
+        const wx = cx + 8 + rng() * (cw - 40), wy = cy + 8 + rng() * (rh - 34), ww = 18 + rng() * 36, wh = 8 + rng() * 18;
+        const wg = x.createRadialGradient(wx + ww / 2, wy + wh / 2, 2, wx + ww / 2, wy + wh / 2, Math.max(ww, wh) * 0.62);
+        wg.addColorStop(0, 'rgba(6,9,16,0.5)'); wg.addColorStop(0.7, 'rgba(8,11,20,0.22)'); wg.addColorStop(1, 'rgba(8,11,20,0)');
+        x.fillStyle = wg; x.fillRect(wx - 8, wy - 8, ww + 16, wh + 16);
+        x.fillStyle = 'rgba(150,178,225,0.14)'; x.fillRect(wx + ww * 0.2, wy + wh * 0.28, ww * 0.5, 1.6);
+        x.fillStyle = 'rgba(150,178,225,0.07)'; x.fillRect(wx + ww * 0.1, wy + wh * 0.62, ww * 0.7, 1.2);
       }
     }
   }
   // mortar gaps
-  x.strokeStyle = '#0d0f15'; x.lineWidth = 4;
+  x.strokeStyle = '#0a0c12'; x.lineWidth = 4;
   for (let r = 0; r <= rows; r++) { x.beginPath(); x.moveTo(0, r * rh); x.lineTo(S, r * rh); x.stroke(); }
   for (let r = 0; r < rows; r++) {
     const off = (r % 2) * cw * 0.5;
@@ -67,17 +76,17 @@ export function floorTexture() {
     }
   }
   // hairline cracks
-  x.strokeStyle = 'rgba(5,6,10,0.55)'; x.lineWidth = 1.4;
-  for (let i = 0; i < 9; i++) {
+  x.strokeStyle = 'rgba(5,6,10,0.6)'; x.lineWidth = 1.4;
+  for (let i = 0; i < 10; i++) {
     let px = rng() * S, py = rng() * S, ang = rng() * TAU;
     x.beginPath(); x.moveTo(px, py);
     for (let s = 0; s < 8; s++) { ang += (rng() - 0.5) * 1.1; px += Math.cos(ang) * 14; py += Math.sin(ang) * 14; x.lineTo(px, py); }
     x.stroke();
   }
-  addGrain(x, S, S, rng, 11);
-  // darker worn edges so tiles read at distance
+  addGrain(x, S, S, rng, 10);
+  // broad damp darkening so tiles read at distance
   const g = x.createRadialGradient(S / 2, S / 2, S * 0.2, S / 2, S / 2, S * 0.72);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.22)');
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.24)');
   x.fillStyle = g; x.fillRect(0, 0, S, S);
   return finalize(c, { repeat: [7, 7] });
 }
@@ -115,39 +124,52 @@ export function wallTexture() {
   return finalize(c, { repeat: [10, 1.4] });
 }
 
-// ---------------------------------------------------------------- pillar shaft
+// ---------------------------------------------------------------- pillar shaft (deep gothic fluting)
 export function pillarTexture() {
   const W = 256, H = 512, c = makeCanvas(W, H), x = c.getContext('2d'), rng = mulberry32(4242);
   const g = x.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#4a5264'); g.addColorStop(0.5, '#3f4656'); g.addColorStop(1, '#343a48');
+  g.addColorStop(0, '#5a6479'); g.addColorStop(0.45, '#485067'); g.addColorStop(1, '#333949');
   x.fillStyle = g; x.fillRect(0, 0, W, H);
-  // fluted vertical striations
-  for (let i = 0; i < 30; i++) {
-    const sx = rng() * W;
-    x.strokeStyle = rng() < 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(200,212,235,0.07)';
-    x.lineWidth = 1 + rng() * 2;
-    x.beginPath(); x.moveTo(sx, 0); x.lineTo(sx + (rng() - 0.5) * 6, H); x.stroke();
+  // 16 flutes: dark concave grooves alternating with moonlit ribs
+  const FL = 16, fw = W / FL;
+  for (let i = 0; i < FL; i++) {
+    const gx = i * fw;
+    const fg = x.createLinearGradient(gx, 0, gx + fw, 0);
+    fg.addColorStop(0, 'rgba(0,0,0,0.5)');
+    fg.addColorStop(0.42, 'rgba(0,0,0,0.28)');
+    fg.addColorStop(0.68, 'rgba(200,216,246,0.16)');
+    fg.addColorStop(1, 'rgba(0,0,0,0.45)');
+    x.fillStyle = fg; x.fillRect(gx, 0, fw, H);
+    x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(gx, 0, 1.5, H);
   }
-  // carved bands with a hairline of old gold
+  // carved bands with a hairline of old gold + filigree dots
   const bands = [54, 168, 322, 446];
   for (const by of bands) {
-    x.fillStyle = 'rgba(8,10,15,0.55)'; x.fillRect(0, by, W, 7);
-    x.fillStyle = 'rgba(214,186,120,0.5)'; x.fillRect(0, by + 7, W, 2);
-    x.fillStyle = 'rgba(220,230,250,0.08)'; x.fillRect(0, by - 2, W, 2);
+    x.fillStyle = 'rgba(8,10,15,0.7)'; x.fillRect(0, by, W, 9);
+    x.fillStyle = 'rgba(224,190,112,0.62)'; x.fillRect(0, by + 9, W, 2.5);
+    x.fillStyle = 'rgba(224,190,112,0.22)'; x.fillRect(0, by - 3, W, 1.5);
+    for (let d = 8; d < W; d += 16) { x.fillStyle = 'rgba(240,208,130,0.5)'; x.beginPath(); x.arc(d, by + 4.5, 1.6, 0, TAU); x.fill(); }
   }
-  // block seams (ashlar joints)
+  // block seams (ashlar joints) + masons' zigzag
   for (let r = 0; r < 5; r++) {
     const y = r * (H / 5) + 20;
-    x.fillStyle = 'rgba(5,7,10,0.45)'; x.fillRect(0, y, W, 3);
+    x.fillStyle = 'rgba(5,7,10,0.5)'; x.fillRect(0, y, W, 3);
+    x.fillStyle = 'rgba(200,214,240,0.08)'; x.fillRect(0, y + 3, W, 1.4);
   }
-  // weather wear
+  // weather wear & moss-dark drips
   for (let i = 0; i < 18; i++) {
     const px = rng() * W, py = rng() * H, pr = 12 + rng() * 30;
     const rg = x.createRadialGradient(px, py, 0, px, py, pr);
-    rg.addColorStop(0, 'rgba(0,0,0,0.28)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    rg.addColorStop(0, 'rgba(0,0,0,0.3)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
     x.fillStyle = rg; x.fillRect(px - pr, py - pr, pr * 2, pr * 2);
   }
-  addGrain(x, W, H, rng, 13);
+  for (let i = 0; i < 8; i++) {
+    const sx = rng() * W, sy = rng() * H * 0.5;
+    const dg = x.createLinearGradient(0, sy, 0, sy + 120);
+    dg.addColorStop(0, 'rgba(0,0,0,0.35)'); dg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = dg; x.fillRect(sx, sy, 4 + rng() * 8, 140);
+  }
+  addGrain(x, W, H, rng, 12);
   return finalize(c, { repeat: [1, 1] });
 }
 
@@ -499,19 +521,204 @@ export function moonTexture() {
 export function clothTexture() {
   const W = 128, H = 256, c = makeCanvas(W, H), x = c.getContext('2d'), rng = mulberry32(150);
   const g = x.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#5e1c1c'); g.addColorStop(0.65, '#4a1515'); g.addColorStop(1, '#2a0d0d');
+  g.addColorStop(0, '#5a1919'); g.addColorStop(0.6, '#3d1113'); g.addColorStop(1, '#1f0a0c');
   x.fillStyle = g; x.fillRect(0, 0, W, H);
-  // gold border seams
-  x.fillStyle = 'rgba(206,170,96,0.7)'; x.fillRect(0, 0, W, 5); x.fillRect(0, 0, 5, H); x.fillRect(W - 5, 0, 5, H);
+  // gold border seams + sigil
+  x.fillStyle = 'rgba(206,170,96,0.72)'; x.fillRect(0, 0, W, 5); x.fillRect(0, 0, 5, H); x.fillRect(W - 5, 0, 5, H);
+  x.strokeStyle = 'rgba(214,176,98,0.5)'; x.lineWidth = 2;
+  x.beginPath(); x.moveTo(W / 2, 30); x.lineTo(W / 2 + 22, 66); x.lineTo(W / 2, 102); x.lineTo(W / 2 - 22, 66); x.closePath(); x.stroke();
+  x.beginPath(); x.moveTo(W / 2, 44); x.lineTo(W / 2, 90); x.moveTo(W / 2 - 10, 62); x.lineTo(W / 2 + 10, 62); x.stroke();
+  // kintsugi veins
+  for (let v = 0; v < 4; v++) {
+    let px = rng() * W, py = 110 + rng() * 60, ang = Math.PI / 2 + (rng() - 0.5) * 0.8;
+    x.beginPath(); x.moveTo(px, py); x.strokeStyle = 'rgba(236,196,110,0.55)'; x.lineWidth = 1.4;
+    for (let s = 0; s < 6; s++) { ang += (rng() - 0.5) * 0.9; px += Math.cos(ang) * 10; py += Math.sin(ang) * 10; x.lineTo(px, py); }
+    x.stroke();
+  }
   // ragged hem
   x.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 16; i++) {
-    const px = rng() * W, ph = 12 + rng() * 26;
-    x.beginPath(); x.moveTo(px - 5, H); x.lineTo(px + 5, H); x.lineTo(px + (rng() - 0.5) * 8, H - ph); x.closePath(); x.fill();
+  for (let i = 0; i < 22; i++) {
+    const px = rng() * W, ph = 14 + rng() * 34;
+    x.beginPath(); x.moveTo(px - 6, H); x.lineTo(px + 6, H); x.lineTo(px + (rng() - 0.5) * 10, H - ph); x.closePath(); x.fill();
   }
   x.globalCompositeOperation = 'source-over';
   // weave lines
-  x.strokeStyle = 'rgba(0,0,0,0.14)'; x.lineWidth = 1;
-  for (let i = 0; i < 14; i++) { const yy = rng() * H; x.beginPath(); x.moveTo(0, yy); x.lineTo(W, yy + (rng() - 0.5) * 8); x.stroke(); }
+  x.strokeStyle = 'rgba(0,0,0,0.16)'; x.lineWidth = 1;
+  for (let i = 0; i < 16; i++) { const yy = rng() * H; x.beginPath(); x.moveTo(0, yy); x.lineTo(W, yy + (rng() - 0.5) * 8); x.stroke(); }
   return finalize(c, { repeat: [1, 1] });
+}
+
+// ---------------------------------------------------------------- v2: slash ribbon arc
+/** UV.x = along the arc, UV.y = radial (0 inner → 1 outer). White with alpha, tinted per use. */
+export function arcTexture() {
+  const W = 256, H = 64, c = makeCanvas(W, H), x = c.getContext('2d');
+  const img = x.createImageData(W, H);
+  const d = img.data;
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);
+    // bright cutting edge near the outer rim, soft trail falling inward
+    const edge = Math.exp(-Math.pow((v - 0.86) / 0.055, 2));
+    const body = Math.exp(-Math.pow((v - 0.62) / 0.2, 2)) * 0.62;
+    const inner = Math.exp(-Math.pow((v - 0.42) / 0.2, 2)) * 0.22;
+    const rad = Math.min(1, edge * 1.05 + body + inner);
+    for (let xx = 0; xx < W; xx++) {
+      const u = xx / (W - 1);
+      const lead = Math.min(1, Math.max(0, (u - 0.1) / 0.55));
+      const tail = 1 - Math.min(1, Math.max(0, (u - 0.82) / 0.18));
+      const head = Math.exp(-Math.pow((u - 0.86) / 0.075, 2)) * 0.85;
+      const streak = 0.86 + 0.14 * Math.sin(v * 46 + u * 20) * Math.sin(v * 17 + 1.3);
+      let a = (lead * tail * 0.95 + head) * rad * streak;
+      a = Math.max(0, Math.min(1, a));
+      const i = (y * W + xx) * 4;
+      d[i] = 255; d[i + 1] = 250; d[i + 2] = 238; d[i + 3] = Math.round(a * 255);
+    }
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- v2: lightning bolt
+/** Vertical jagged bolt, white-hot core with warm glow (top → bottom). */
+export function boltTexture() {
+  const W = 96, H = 256, c = makeCanvas(W, H), x = c.getContext('2d'), rng = mulberry32(7331);
+  x.clearRect(0, 0, W, H);
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  function strokeBolt(pts, width, alpha) {
+    x.beginPath(); x.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) x.lineTo(pts[i][0], pts[i][1]);
+    x.shadowColor = 'rgba(255,190,90,0.95)'; x.shadowBlur = 16;
+    x.strokeStyle = `rgba(255,214,130,${alpha * 0.85})`; x.lineWidth = width * 2.6; x.stroke();
+    x.shadowBlur = 4;
+    x.strokeStyle = `rgba(255,252,240,${alpha})`; x.lineWidth = width; x.stroke();
+  }
+  function makePts(x0, y0, x1, y1, steps, jitter) {
+    const pts = [[x0, y0]];
+    for (let i = 1; i < steps; i++) {
+      const k = i / steps;
+      pts.push([x0 + (x1 - x0) * k + (rng() - 0.5) * jitter, y0 + (y1 - y0) * k + (rng() - 0.5) * jitter * 0.4]);
+    }
+    pts.push([x1, y1]);
+    return pts;
+  }
+  strokeBolt(makePts(W / 2, 4, W / 2 + (rng() - 0.5) * 14, H - 4, 13, 30), 2.6, 1);
+  for (let b = 0; b < 3; b++) {
+    const y0 = 30 + rng() * (H - 120);
+    const dir = rng() < 0.5 ? -1 : 1;
+    strokeBolt(makePts(W / 2 + (rng() - 0.5) * 16, y0, W / 2 + dir * (18 + rng() * 24), y0 + 40 + rng() * 50, 7, 16), 1.3, 0.8);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- v2: golden ground crack ring
+/** Radial impact fissure with concentric broken rings, additive. */
+export function crackRingTexture() {
+  const S = 512, c = makeCanvas(S, S), x = c.getContext('2d'), rng = mulberry32(9151);
+  x.clearRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2;
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  // hot core
+  const cg = x.createRadialGradient(cx, cy, 0, cx, cy, 90);
+  cg.addColorStop(0, 'rgba(255,244,210,0.95)'); cg.addColorStop(0.45, 'rgba(255,196,100,0.55)'); cg.addColorStop(1, 'rgba(255,150,40,0)');
+  x.fillStyle = cg; x.fillRect(cx - 100, cy - 100, 200, 200);
+  // radial cracks
+  const N = 15;
+  for (let i = 0; i < N; i++) {
+    let a = (i / N) * TAU + (rng() - 0.5) * 0.22;
+    let r = 26 + rng() * 14;
+    const maxR = 130 + rng() * 104;
+    const pts = [[cx + Math.cos(a) * r, cy + Math.sin(a) * r]];
+    while (r < maxR) {
+      r += 16 + rng() * 26; a += (rng() - 0.5) * 0.42;
+      pts.push([cx + Math.cos(a) * Math.min(r, maxR), cy + Math.sin(a) * Math.min(r, maxR)]);
+    }
+    const fade = 0.55 + rng() * 0.45;
+    for (let pass = 0; pass < 2; pass++) {
+      x.beginPath(); x.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) x.lineTo(pts[k][0], pts[k][1]);
+      x.shadowColor = 'rgba(255,170,60,0.9)'; x.shadowBlur = pass === 0 ? 14 : 4;
+      x.strokeStyle = pass === 0 ? `rgba(255,150,50,${0.55 * fade})` : `rgba(255,240,200,${fade})`;
+      x.lineWidth = pass === 0 ? 7 : 2.4; x.stroke();
+    }
+    if (rng() < 0.6) {
+      let a2 = a + (rng() - 0.5) * 1.4, r2 = r * (0.45 + rng() * 0.3);
+      const bx = cx + Math.cos(a2) * r2, by = cy + Math.sin(a2) * r2;
+      x.beginPath(); x.moveTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+      for (let s = 0; s < 3; s++) { a2 += (rng() - 0.5) * 0.7; r2 += 14 + rng() * 14; x.lineTo(cx + Math.cos(a2) * r2, cy + Math.sin(a2) * r2); }
+      x.shadowBlur = 5; x.strokeStyle = `rgba(255,214,140,${0.7 * fade})`; x.lineWidth = 1.8; x.stroke();
+    }
+  }
+  // concentric shock rings (broken arcs)
+  for (const rr of [96, 168, 226]) {
+    for (let k = 0; k < 4; k++) {
+      const a0 = rng() * TAU, span = 0.6 + rng() * 1.4;
+      x.beginPath(); x.arc(cx, cy, rr + (rng() - 0.5) * 10, a0, a0 + span);
+      x.shadowColor = 'rgba(255,180,80,0.9)'; x.shadowBlur = 10;
+      x.strokeStyle = `rgba(255,206,120,${0.5 + rng() * 0.3})`; x.lineWidth = 3; x.stroke();
+    }
+  }
+  x.shadowBlur = 0;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- v2: god-ray light shaft
+/** Vertical beam: bright cool top dissolving downward, soft across the width. */
+export function godrayTexture() {
+  const W = 128, H = 256, c = makeCanvas(W, H), x = c.getContext('2d');
+  const img = x.createImageData(W, H);
+  const d = img.data;
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1);               // 0 top → 1 bottom
+    const vert = Math.pow(1 - v, 1.5) * (0.35 + 0.65 * Math.sin(Math.min(1, v * 6) * Math.PI * 0.5));
+    for (let xx = 0; xx < W; xx++) {
+      const u = xx / (W - 1);
+      const across = Math.exp(-Math.pow((u - 0.5) / 0.3, 2));
+      const rays = 0.78 + 0.22 * Math.sin(u * 31 + v * 4) * Math.sin(u * 13 + 1.1);
+      const a = Math.max(0, Math.min(1, vert * across * rays));
+      const i = (y * W + xx) * 4;
+      d[i] = 200; d[i + 1] = 220; d[i + 2] = 255; d[i + 3] = Math.round(a * 255);
+    }
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- v2: hero cape cloth (verlet mesh)
+/** Top of canvas = shoulders, bottom = ragged hem with gold border. flipY=false so UV.v runs down. */
+export function capeTexture() {
+  const W = 128, H = 256, c = makeCanvas(W, H), x = c.getContext('2d'), rng = mulberry32(4747);
+  const g = x.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#2c1a20'); g.addColorStop(0.4, '#3a1519'); g.addColorStop(0.8, '#2a0e13'); g.addColorStop(1, '#170709');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // deep folds
+  for (let i = 0; i < 7; i++) {
+    const fx = (i + 0.5) / 7 * W + (rng() - 0.5) * 10;
+    const fg = x.createLinearGradient(fx - 12, 0, fx + 12, 0);
+    fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(0.5, 'rgba(0,0,0,0.42)'); fg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = fg; x.fillRect(fx - 12, 0, 24, H);
+  }
+  // gold hem stripes
+  x.fillStyle = 'rgba(210,170,90,0.8)'; x.fillRect(0, H - 34, W, 4); x.fillRect(0, H - 24, W, 1.6);
+  x.fillStyle = 'rgba(210,170,90,0.45)'; x.fillRect(0, 0, W, 3);
+  // kintsugi gold veins
+  x.lineCap = 'round';
+  for (let v = 0; v < 5; v++) {
+    let px = rng() * W, py = 20 + rng() * 60, ang = Math.PI / 2 + (rng() - 0.5) * 0.9;
+    x.beginPath(); x.moveTo(px, py); x.strokeStyle = 'rgba(236,194,104,0.55)'; x.lineWidth = 1.5;
+    for (let s = 0; s < 7; s++) { ang += (rng() - 0.5) * 0.8; px += Math.cos(ang) * 11; py += Math.sin(ang) * 11; x.lineTo(px, py); }
+    x.stroke();
+  }
+  // weave
+  x.strokeStyle = 'rgba(0,0,0,0.15)'; x.lineWidth = 1;
+  for (let i = 0; i < 18; i++) { const yy = rng() * H; x.beginPath(); x.moveTo(0, yy); x.lineTo(W, yy + (rng() - 0.5) * 8); x.stroke(); }
+  // ragged hem
+  x.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 16; i++) {
+    const px = rng() * W, ph = 10 + rng() * 24;
+    x.beginPath(); x.moveTo(px - 6, H); x.lineTo(px + 6, H); x.lineTo(px + (rng() - 0.5) * 8, H - ph); x.closePath(); x.fill();
+  }
+  x.globalCompositeOperation = 'source-over';
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.flipY = false;
+  t.anisotropy = 4; t.needsUpdate = true;
+  return t;
 }

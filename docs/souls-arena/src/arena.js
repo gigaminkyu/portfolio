@@ -1,9 +1,26 @@
-// The arena: floor, moonlit masonry, 6 destructible kintsugi pillars, 4 topple-able braziers,
-// breakable crates & barrels, instanced debris physics, fire zones, scorch decals, lights.
+// The arena: wet moonlit flagstones, gothic masonry with lancet windows and god-rays,
+// 6 destructible fluted kintsugi pillars, 4 iron chain braziers, breakable crates & barrels,
+// instanced debris physics, fire zones, scorch decals, ember/ash ambience, lights.
 import * as THREE from '../vendor/three.module.min.js';
-import { clamp, lerp, rand, TAU, easeInQuad, easeOutCubic } from './util.js';
+import { clamp, lerp, damp, rand, TAU, easeInQuad, easeOutCubic } from './util.js';
 
 const ARENA_RADIUS = 17.0;
+
+// ------------------------------------------------------------------ fluted gothic column shaft
+function makeFlutedGeometry(rTop, rBot, h, flutes = 12, segments = 48, depth = 0.085) {
+  const geo = new THREE.CylinderGeometry(rTop, rBot, h, segments, 1, false);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const rr = Math.hypot(x, z);
+    if (rr < 1e-4) continue;
+    const th = Math.atan2(z, x);
+    const f = 1 - depth * (0.5 + 0.5 * Math.cos(th * flutes));   // concave groove per flute
+    pos.setX(i, x * f); pos.setZ(i, z * f);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 
 // ------------------------------------------------------------------ debris pools (instanced)
 class DebrisPool {
@@ -130,17 +147,21 @@ export class Arena {
     this.fireSprites = [];
     this.scorches = [];
     this.scorchCursor = 0;
+    this.phase = 1;
+    this.phaseK = 0;
     this.group = new THREE.Group();
     scene.add(this.group);
 
     this._mats = {
-      stone: new THREE.MeshLambertMaterial({ color: 0x5b6374 }),
-      stoneDark: new THREE.MeshLambertMaterial({ color: 0x3c4354 }),
-      stoneDarker: new THREE.MeshLambertMaterial({ color: 0x2b303d }),
-      gold: new THREE.MeshLambertMaterial({ color: 0xc49a4a, emissive: 0x4a3408 }),
-      iron: new THREE.MeshLambertMaterial({ color: 0x23262d }),
-      ironLight: new THREE.MeshLambertMaterial({ color: 0x4a4f59 }),
+      stone: new THREE.MeshPhongMaterial({ color: 0x56607a, specular: 0x8a9ab8, shininess: 24 }),
+      stoneDark: new THREE.MeshPhongMaterial({ color: 0x394052, specular: 0x5d6a84, shininess: 16 }),
+      stoneDarker: new THREE.MeshPhongMaterial({ color: 0x262b38, specular: 0x404a5e, shininess: 10 }),
+      stoneLight: new THREE.MeshPhongMaterial({ color: 0x7a86a2, specular: 0xb0bee0, shininess: 40 }),
+      gold: new THREE.MeshPhongMaterial({ color: 0xc49a4a, emissive: 0x4a3408, specular: 0xffe4a0, shininess: 50 }),
+      iron: new THREE.MeshPhongMaterial({ color: 0x1f2229, specular: 0x4c5464, shininess: 20 }),
+      ironLight: new THREE.MeshPhongMaterial({ color: 0x4a505c, specular: 0x9aa6bc, shininess: 34 }),
       coal: new THREE.MeshBasicMaterial({ color: 0xff6a22 }),
+      coalHot: new THREE.MeshBasicMaterial({ color: 0xffb44a }),
       wood: new THREE.MeshLambertMaterial({ map: tex.wood }),
       barrel: new THREE.MeshLambertMaterial({ map: tex.barrel }),
     };
@@ -160,8 +181,8 @@ export class Arena {
   // ------------------------------------------------------------ static scenery
   _buildStatic() {
     const g = this.group;
-    // main floor
-    const floorMat = new THREE.MeshLambertMaterial({ map: this.tex.floor });
+    // main floor — wet stone: phong specular catches the moon & brazier light
+    const floorMat = new THREE.MeshPhongMaterial({ map: this.tex.floor, specular: 0x162132, shininess: 150, color: 0xbfc6d6 });
     const floor = new THREE.Mesh(new THREE.CircleGeometry(18.8, 72), floorMat);
     floor.rotation.x = -Math.PI / 2;
     g.add(floor);
@@ -169,47 +190,68 @@ export class Arena {
     const curb = new THREE.Mesh(new THREE.RingGeometry(17.2, 18.9, 72), this._mats.stoneDarker);
     curb.rotation.x = -Math.PI / 2; curb.position.y = 0.012;
     g.add(curb);
-    // glowing centre seal
+    // glowing centre seal (rotates) + counter-rotating inner rune ring
     const seal = new THREE.Mesh(
       new THREE.PlaneGeometry(17.4, 17.4),
-      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.62, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xbfa46a })
+      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.62, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xc2a86c })
     );
     seal.rotation.x = -Math.PI / 2; seal.position.y = 0.022; seal.renderOrder = 0;
     g.add(seal);
     this.seal = seal;
+    const sealInner = new THREE.Mesh(
+      new THREE.PlaneGeometry(17.4, 17.4),
+      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffcf80 })
+    );
+    sealInner.rotation.x = -Math.PI / 2; sealInner.position.y = 0.027; sealInner.scale.set(0.55, 0.55, 1); sealInner.renderOrder = 0;
+    g.add(sealInner);
+    this.sealInner = sealInner;
 
-    // walls: broken ring of masonry segments (some gaps show the moon)
+    // walls: broken ring of gothic masonry segments (some gaps show the moon)
     const wallTex = this.tex.wall;
     wallTex.repeat.set(1, 1);
     const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
     const gaps = new Set([3, 10, 16]);
     const SEG = 20;
     this.wallSegments = [];
+    this.windowGlows = [];
     for (let i = 0; i < SEG; i++) {
       const a = (i / SEG) * TAU;
       const r = 19.0;
-      const h = [5.9, 5.1, 4.3, 5.7, 6.1][i % 5];
+      const h = [6.6, 5.4, 4.4, 6.2, 6.9][i % 5];
       if (!gaps.has(i)) {
         const seg = new THREE.Mesh(new THREE.BoxGeometry(5.4, h, 1.2), i % 3 === 2 ? this._mats.stoneDark : wallMat);
         seg.position.set(Math.sin(a) * r, h / 2 - 0.1, Math.cos(a) * r);
         seg.rotation.y = a;
         g.add(seg);
         this.wallSegments.push(seg);
+        // tall lancet window glow (cool moonlight leaking through)
+        if (i % 3 === 0 && !gaps.has(i)) {
+          const wmat = new THREE.MeshBasicMaterial({ color: 0x7f9fd8, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+          const win = new THREE.Mesh(new THREE.PlaneGeometry(1.05, h * 0.52), wmat);
+          win.position.set(Math.sin(a) * (r - 0.64), h * 0.56, Math.cos(a) * (r - 0.64));
+          win.rotation.y = a + Math.PI; g.add(win);
+          const arch = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.9, 4), wmat);
+          arch.position.set(Math.sin(a) * (r - 0.65), h * 0.56 + h * 0.26 + 0.3, Math.cos(a) * (r - 0.65));
+          arch.rotation.y = a + Math.PI / 4; arch.scale.set(1, 1, 0.06); g.add(arch);
+          this.windowGlows.push({ mat: wmat, base: 0.42 });
+        }
       }
-      // buttress between segments
+      // buttress between segments + gothic spire cap
       const a2 = ((i + 0.5) / SEG) * TAU;
-      const bh = gaps.has(i) || gaps.has((i + 1) % SEG) ? 3.4 : 6.4;
+      const bh = gaps.has(i) || gaps.has((i + 1) % SEG) ? 3.6 : 6.8;
       const but = new THREE.Mesh(new THREE.BoxGeometry(1.25, bh, 1.5), this._mats.stoneDark);
       but.position.set(Math.sin(a2) * 18.55, bh / 2, Math.cos(a2) * 18.55);
       but.rotation.y = a2;
       g.add(but);
-      if (bh > 5 && i % 2 === 0) { // crenel cap
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.35, 1.9), this._mats.stone);
-        cap.position.set(Math.sin(a2) * 18.55, bh + 0.15, Math.cos(a2) * 18.55);
-        cap.rotation.y = a2; g.add(cap);
+      if (bh > 5) {
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.86, 2.2, 4), this._mats.stone);
+        spire.position.set(Math.sin(a2) * 18.55, bh + 1.05, Math.cos(a2) * 18.55);
+        spire.rotation.y = a2 + Math.PI / 4; g.add(spire);
+        const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), this._mats.gold);
+        finial.position.set(Math.sin(a2) * 18.55, bh + 2.3, Math.cos(a2) * 18.55); g.add(finial);
       }
     }
-    // fallen stones around the perimeter (set dressing & vault-able cover)
+    // fallen stones around the perimeter
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * TAU + 0.4;
       const r = 15.6 + (i % 3) * 0.5;
@@ -219,6 +261,19 @@ export class Arena {
       rock.rotation.set(i, i * 2.1, i * 0.7);
       rock.scale.y = 0.7;
       g.add(rock);
+    }
+
+    // phase-2 outer ember lights (hidden until EMBER UNBOUND)
+    this.outerEmbers = [];
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * TAU + 0.2;
+      const r = 17.6 + (i % 2) * 0.6;
+      const mat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff4a20, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(Math.sin(a) * r, 2.2 + (i % 3) * 1.5, Math.cos(a) * r);
+      sp.scale.set(4.4, 4.4, 1); sp.visible = false;
+      this.scene.add(sp);
+      this.outerEmbers.push({ sprite: sp, mat, ph: i * 1.7 });
     }
 
     // moon in the sky (seen through the broken arches)
@@ -253,51 +308,139 @@ export class Arena {
     this.scene.add(motes);
     this.motes = motes;
 
-    // centre ambient light is added in _buildLights
+    // floating embers + ash (v2 ambience): rising warm sparks + cold drifting ash flakes
+    this._buildAmbientParticles();
+
+    // god-ray light shafts slanting through the broken roof (v2)
+    this.godRays = [];
+    const rayDefs = [
+      [-6.5, -3.5, 4.6, 16, 0.2], [5.8, -5.2, 3.8, 15, 0.17], [1.2, 4.5, 4.2, 16, 0.14],
+      [-8.4, 4.2, 3.2, 14, 0.12], [8.8, 2.8, 3.4, 15, 0.16], [0.6, -8.0, 5.0, 17, 0.19],
+    ];
+    for (let i = 0; i < rayDefs.length; i++) {
+      const [x, z, w, h, op] = rayDefs[i];
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.tex.godray, color: 0x9db9ee, transparent: true, opacity: op,
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      m.position.set(x, h * 0.5 - 0.5, z);
+      m.rotation.order = 'YXZ';
+      m.rotation.y = Math.atan2(x, 14) * 0.85;      // face the camera side (player spawn), fanning out
+      m.rotation.x = 0.3;                           // lean the shaft
+      m.rotation.z = (i % 2 ? 1 : -1) * 0.16;
+      m.renderOrder = 2;
+      this.scene.add(m);
+      this.godRays.push({ mesh: m, mat, base: op, ph: i * 1.3, w, sway: 0.7 + (i % 3) * 0.25 });
+    }
   }
 
-  // ------------------------------------------------------------ pillars
+  _buildAmbientParticles() {
+    const mk = (count, color, size, opacity, rise, spreadY) => {
+      const geo = new THREE.BufferGeometry();
+      const arr = new Float32Array(count * 3);
+      const data = [];
+      for (let i = 0; i < count; i++) {
+        const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 15.2;
+        const o = { x: Math.cos(a) * r, y: rand(0.2, spreadY), z: Math.sin(a) * r, vy: rand(0.35, 0.95) * rise, vx: rand(-0.25, 0.25), vz: rand(-0.25, 0.25), ph: rand(0, TAU), sp: rand(0.8, 2.2) };
+        data.push(o);
+        arr[i * 3] = o.x; arr[i * 3 + 1] = o.y; arr[i * 3 + 2] = o.z;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3).setUsage(THREE.DynamicDrawUsage));
+      const mat = new THREE.PointsMaterial({ map: this.tex.glow, color, size, sizeAttenuation: true, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      this.scene.add(pts);
+      return { pts, data, arr, count, maxY: spreadY, rise };
+    };
+    this.emberPts = mk(78, 0xff9a48, 0.2, 0.85, 1, 7.5);
+    this.ashPts = mk(64, 0x8f96a8, 0.13, 0.5, 0.35, 8.5);
+  }
+
+  // ------------------------------------------------------------ pillars (fluted gothic columns)
   _buildPillars() {
     const R = 9.0;
+    // shared geometries (fluted shafts keep the silhouette sharp)
+    const shaftGeo = makeFlutedGeometry(0.54, 0.7, 4.42, 12, 48, 0.095);
+    const crackGeo = makeFlutedGeometry(0.57, 0.74, 4.4, 12, 48, 0.095);
+    const bellGeo = new THREE.CylinderGeometry(0.96, 0.56, 0.52, 8);
+    const abacusGeo = new THREE.CylinderGeometry(1.0, 0.94, 0.16, 8);
+    const plinth1Geo = new THREE.CylinderGeometry(1.16, 1.24, 0.3, 8);
+    const plinth2Geo = new THREE.CylinderGeometry(0.92, 1.0, 0.24, 8);
+    const shardGeo = new THREE.ConeGeometry(0.2, 0.62, 4);
     for (let i = 0; i < 6; i++) {
       const a = (i * 60 + 30) * Math.PI / 180;
       const x = Math.sin(a) * R, z = Math.cos(a) * R;
-      const group = new THREE.Group(); group.position.set(x, 0, z); this.group.add(group);
-      // base
-      group.add(this._box(1.78, 0.42, 1.78, this._mats.stoneDark, 0, 0.21, 0));
-      group.add(this._box(1.46, 0.3, 1.46, this._mats.stone, 0, 0.57, 0));
-      // shaft
-      const shaftMat = new THREE.MeshLambertMaterial({ map: this.tex.pillar });
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.65, 4.5, 12), shaftMat);
-      shaft.position.y = 0.72 + 2.25; group.add(shaft);
+      const group = new THREE.Group(); group.position.set(x, 0, z); group.rotation.y = a + i * 0.4; this.group.add(group);
+      // stepped octagonal plinth + gold molding
+      group.add(this._mesh(plinth1Geo, this._mats.stoneDark, 0, 0.15, 0));
+      group.add(this._mesh(plinth2Geo, this._mats.stone, 0, 0.42, 0));
+      const mold = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.07, 6, 24), this._mats.gold);
+      mold.rotation.x = Math.PI / 2; mold.position.y = 0.6; group.add(mold);
+      // 4 leaf bosses on the plinth corners
+      for (let k = 0; k < 4; k++) {
+        const ka = k * Math.PI / 2 + Math.PI / 4;
+        const leaf = new THREE.Mesh(shardGeo, this._mats.stoneLight);
+        leaf.position.set(Math.cos(ka) * 0.88, 0.42, Math.sin(ka) * 0.88);
+        leaf.rotation.set(Math.sin(ka) * 1.1, 0, -Math.cos(ka) * 1.1); leaf.scale.set(0.8, 0.7, 1.5); group.add(leaf);
+      }
+      // fluted shaft
+      const shaftMat = new THREE.MeshPhongMaterial({ map: this.tex.pillar, specular: 0x8ea0c4, shininess: 30 });
+      const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+      shaft.position.y = 0.72 + 2.21; group.add(shaft);
       // gold inlay bands
-      for (const by of [1.35, 4.55]) {
-        const band = new THREE.Mesh(new THREE.TorusGeometry(0.61 - (by > 3 ? 0.05 : 0), 0.045, 6, 20), this._mats.gold);
+      for (const [by, br] of [[1.42, 0.705], [4.42, 0.6]]) {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(br, 0.05, 6, 26), this._mats.gold);
         band.rotation.x = Math.PI / 2; band.position.y = by; group.add(band);
       }
-      // capital
-      group.add(this._box(1.56, 0.4, 1.56, this._mats.stone, 0, 5.42, 0));
-      group.add(this._box(1.78, 0.22, 1.78, this._mats.stoneDark, 0, 5.72, 0));
-      group.add(this._box(1.3, 0.18, 1.3, this._mats.stoneLight || this._mats.stone, 0, 5.9, 0));
+      // gothic capital: flared bell + octagonal abacus + gold ring + corner crockets + pinnacle
+      group.add(this._mesh(bellGeo, this._mats.stone, 0, 5.16, 0));
+      const capRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.055, 6, 24), this._mats.gold);
+      capRing.rotation.x = Math.PI / 2; capRing.position.y = 5.42; group.add(capRing);
+      group.add(this._mesh(abacusGeo, this._mats.stoneDark, 0, 5.5, 0));
+      for (let k = 0; k < 4; k++) {
+        const ka = k * Math.PI / 2 + Math.PI / 4;
+        const crocket = new THREE.Mesh(shardGeo, this._mats.stoneLight);
+        crocket.position.set(Math.cos(ka) * 0.92, 5.42, Math.sin(ka) * 0.92);
+        crocket.rotation.set(Math.sin(ka) * 0.9, 0, -Math.cos(ka) * 0.9); group.add(crocket);
+        // arch springer ribs rising inward
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.0, 0.34), this._mats.stone);
+        rib.position.set(Math.cos(ka) * 0.62, 5.9, Math.sin(ka) * 0.62);
+        rib.rotation.set(Math.sin(ka) * -0.5, 0, Math.cos(ka) * 0.5); group.add(rib);
+      }
+      const pinnacle = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.72, 4), this._mats.stoneLight);
+      pinnacle.position.y = 5.98; pinnacle.rotation.y = Math.PI / 4; group.add(pinnacle);
 
       // kintsugi crack shell (shown once damaged)
       const crackMat = new THREE.MeshBasicMaterial({ map: this.tex.crack, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide });
-      const crackShell = new THREE.Mesh(new THREE.CylinderGeometry(0.665, 0.795, 4.46, 14, 1, true), crackMat);
-      crackShell.position.y = 0.72 + 2.25; crackShell.visible = false; crackShell.renderOrder = 2;
+      const crackShell = new THREE.Mesh(crackGeo, crackMat);
+      crackShell.position.y = 0.72 + 2.2; crackShell.visible = false; crackShell.renderOrder = 2;
       group.add(crackShell);
       const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xffb24a, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
-      const glow = new THREE.Sprite(glowMat); glow.scale.set(2.6, 2.6, 1); glow.position.set(0, 2.8, 0); group.add(glow);
+      const glow = new THREE.Sprite(glowMat); glow.scale.set(2.8, 3.6, 1); glow.position.set(0, 2.8, 0); group.add(glow);
 
-      // broken stub (shown after shatter) — low obstacle you can vault over
+      // broken stub (shown after shatter) — sawtooth jagged remnant you can vault over
       const stub = new THREE.Group(); stub.position.set(x, 0, z); stub.visible = false; this.group.add(stub);
-      stub.add(this._box(1.78, 0.42, 1.78, this._mats.stoneDark, 0, 0.21, 0));
-      stub.add(this._box(1.46, 0.26, 1.46, this._mats.stone, 0, 0.55, 0));
-      const jag = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.7, 0.3, 7), this._mats.stone);
-      jag.position.y = 0.8; jag.rotation.y = i; stub.add(jag);
-      for (let k = 0; k < 4; k++) {
-        const sh = this._box(0.3 + rand(0, 0.2), 0.22 + rand(0, 0.28), 0.24, this._mats.stoneDark, rand(-0.45, 0.45), 0.92 + rand(0, 0.12), rand(-0.45, 0.45));
-        sh.rotation.set(rand(-0.5, 0.5), rand(0, 3), rand(-0.5, 0.5)); stub.add(sh);
+      stub.add(this._mesh(plinth1Geo, this._mats.stoneDark, 0, 0.15, 0));
+      stub.add(this._mesh(plinth2Geo, this._mats.stone, 0, 0.42, 0));
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.74, 0.34, 10), this._mats.stone);
+      stump.position.y = 0.72; stub.add(stump);
+      // jagged crown of broken stone teeth
+      const TOOTH = 9;
+      for (let k = 0; k < TOOTH; k++) {
+        const ka = (k / TOOTH) * TAU + rand(-0.1, 0.1);
+        const rr = 0.3 + (k % 2) * 0.16;
+        const th = 0.26 + rand(0, 0.34);
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.17 + rand(0, 0.06), th * 2, 4), k % 2 ? this._mats.stoneDark : this._mats.stone);
+        tooth.position.set(Math.cos(ka) * rr, 0.86 + th * 0.6, Math.sin(ka) * rr);
+        tooth.rotation.set(Math.sin(ka) * 0.38, rand(0, 2), -Math.cos(ka) * 0.38);
+        stub.add(tooth);
       }
+      const core = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), this._mats.stoneDark);
+      core.position.y = 0.92; core.rotation.set(0.4, i, 0.2); stub.add(core);
+      // faint gold crack veins left on the stump
+      const vein = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.03, 4, 16), this._mats.gold);
+      vein.rotation.x = Math.PI / 2; vein.position.y = 0.9; stub.add(vein);
 
       this.pillars.push({
         index: i, x, z, hp: 2, maxHp: 2, intact: true,
@@ -307,61 +450,97 @@ export class Arena {
     }
   }
 
+  _mesh(geo, mat, x = 0, y = 0, z = 0) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    return m;
+  }
+
   _box(w, h, d, mat, x, y, z) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     return m;
   }
 
-  // ------------------------------------------------------------ braziers
+  // ------------------------------------------------------------ braziers (forged iron, chains, coals, twin-layer flame)
   _buildBraziers() {
     const spots = [[4.4, 4.4], [-4.4, 4.4], [4.4, -4.4], [-4.4, -4.4]];
     const iron = this._mats.iron, ironL = this._mats.ironLight;
     // shared flame sprite pool (braziers + fire zones)
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 112; i++) {
       const mat = new THREE.SpriteMaterial({ map: this.tex.flame, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
       const sp = new THREE.Sprite(mat); sp.visible = false; sp.renderOrder = 4; this.scene.add(sp);
       this.fireSprites.push({ sprite: sp, busy: false });
     }
+    const coalGeo = new THREE.IcosahedronGeometry(0.1, 0);
     spots.forEach(([x, z], idx) => {
       const base = new THREE.Group(); base.position.set(x, 0, z); this.group.add(base);
       const inner = new THREE.Group(); base.add(inner);
-      // tripod legs
+      // tripod legs with clawed feet + cross braces
       for (let l = 0; l < 3; l++) {
         const a = l / 3 * TAU + 0.4;
-        const leg = this._box(0.09, 0.95, 0.09, iron, Math.cos(a) * 0.26, 0.44, Math.sin(a) * 0.26);
-        leg.rotation.set(Math.sin(a) * 0.32, 0, -Math.cos(a) * 0.32);
+        const leg = this._box(0.095, 1.0, 0.095, iron, Math.cos(a) * 0.3, 0.46, Math.sin(a) * 0.3);
+        leg.rotation.set(Math.sin(a) * 0.34, 0, -Math.cos(a) * 0.34);
         inner.add(leg);
+        const foot = this._box(0.19, 0.07, 0.19, ironL, Math.cos(a) * 0.46, 0.035, Math.sin(a) * 0.46);
+        inner.add(foot);
+        const mid = this._box(0.05, 0.05, 0.44, ironL, Math.cos(a) * 0.2, 0.5, Math.sin(a) * 0.2);
+        mid.rotation.y = -a; inner.add(mid);
       }
-      const brace = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.035, 5, 14), ironL);
+      const brace = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 5, 14), ironL);
       brace.rotation.x = Math.PI / 2; brace.position.y = 0.62; inner.add(brace);
-      // bowl
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.3, 0.34, 10, 1, true), new THREE.MeshLambertMaterial({ color: 0x23262d, side: THREE.DoubleSide }));
-      bowl.position.y = 0.98; inner.add(bowl);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 6, 16), ironL);
-      rim.rotation.x = Math.PI / 2; rim.position.y = 1.15; inner.add(rim);
-      const coal = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.32, 0.1, 10), this._mats.coal);
-      coal.position.y = 1.11; inner.add(coal);
-      // upright flame sprites (owned by this brazier)
-      const flames = [];
-      for (let f = 0; f < 3; f++) {
-        const slot = this.fireSprites.find((s) => !s.busy);
-        if (slot) {
-          slot.busy = true; slot.owner = 'brazier';
-          slot.sprite.visible = true; slot.sprite.material.color.setHex(0xffffff);
-          flames.push({ slot, off: (f - 1) * 0.14, size: [1.05, 1.35, 0.85][f], ph: f * 2.1 });
+      const brace2 = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.03, 5, 16), iron);
+      brace2.rotation.x = Math.PI / 2; brace2.position.y = 0.98; inner.add(brace2);
+      // hanging chains (3 links per side)
+      for (let l = 0; l < 3; l++) {
+        const a = l / 3 * TAU + 1.5;
+        for (let k = 0; k < 3; k++) {
+          const link = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.014, 4, 8), ironL);
+          link.position.set(Math.cos(a) * 0.52, 1.02 - k * 0.085, Math.sin(a) * 0.52);
+          link.rotation.y = a + (k % 2) * Math.PI / 2; inner.add(link);
         }
       }
+      // bowl
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.3, 0.36, 12, 1, true), new THREE.MeshPhongMaterial({ color: 0x1f2229, side: THREE.DoubleSide, specular: 0x5a6478, shininess: 22 }));
+      bowl.position.y = 1.0; inner.add(bowl);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.05, 6, 20), ironL);
+      rim.rotation.x = Math.PI / 2; rim.position.y = 1.18; inner.add(rim);
+      for (let l = 0; l < 3; l++) {
+        const a = l / 3 * TAU + 0.9;
+        const f = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 4), ironL);
+        f.position.set(Math.cos(a) * 0.52, 1.3, Math.sin(a) * 0.52); inner.add(f);
+      }
+      // glowing coal bed: hot plate + ember lumps
+      const coal = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.08, 12), this._mats.coal);
+      coal.position.y = 1.13; inner.add(coal);
+      for (let c = 0; c < 8; c++) {
+        const a = c * 2.4, rr = 0.1 + (c % 4) * 0.085;
+        const lump = new THREE.Mesh(coalGeo, c % 3 === 0 ? this._mats.coalHot : this._mats.coal);
+        lump.position.set(Math.cos(a) * rr, 1.2 + (c % 2) * 0.035, Math.sin(a) * rr);
+        lump.scale.setScalar(0.7 + (c % 3) * 0.25); lump.rotation.set(c, c * 1.7, c * 0.6); inner.add(lump);
+      }
+      // twin-layer flame sprites (outer tongues + inner white-hot core)
+      const flames = [];
+      const outerDefs = [[-0.15, 1.08, 0], [0.15, 0.96, 2.1], [0, 1.42, 4.2]];
+      const innerDefs = [[0, 0.66, 1.1], [0.05, 0.5, 3.6]];
+      for (const [off, size, ph] of outerDefs) {
+        const slot = this.fireSprites.find((s) => !s.busy);
+        if (slot) { slot.busy = true; slot.owner = 'brazier'; slot.sprite.visible = true; slot.sprite.material.color.setHex(0xffffff); flames.push({ slot, off, size, ph, inner: false }); }
+      }
+      for (const [off, size, ph] of innerDefs) {
+        const slot = this.fireSprites.find((s) => !s.busy);
+        if (slot) { slot.busy = true; slot.owner = 'brazier'; slot.sprite.visible = true; slot.sprite.material.color.setHex(0xfff0c0); flames.push({ slot, off, size, ph, inner: true }); }
+      }
       // glow
-      const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending });
-      const glow = new THREE.Sprite(glowMat); glow.position.set(0, 1.35, 0); glow.scale.set(2.6, 2.6, 1); inner.add(glow);
+      const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending });
+      const glow = new THREE.Sprite(glowMat); glow.position.set(0, 1.45, 0); glow.scale.set(2.8, 2.8, 1); inner.add(glow);
 
       this.braziers.push({
         index: idx, x, z, x0: x, z0: z,
         base, inner, flames, glow, glowMat,
         state: 'upright', t: 0, dur: 0.42,
         dir: new THREE.Vector3(0, 0, 1), zone: null,
-        colliderR: 0.55, flashT: 0,
+        colliderR: 0.55, flashT: 0, emberAcc: idx * 0.03,
       });
     });
   }
@@ -453,21 +632,38 @@ export class Arena {
 
   // ------------------------------------------------------------ lights
   _buildLights() {
-    const hemi = new THREE.HemisphereLight(0x93a8d2, 0x2a211a, 1.05);
+    const hemi = new THREE.HemisphereLight(0x6f86ba, 0x1f1814, 0.62);
     this.scene.add(hemi);
-    const moon = new THREE.DirectionalLight(0xbfcdea, 2.1);
+    const moon = new THREE.DirectionalLight(0xa9c2ee, 1.6);
     moon.position.set(-14, 26, -12);
     this.scene.add(moon);
-    const rim = new THREE.DirectionalLight(0xffb070, 0.75);
+    // cool back rim — pulls the gothic silhouettes out of the dark
+    const rimCool = new THREE.DirectionalLight(0x9cc0ff, 0.85);
+    rimCool.position.set(9, 11, -16);
+    this.scene.add(rimCool);
+    // warm front-right rim
+    const rim = new THREE.DirectionalLight(0xffb070, 0.62);
     rim.position.set(12, 8, 16);
     this.scene.add(rim);
-    this.fireLight = new THREE.PointLight(0xff8a3c, 8, 26, 1.7);
+    // four brazier point lights (warm pools around the iron bowls)
+    this.brazierLights = [];
+    for (const b of this.braziers) {
+      const pl = new THREE.PointLight(0xff7a30, 7.5, 12, 1.8);
+      pl.position.set(b.x0, 2.0, b.z0);
+      this.scene.add(pl);
+      this.brazierLights.push(pl);
+    }
+    this.fireLight = new THREE.PointLight(0xff8a3c, 10, 26, 1.7);
     this.fireLight.position.set(0, 1.8, 0);
     this.scene.add(this.fireLight);
     this.fireLightTarget = new THREE.Vector3(0, 1.8, 0);
     this.fireLightIntensity = 8;
-    this.hemi = hemi; this.moonLight = moon; this.rimLight = rim;
+    this.hemi = hemi; this.moonLight = moon; this.rimLight = rim; this.rimCool = rimCool;
+    this._rimCoolBase = new THREE.Color(0x9cc0ff);
+    this._rimCoolPhase2 = new THREE.Color(0xff6a35);
   }
+
+  setPhase(n) { this.phase = n; }
 
   // ------------------------------------------------------------ damage API
   damagePillar(pillar, dmg, dir = null) {
@@ -523,6 +719,7 @@ export class Arena {
     this.effects.dust(new THREE.Vector3(cx, 3.2, cz), { count: 7, spread: 0.7, up: 1.0, size: 2.0, life: 1.0, alpha: 0.42 });
     this.effects.glow(new THREE.Vector3(cx, 2.6, cz), { size: 2.9, life: 0.2, color: 0xffc470, o0: 0.45 });
     this.effects.sparks(new THREE.Vector3(cx, 2.4, cz), { count: 24, color: 0xffc062, speed: 9, life: 0.55, size: 0.24, up: 3.2 });
+    this.effects.groundCrack({ x: cx, z: cz, r: 3.6, color: 0xffc470, dur: 1.1, opacity: 0.55 });
     this.audio.shatter(true);
     this.emit('pillar_shattered', { pillar, dir });
   }
@@ -542,7 +739,7 @@ export class Arena {
         sy: rand(0.06, 0.12), sz: rand(0.07, 0.14), angVel: rand(5, 12),
       });
     }
-    // iron bits (reuse stone pool, small dark chunks — appears iron-grey)
+    // iron bits
     for (let i = 0; i < 2; i++) {
       const a = rand(0, TAU);
       this.stoneDebris.spawn({
@@ -631,6 +828,7 @@ export class Arena {
       if (s.owner === 'zone') { s.busy = false; s.sprite.visible = false; }
     }
     this.stoneDebris.reset(); this.woodDebris.reset(); this.goldDebris.reset();
+    this.phase = 1; this.phaseK = 0;
     this.events = [];
   }
 
@@ -638,6 +836,28 @@ export class Arena {
   update(dt) {
     this.time += dt;
     const t = this.time;
+
+    // ---- phase blend (EMBER UNBOUND)
+    this.phaseK = damp(this.phaseK, this.phase === 2 ? 1 : 0, 2.6, dt);
+    const pk = this.phaseK;
+    for (const oe of this.outerEmbers) {
+      const flick = 0.72 + 0.2 * Math.sin(t * 9 + oe.ph) + 0.08 * Math.sin(t * 23 + oe.ph * 2);
+      oe.mat.opacity = (0.04 + 0.72 * pk) * flick;
+      oe.sprite.visible = pk > 0.01;
+      oe.sprite.scale.setScalar(3.8 + 0.5 * flick);
+    }
+    if (pk > 0.001) {
+      this.rimCool.color.copy(this._rimCoolBase).lerp(this._rimCoolPhase2, pk);
+      this.rimCool.intensity = 0.85 + 1.05 * pk;
+      this.hemi.color.setHex(0x6f86ba).lerp(new THREE.Color(0xc98a6a), pk * 0.6);
+    } else {
+      this.rimCool.color.copy(this._rimCoolBase);
+      this.rimCool.intensity = 0.85;
+    }
+    for (const w of this.windowGlows) {
+      w.mat.color.setHex(0x7f9fd8).lerp(new THREE.Color(0xff5a28), pk);
+      w.mat.opacity = w.base + 0.25 * pk;
+    }
 
     // ---- pillars (crack pulse)
     for (const p of this.pillars) {
@@ -660,12 +880,18 @@ export class Arena {
           const sp = f.slot.sprite;
           const fl = 0.8 + 0.2 * Math.sin(t * 11 + f.ph) + 0.08 * Math.sin(t * 23.3 + f.ph * 2);
           const s = f.size * fl;
-          sp.position.set(b.x0 + f.off + Math.sin(t * 3.1 + f.ph) * 0.05, 1.42 + f.size * 0.34, b.z0 + Math.cos(t * 2.7 + f.ph) * 0.05);
+          sp.position.set(b.x0 + f.off + Math.sin(t * 3.1 + f.ph) * 0.05, 1.5 + f.size * 0.36, b.z0 + Math.cos(t * 2.7 + f.ph) * 0.05);
           sp.scale.set(s, s * 1.35, 1);
-          sp.material.opacity = 0.88 * fl;
+          sp.material.opacity = (f.inner ? 0.95 : 0.86) * fl;
           sp.material.rotation = Math.sin(t * 2.3 + f.ph) * 0.16;
         }
-        b.glowMat.opacity = 0.32 + 0.08 * Math.sin(t * 9 + b.index * 2);
+        b.glowMat.opacity = 0.34 + 0.08 * Math.sin(t * 9 + b.index * 2);
+        // rising embers from the coal bed
+        b.emberAcc += dt;
+        if (b.emberAcc > 0.11) {
+          b.emberAcc = 0;
+          this.effects.embers(new THREE.Vector3(b.x0, 1.35, b.z0), { count: 1, spread: 0.24, up: 2.6, size: 0.13, life: 1.1, color: 0xff8a3c });
+        }
       } else if (b.state === 'toppling') {
         b.t += dt;
         const k = clamp(b.t / b.dur, 0, 1);
@@ -676,6 +902,15 @@ export class Arena {
         if (k >= 1) this._finishBrazierTopple(b);
       }
     }
+    // brazier point lights flicker
+    for (let i = 0; i < this.brazierLights.length; i++) {
+      const b = this.braziers[i], pl = this.brazierLights[i];
+      const alive = b.state === 'upright';
+      const target = alive ? 6.2 : 0;
+      pl.intensity = damp(pl.intensity, target, 4, dt) * (0.86 + 0.1 * Math.sin(t * 12 + i * 2.1) + 0.06 * Math.sin(t * 27 + i));
+      pl.position.x = b.x0; pl.position.z = b.z0;
+      pl.intensity += pk * 2.0 * (alive ? 1 : 0.3);
+    }
 
     // ---- fire zones
     for (const zone of this.fireZones) {
@@ -684,7 +919,6 @@ export class Arena {
       zone.dur -= dt;
       const k = clamp(zone.t / 0.35, 0, 1);
       if (zone.slot) zone.slot.mat.opacity = 0.42 * k * (0.86 + 0.14 * Math.sin(t * 8.3 + zone.x));
-      // flames around the zone
       const n = zone.sprites.length;
       for (let i = 0; i < n; i++) {
         const s = zone.sprites[i].sprite;
@@ -714,7 +948,6 @@ export class Arena {
         fireFocus = zone;
       }
     }
-    // prune dead zones list occasionally
     if (this.fireZones.length > 8) this.fireZones = this.fireZones.filter((z) => z.active);
 
     // ---- scorch fade-in
@@ -738,7 +971,41 @@ export class Arena {
       this.motes.rotation.y = t * 0.018;
       this.motes.position.y = Math.sin(t * 0.35) * 0.15;
     }
-    // seal glow breathing
-    if (this.seal) this.seal.material.opacity = 0.56 + 0.07 * Math.sin(t * 1.3);
+    // ---- rising embers + drifting ash
+    this._updateAmbient(dt, t);
+    // ---- god rays sway
+    for (const r of this.godRays) {
+      r.mesh.rotation.z = Math.sin(t * 0.17 * r.sway + r.ph) * 0.1 + (r.ph % 2 ? 0.05 : -0.05);
+      r.mat.opacity = r.base * (0.78 + 0.22 * Math.sin(t * 0.5 + r.ph)) * (1 + pk * 0.35);
+      r.mat.color.setHex(0x9db9ee).lerp(new THREE.Color(0xff9a70), pk * 0.7);
+    }
+    // ---- seal rotating rune rings
+    if (this.seal) {
+      this.seal.rotation.z = t * 0.05;
+      this.seal.material.opacity = 0.56 + 0.07 * Math.sin(t * 1.3) + 0.12 * pk;
+    }
+    if (this.sealInner) {
+      this.sealInner.rotation.z = -t * 0.085;
+      this.sealInner.material.opacity = 0.3 + 0.06 * Math.sin(t * 2.1 + 1) + 0.16 * pk;
+    }
+  }
+
+  _updateAmbient(dt, t) {
+    const upd = (cfg, lift, wobble) => {
+      if (!cfg) return;
+      const { data, arr, count, maxY } = cfg;
+      for (let i = 0; i < count; i++) {
+        const p = data[i];
+        p.y += p.vy * dt * (0.8 + 0.3 * Math.sin(t * 1.7 + p.ph));
+        p.x += (p.vx + Math.sin(t * p.sp + p.ph) * wobble) * dt;
+        p.z += (p.vz + Math.cos(t * p.sp * 0.8 + p.ph) * wobble) * dt;
+        if (p.y > maxY) { p.y = 0.15; const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 15.2; p.x = Math.cos(a) * r; p.z = Math.sin(a) * r; }
+        arr[i * 3] = p.x; arr[i * 3 + 1] = p.y; arr[i * 3 + 2] = p.z;
+      }
+      cfg.pts.geometry.attributes.position.needsUpdate = true;
+      cfg.pts.material.opacity = lift + 0.1 * Math.sin(t * 1.1);
+    };
+    upd(this.emberPts, 0.78 + this.phaseK * 0.2, 0.25);
+    upd(this.ashPts, 0.42, 0.5);
   }
 }

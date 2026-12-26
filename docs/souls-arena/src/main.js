@@ -43,6 +43,12 @@ const tex = {
   slash: TEX.slashTexture(),
   moon: TEX.moonTexture(),
   cloth: TEX.clothTexture(),
+  // v2
+  arc: TEX.arcTexture(),
+  bolt: TEX.boltTexture(),
+  crackRing: TEX.crackRingTexture(),
+  godray: TEX.godrayTexture(),
+  cape: TEX.capeTexture(),
 };
 tex.lane.repeat.set(1, 4);
 
@@ -96,10 +102,12 @@ window.addEventListener('keydown', (e) => {
   switch (e.code) {
     case 'KeyJ': game.tryLight(); break;
     case 'KeyK': game.tryHeavy(); break;
+    case 'KeyE': game.tryCinder(); break;
+    case 'KeyQ': game.tryLance(); break;
     case 'KeyF': case 'KeyL': game.tryParry(); break;
     case 'Space': case 'ShiftLeft': case 'ShiftRight': game.tryContext(); break;
     case 'KeyR': game.tryEstus(); break;
-    case 'KeyQ': case 'Tab': game.toggleLock(); break;
+    case 'Tab': game.toggleLock(); break;
     case 'KeyM': audio.setMuted(!audio.muted); break;
     case 'KeyP': if (!game.over) { game.paused = !game.paused; hud.setPaused(game.paused); } break;
     case 'KeyH': hud.toggleLegend(); break;
@@ -190,6 +198,8 @@ document.querySelectorAll('.tbtn').forEach((btn) => {
     switch (act) {
       case 'light': game.tryLight(); break;
       case 'heavy': game.tryHeavy(); break;
+      case 'cinder': game.tryCinder(); break;
+      case 'lance': game.tryLance(); break;
       case 'parry': game.tryParry(); break;
       case 'context': game.tryContext(); break;
       case 'estus': game.tryEstus(); break;
@@ -275,6 +285,9 @@ window.__SOULS_DEBUG__ = {
   plunge: () => game.plunge(),
   attackLight: () => game.tryLight(),
   attackHeavy: () => game.tryHeavy(),
+  cinder: () => game.tryCinder(),
+  lance: () => game.tryLance(),
+  setEmber: (v) => game.setEmber(v),
   pressParry: () => game.tryParry(),
   roll: () => game.tryContext(),
   estus: () => game.tryEstus(),
@@ -283,7 +296,6 @@ window.__SOULS_DEBUG__ = {
   hideBanner: () => {
     const el = hud.el.banner;
     el.style.transition = 'none'; hud.hideBanner(); el.style.opacity = '0';
-    setTimeout(() => { el.style.transition = ''; el.style.opacity = ''; }, 80);
     return true;
   },
   getState: () => game.getState(),

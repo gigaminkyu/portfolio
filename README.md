@@ -18,7 +18,7 @@ python3 -m http.server 8765 --directory dist --bind 127.0.0.1
 
 - **Impact Lab** — 2D 타격감(히트필) 웹 데모 + 재사용 모듈 `hitfeel.js` (MIT, 의존성 0): <https://gigaminkyu.github.io/portfolio/impact-lab/> ([소스](docs/impact-lab/))
 - **500 Verlet Worms** — 500마리 Verlet 벌레 8,000입자 실시간 벤치마크 데모(NAIVE O(N²) ↔ SPATIAL HASH 전환, 실측 FPS·ms·페어 체크 카운터): <https://gigaminkyu.github.io/portfolio/verlet-worms/> ([소스](docs/verlet-worms/))
-- **The Pillar Warden** — 3D 소울류 1룸 보스 아레나: 부서지는 석주 6·넘어지는 화로 4·기둥 도약→낙하 공격·잔해 볼트·패링 체간 붕괴 (Three.js r160 로컬 번들, 절차적 텍스처·사운드, 외부 에셋 0): <https://gigaminkyu.github.io/portfolio/souls-arena/> ([소스](docs/souls-arena/))
+- **The Pillar Warden** (v2.0 Ember Arts) — 3D 소울류 1룸 보스 아레나: **J→J→J 콤보 / J→K 엠버 돌진 찌르기 / J→J→J→K 낙뢰 내려찍기 / 구르기→J 회피 베기 / 패링→J RIPOSTE 처형**, **EMBER 게이지 · E 화염 베기 · Q 강습 돌진 · E→Q/Q→K CHAIN ×1.35**, 부서지는 고딕 석주 6·넘어지는 화로 4·기둥 도약·잔해 볼트·Verlet 망토·고딕 비주얼/갓레이 (Three.js r160 로컬 번들, 절차적 텍스처·사운드, 외부 에셋 0): <https://gigaminkyu.github.io/portfolio/souls-arena/> ([소스](docs/souls-arena/))
 
 ## 해커톤·공모전 출품 프로젝트
 
