@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pixel Living World — 15 layers · 10 chunks · one canvas</title>
+<meta name="description" content="A playable pixel-art micro world built from four procedural techniques in one HTML5 canvas: a 15-layer parallax stack, a 10-chunk endless map ring, palette cycling with a seasonal morph, and Verlet cloth with 2-bone IK. Zero sprites, zero images, zero libraries.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0b0c12">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/pixel-living-world/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pixel Living World — 15 layers, 10 chunks, one canvas">
+<meta property="og:description" content="Playable pixel-art micro world: 15-layer parallax, 10-chunk ring, palette cycling, Verlet cloth, 2-bone IK. Pure canvas, zero sprites.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/pixel-living-world/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app" class="app">
+  <canvas id="stage" role="img" aria-label="Playable pixel-art valley. A/D or arrow keys move, Shift sprints, Space jumps. L explodes the 15 parallax layers."></canvas>
+
+  <header class="hud hud-top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <div class="brand-text">
+        <h1>PIXEL LIVING WORLD</h1>
+        <p class="sub">15 layers · 10 chunks · palette cycling · verlet cloth · 2-bone IK</p>
+      </div>
+    </div>
+    <nav class="top-actions" aria-label="View toggles">
+      <button id="btnLayers" class="hbtn" type="button" aria-pressed="false" title="Explode the 15 parallax layers (L)">LAYERS<kbd>L</kbd></button>
+      <button id="btnChunks" class="hbtn on" type="button" aria-pressed="true" title="Toggle the 10-chunk ring HUD (C)">CHUNKS<kbd>C</kbd></button>
+      <button id="btnSfx" class="hbtn" type="button" aria-pressed="false" title="Toggle sound (M)">SFX<kbd>M</kbd></button>
+      <button id="btnPause" class="hbtn" type="button" aria-pressed="false" title="Pause (P)">PAUSE<kbd>P</kbd></button>
+    </nav>
+  </header>
+
+  <div id="modeNote" class="mode-note" hidden>EXPLODED LAYER STACK · 15 FLAT LAYERS · CAMERA AUTO-PAN · <b>L</b> TO EXIT</div>
+  <ol id="layerTicks" class="layer-ticks" hidden aria-label="15 layer stack"></ol>
+
+  <div class="hint" id="hint">A/D move · SHIFT sprint · SPACE jump · 1 SUMMER 2 SNOW 3 ICE 4 LAVA 5 AUTO · L layers · C chunks · P pause · M sound</div>
+
+  <footer class="hud hud-bottom">
+    <section class="panel biome-panel" id="biomePanel" aria-label="Palette morph">
+      <div class="panel-head"><span class="panel-label">PALETTE MORPH</span><span class="panel-now" id="biomeNow">SUMMER 100%</span></div>
+      <div class="seg" id="biomeSeg" role="radiogroup" aria-label="Season and biome">
+        <button type="button" role="radio" data-biome="summer" aria-checked="true">SUMMER<kbd>1</kbd></button>
+        <button type="button" role="radio" data-biome="snow" aria-checked="false">SNOW<kbd>2</kbd></button>
+        <button type="button" role="radio" data-biome="ice" aria-checked="false">ICE<kbd>3</kbd></button>
+        <button type="button" role="radio" data-biome="lava" aria-checked="false">LAVA<kbd>4</kbd></button>
+        <button type="button" role="radio" data-biome="auto" aria-checked="false">AUTO<kbd>5</kbd></button>
+      </div>
+      <div class="swatch-row" aria-hidden="true"><div class="swatches" id="swatches"></div></div>
+    </section>
+
+    <section class="panel chunk-panel" id="chunkPanel" aria-label="Chunk ring">
+      <div class="panel-head"><span class="panel-label">CHUNK RING · 10 SLOTS</span><span class="panel-now">RECYCLED <b id="recycledVal">00</b></span></div>
+      <div class="chunk-strip" id="chunkStrip"></div>
+    </section>
+  </footer>
+
+  <div class="touch" id="touch" role="group" aria-label="Touch controls">
+    <div class="touch-side">
+      <button type="button" class="tbtn tmove" data-act="left" aria-label="Move left">◀</button>
+      <button type="button" class="tbtn tmove" data-act="right" aria-label="Move right">▶</button>
+    </div>
+    <div class="touch-side">
+      <button type="button" class="tbtn tsmall" data-act="sprint" aria-label="Sprint">RUN</button>
+      <button type="button" class="tbtn tjump" data-act="jump" aria-label="Jump">JUMP</button>
+    </div>
+  </div>
+
+  <div id="pauseOverlay" class="overlay" hidden><div class="overlay-card"><strong>PAUSED</strong><span>PRESS P OR TAP TO RESUME</span></div></div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
