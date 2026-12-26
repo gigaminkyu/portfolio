@@ -686,7 +686,18 @@ function toggleExplode(force) {
   layerTicksEl.hidden = !on;
   modeNote.hidden = !on;
   if (on) {
-    explodeCam = camX;
+    // start the layer tour where a laundry line is on screen so every strip has something to show
+    let bestX = null, bestD = Infinity;
+    const prefer = camX + W * 0.5;
+    for (const c of world.chunks) {
+      if (!c.laundry || !c.laundryLine) continue;
+      const lx = c.x + (c.laundry.x0 + c.laundry.x1) / 2;
+      const cand = lx - W * 0.38;
+      if (cand < world.poolMin + 6) continue;
+      const d = Math.abs(lx - prefer);
+      if (d < bestD) { bestD = d; bestX = cand; }
+    }
+    explodeCam = bestX === null ? camX : bestX;
     renderer.strips = null;
     positionTicks();
   }
