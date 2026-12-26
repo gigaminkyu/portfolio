@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>500 Verlet Worms — O(N²) vs Spatial Hash · one canvas</title>
+<meta name="description" content="500 segmented Verlet worms, 8,000 particles and 128 million pair checks per frame in a naive all-pairs solver — versus a live spatial hash grid that does the same collision in a fraction of the checks. Real FPS, real ms/frame, zero libraries.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0D1014">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/verlet-worms/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="500 Verlet Worms — naive O(N²) dies, spatial hash holds 60 FPS">
+<meta property="og:description" content="A real playable benchmark: 500 segmented Verlet worms, live pair-check counter, switch NAIVE O(N²) ↔ SPATIAL HASH and watch the frame time jump.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/verlet-worms/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app" class="app">
+
+  <header class="hud-top">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <rect x="2" y="12" width="6" height="6" fill="#FFB020"/>
+        <rect x="8" y="8" width="6" height="6" fill="#FF5847"/>
+        <rect x="14" y="12" width="6" height="6" fill="#1FE3BF"/>
+        <rect x="20" y="16" width="6" height="6" fill="#B4EE3A"/>
+        <rect x="26" y="14" width="4" height="5" fill="#FFB020"/>
+        <rect x="24" y="17" width="1.6" height="1.6" fill="#0D1014"/>
+        <rect x="27" y="17" width="1.6" height="1.6" fill="#0D1014"/>
+      </svg>
+      <div class="brand-text">
+        <h1>500 VERLET WORMS</h1>
+        <p class="sub">verlet spine · constraints · terrain push · spatial hash · zero libraries</p>
+      </div>
+    </div>
+
+    <div class="stats" aria-label="Live benchmark counters">
+      <div class="stat stat-fps"><span class="k">FPS</span><b id="fpsVal">--</b></div>
+      <div class="stat stat-ms"><span class="k">MS / FRAME</span><b id="msVal">--</b></div>
+      <div class="stat stat-worms"><span class="k">WORMS</span><b id="wormsVal">500</b><small id="wormsSub">8,000 PTS</small></div>
+      <div class="stat stat-solver"><span class="k">SOLVER</span><b id="solverVal">SPATIAL HASH</b></div>
+      <div class="stat stat-checks"><span class="k">PAIR CHECKS / FRAME</span><b id="checksVal">--</b><small id="checksSub">--</small></div>
+    </div>
+  </header>
+
+  <main id="stageWrap" class="stage-wrap">
+    <canvas id="stage" role="img" aria-label="500 Verlet worms crawling on a dark terrain. Switch worm count, solver and grid from the controls below."></canvas>
+    <div id="stageBadge" class="stage-badge" aria-live="polite">
+      <i id="badgeDot" class="dot"></i><span id="badgeText">SPATIAL HASH · 8px GRID · 3×3 NEIGHBOURS</span>
+    </div>
+    <div id="gridLegend" class="grid-legend" hidden aria-hidden="true">
+      <span class="gl-title">CELL OCCUPANCY</span>
+      <span class="gl-chip"><i style="background:rgba(31,227,191,.55)"></i>1–2</span>
+      <span class="gl-chip"><i style="background:rgba(180,238,58,.6)"></i>3–5</span>
+      <span class="gl-chip"><i style="background:rgba(255,176,32,.65)"></i>6–9</span>
+      <span class="gl-chip"><i style="background:rgba(255,88,71,.75)"></i>10+</span>
+    </div>
+    <div id="pauseTag" class="pause-tag" hidden>PAUSED</div>
+  </main>
+
+  <footer class="hud-bottom">
+    <section class="panel" aria-label="Worm count">
+      <div class="panel-head"><span class="panel-label">WORM COUNT</span><span class="panel-note">16 PTS EACH</span></div>
+      <div class="seg" id="countSeg" role="radiogroup" aria-label="Worm count">
+        <button type="button" role="radio" data-count="1" aria-checked="false">1<kbd>1</kbd></button>
+        <button type="button" role="radio" data-count="50" aria-checked="false">50<kbd>2</kbd></button>
+        <button type="button" role="radio" data-count="200" aria-checked="false">200<kbd>3</kbd></button>
+        <button type="button" role="radio" data-count="500" aria-checked="true" class="hot">500<kbd>4</kbd></button>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Collision solver">
+      <div class="panel-head"><span class="panel-label">COLLISION SOLVER</span><span class="panel-note" id="solverNote">GRID LOOKUP</span></div>
+      <div class="seg seg-solver" id="solverSeg" role="radiogroup" aria-label="Collision solver">
+        <button type="button" role="radio" data-mode="naive" aria-checked="false" class="danger">NAIVE O(N²)<kbd>N</kbd></button>
+        <button type="button" role="radio" data-mode="hash" aria-checked="true">SPATIAL HASH<kbd>H</kbd></button>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Verlet solver iterations">
+      <div class="panel-head"><span class="panel-label">VERLET ITERATIONS</span><span class="panel-note" id="iterNote">CRISP CHAINS</span></div>
+      <div class="seg" id="iterSeg" role="radiogroup" aria-label="Constraint iterations">
+        <button type="button" role="radio" data-iter="1" aria-checked="false">1 · FLOPPY<kbd>I</kbd></button>
+        <button type="button" role="radio" data-iter="4" aria-checked="true">4 · CRISP</button>
+      </div>
+    </section>
+
+    <section class="panel panel-physics" aria-label="Physics toggles">
+      <div class="panel-head"><span class="panel-label">PHYSICS</span><span class="panel-note">CLICK / DRAG STAGE TO SCATTER</span></div>
+      <div class="toggles">
+        <button type="button" class="tbtn on" id="btnGravity" aria-pressed="true">GRAVITY<kbd>V</kbd></button>
+        <button type="button" class="tbtn" id="btnGrid" aria-pressed="false">SHOW GRID<kbd>G</kbd></button>
+        <button type="button" class="tbtn tbtn-go" id="btnBurst">SPAWN BURST<kbd>B</kbd></button>
+        <button type="button" class="tbtn" id="btnPause" aria-pressed="false"><span>PAUSE</span><kbd>P</kbd></button>
+      </div>
+    </section>
+
+    <div class="hint" id="hint">KEYS 1–4 COUNT · N NAIVE · H HASH · I ITER · G GRID · V GRAVITY · B BURST · P PAUSE · DRAG TO SCATTER</div>
+  </footer>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
