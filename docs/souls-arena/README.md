@@ -159,7 +159,7 @@ LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools
 Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL(`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`).
 `pause()` → 고정 1/60s `step`으로 결정론적으로 돌리고, 실제 키보드 이벤트(`KeyW/J/K/F/R/Space/Tab`)·터치 탭·조이스틱 포인터 이벤트도 함께 검증한다.
 
-**결과 (2026-12-27):** 로컬 79/79 PASS · 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 (라이브 결과는 `reports/evidence-2026-12-27/souls-arena-verify-live.json`).
+**결과 (2026-12-27, 커밋 `d9009aa`):** 로컬 79/79 · `docs/` 빌드 79/79 · **라이브(`https://gigaminkyu.github.io/portfolio/souls-arena/`) 79/79 PASS** — 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0. 리포트: `reports/evidence-2026-12-27/souls-arena-verify-{local,docs,live}.json`.
 
 증거 스크린샷 `reports/evidence-2026-12-27/`:
 
