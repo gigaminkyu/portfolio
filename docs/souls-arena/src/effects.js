@@ -194,7 +194,12 @@ export class Effects {
     this.trauma = 0;
     this.traumaTime = 0;
     this.shakeX = 0; this.shakeY = 0; this.shakeR = 0;
+    this.budget = 1;
   }
+
+  /** v3 quality tier: scale particle spawn counts (high 1 / mid 0.6 / low 0.25). */
+  setBudget(k) { this.budget = Math.max(0.1, Math.min(1, k)); return this.budget; }
+  _n(count) { return Math.max(1, Math.round(count * this.budget)); }
 
   // ------------------------------------------------------------- particles
   _spawn(pool, { x, y, z, vx, vy, vz, grav = 0, drag = 0, life = 0.5, s0 = 1, s1 = 1, o0 = 1, o1 = 0, color = 0xffffff, rotVel = 0 }) {
@@ -210,6 +215,7 @@ export class Effects {
   }
 
   dust(pos, { count = 8, spread = 1.1, up = 1.0, size = 1.4, life = 0.9, color = 0x8d887c, alpha = 0.42, dir = null, speed = 2.2 } = {}) {
+    count = this._n(count);
     for (let i = 0; i < count; i++) {
       const a = rand(0, TAU), r = rand(0, spread);
       let vx = Math.cos(a) * rand(0.2, speed), vz = Math.sin(a) * rand(0.2, speed);
@@ -224,6 +230,7 @@ export class Effects {
   }
 
   sparks(pos, { count = 14, speed = 7, color = 0xffc46a, life = 0.36, size = 0.2, up = 2.4, gravity = 16, coneDir = null, coneSpread = 1.0, s1 = 0.02 } = {}) {
+    count = this._n(count);
     for (let i = 0; i < count; i++) {
       let vx, vy, vz;
       if (coneDir) {
@@ -248,6 +255,7 @@ export class Effects {
   }
 
   embers(pos, { count = 1, spread = 0.6, up = 1.6, size = 0.14, life = 1.0, color = 0xff8a3c } = {}) {
+    count = this._n(count);
     for (let i = 0; i < count; i++) {
       this._spawn(this.emberPool, {
         x: pos.x + rand(-spread, spread), y: pos.y + rand(0, 0.2), z: pos.z + rand(-spread, spread),

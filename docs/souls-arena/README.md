@@ -1,4 +1,4 @@
-# The Pillar Warden — 기둥의 파수꾼 (v2.1 Camera Occlusion · Full English)
+# The Pillar Warden — 기둥의 파수꾼 (v3 · SIX OATHS · CHOIR OF ASH · THE FLOOR GIVES WAY)
 
 **3D 소울류 1룸 보스 아레나 — v2.1: 카메라 시야 처리(기둥 페이드 + X-ray 실루엣) · 100% 영문화.**
 v2.1에서는 플레이어가 기둥·벽·보스 뒤로 가려질 때의 카메라 시야를 처리하고(② 가림 기둥 페이드 + ① X-ray 실루엣), 게임 안의 한국어 문자열을 전부 걷어내 영어 UI만 남겼다.
@@ -234,3 +234,45 @@ Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL. `pause()` →
 
 - 본 프로젝트 코드: MIT (`LICENSE`)
 - `vendor/three.module.min.js`: Three.js r160, MIT (`vendor/THREE-LICENSE.txt`)
+
+---
+
+## v3 — 데모에서 게임으로 (Phase 1 → 3 전량)
+
+설계 단일 진실 공급원: `reports/souls-arena-v3-research-and-story-blueprint.md`.
+
+### Phase 1 — 손맛 · 오디오 · 2페이즈 · 제품 셸
+- **밸런스/버그**: 지배 전략(기둥 유도) 붕괴 — 유도 자기 피해 45→**30**, 스턴 3.0→**2.2s**, 스턴 RIPOSTE 110→**90**(붕괴는 110), 스태미나 규칙 `stamina ≥ cost×0.5`, 공격→구르기/패링 캔슬(히트 후 +8), E/Q 0.2s 버퍼, 패링 연타 페널티(0.45s 내 2회 → 판정 100ms), 텔레그래프음 4종 분리, `stunned` 1.25× 배수, 파편 `needsUpdate` 1회, 프레임당 `new Color()` 제거, 타이틀 `M/H/P` 시작 버그 수정, 수정 안개 반경 4.6 통일.
+- **CARD 03 `CHOIR OF ASH`** — `packages/choir-of-ash-audio.js` (파일 0장): 측정 소프트클립 버스(comp −6 dBFS/knee 8/4:1 → WaveShaper 0.82→0.87), 절차 IR 리버브(Convolver 1.9s·τ0.45), HRTF Panner, 재질별 타격음 5종, 수직 레이어 악보(드론·전쟁 북·아르페지오·포먼트 합창·심장·종, **P1 72 → P2 84 BPM**), 상태 레이어 9종(`title·intro·p1·p2·last_stand·low_hp·ending_a·ending_b·defeat`). 오프라인 렌더 24회 **클립 0 · 최악 피크 −2.99 dBFS**.
+- **`phase_shift` 1.6s** 전환 상태(무적·카메라 후퇴 8.6→12.5m·FOV 55→48·슬로모·80° 궤도) + P2 신규 무브 `sweep_double`(두 번째 패링 가능) · `slam_delayed`(정점 0.35s 정지).
+- **셸**: 게임패드(표준 매핑 — 좌스틱·A/B/X/Y·LB/RB·LT·R3·Start), Pause/설정 오버레이(재개·재시작·음량 3종·품질 LOW/MID/HIGH·컨트롤·뮤트·VOW), 터치 Pause 44px, `localStorage` `pillarwarden.v3.profile`(bestTime·clears·endings·seenIntro·quality·volume·inscriptions·telemetry).
+- **카피**: anti-slop 전면 교체 — 시작 화면 기능 5줄 삭제 → `Six oaths keep him standing.` + 접이식 `HOW TO FIGHT`, `ENTER THE HALL`, 배너 부제 0, 상태 배지는 예외만, 스킬 슬롯 키캡+1단어, 범례 기본 숨김(`H`).
+- **품질 티어**: HIGH = UnrealBloomPass(0.55/0.4/0.82, half-res) + OutputPass(로컬 번들 `vendor/three/addons/`), MID = bloom off·파티클 60%·화로 라이트 2, LOW = 25%·라이트 0·pr 1; 롤링 3s FPS<45 자동 강하, freeze guard, 화염 지대 외곽 링.
+
+### Phase 2 — SIX OATHS · 인트로 · 멀티 엔딩
+- **CARD 01 `SIX OATHS`** — 기둥 6개 = 맹세 6개(`HOLD·WAIT·COUNT·BURN·KNEEL·REMAIN`). 온전한 기둥은 보스 강화(자세 ×0.75 / 회복 창 ×0.8 / 대검 ×1.1 / 화염 ×0.5 / 패링 자세 +30·붕괴 2.0s / REMAIN: HP 0에서 `last_stand` 2.4s→HP 120 1회), 부수면 비문 1줄 + 강화 소멸. 보스 HUD 맹세 점 6개(룬 이미지), 기둥 밑동 투영 비문(2.6s).
+- **5초 무대사 인트로 컷시트** (문간 로우앵글 → 푸시인 아크 → 어깨 너머 → 전투 카메라, 0.22s 간격 기둥 차임 6타, 0.8s 후 입력 스킵, 2회차 자동 스킵, `?skipintro=1`), 북쪽 벽 부서진 문 아치.
+- **바크 7종**(B1~B7, 1회성·우선순위·한 번에 1줄) + 자막, B4는 `phase_shift`에 연결.
+- **멀티 엔딩**: 킬캠 → 3초 에필로그 → REMAIN 파괴 시 자동 **Ending A `LAST OATH BROKEN`**, 유지 시 4.0s 선택 창(`F — KNEEL · TAKE THE OATH` → **Ending B `THE SEVENTH OATH`** / `J — SUNDER` 또는 무입력 → A). 엔드카드 6칸(COMBAT TIME·PARRIES·OATHS BROKEN n/6·DEBRIS·ENDINGS FOUND n/2·BEST TIME), 타이틀 엔딩 문양 2칸 + `THE SIX OATHS` 도감.
+
+### Phase 3 — 시그니처 스펙타클
+- **CARD 02 `THE FLOOR GIVES WAY`** — 50% 전환 중 중앙 4.6m가 −1.2m 엠버 분지로 붕괴(`floorHeight(x,z)`), 슬래브 14파편, 이미/이후 부순 기둥 밑동은 **불기둥 굴뚝**(9s 주기·1.0s 예고·0.6s 분출·12 피해·구르기 무적 통과, `FireChimneyField`).
+- **CARD 04 `LAST BREATH`** — 30Hz × 90샘플(3초) 링 버퍼 + 3키 스플라인 킬캠(측면 → 전면 로우 → 푸시인, 2.6s / RIPOSTE 킬 1.4s / 사망 캠 1.1s, 0.25× 이펙트, 12% 레터박스, 0.4s 후 스킵, 고정 스텝 결정론적).
+- **CARD 05 `LIVING RUBBLE`** — 정착 파편 6개 이상 군집(공간 해시, 정착 이벤트 시에만) → 잔해 언덕(반경 1.3~2.4m, 높이 0.35~0.95m, 최대 6개): 볼트 대상, 화염 지대 r+0.8, 보스 돌진 시 1.0s 스턴 + 자기 피해 15.
+- **`NEW VOW`(NG+)** — `VOW OF THE UNBROKEN`(기둥 파괴 불가·6맹세 온전 시 보스 피해 ×0.8), `VOW OF THE UNBOUND`(Nine Sols식 부정밀 패링 0.20–0.34s = 40% 칩, 자세 0).
+
+### 재사용 패키지 (`packages/`)
+| 모듈 | 파일 | 의존성 |
+|---|---|---|
+| CHOIR OF ASH | `packages/choir-of-ash-audio.js` + README + `dist/choir-of-ash-audio-1.0.0.zip` | 없음 |
+| PILLAR OCCLUSION + X-RAY | `packages/pillar-occlusion-xray.js` + README + `dist/pillar-occlusion-xray-1.0.0.zip` | three |
+| LAST BREATH | `packages/last-breath-killcam.js` + README + `dist/last-breath-killcam-1.0.0.zip` | three |
+
+게임은 이 파일들을 직접 import한다(단일 소스). 오프라인 렌더 결과: `reports/evidence-2026-12-28/souls-arena-v3-audio.json`.
+
+### 아트 에셋 (`assets/art/`)
+`title-keyart.webp`(타이틀 배경 + 절차적 폴백), `oath-{hold,wait,count,burn,kneel,remain}.webp`(맹세 점 룬, `onerror` 제거), `stone-relief-albedo.webp`, `crest-seventh-oath(-512).webp`(Ending B 문장). `art-manifest.json` 참고.
+
+### v3 검증
+`python3 tools/verify.py` (로컬 / `--docs` / `--live`) — **188 단언**: Phase 1~3 전 기능 + 데스크톱·모바일(390×844) + 콘솔/페이지/요청 에러 0 + WebGL 컨텍스트 + `[가-힣]` 0 + 금지어 0 + 오디오 24회 오프라인 렌더. 증빙: `reports/evidence-2026-12-28/souls-v3-*.png`, `souls-arena-v3-verify-*.json`.
+

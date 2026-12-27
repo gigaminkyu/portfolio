@@ -1,5 +1,6 @@
-// DOM HUD: player bars (+ EMBER gauge), boss bar + posture, E/Q skill slots, combo/chain counter,
-// cinematic banner, context prompt, start/end screens.
+// DOM HUD: player bars (+ EMBER gauge), boss bar + posture + six oath pips, E/Q skill slots, combo/chain
+// counter, cinematic banner, subtitle line (barks), pillar inscription, hint strip, gold riposte number,
+// start/end screens (ending A/B), pause note.
 export class Hud {
   constructor() {
     const $ = (id) => document.getElementById(id);
@@ -12,13 +13,18 @@ export class Hud {
       combo: $('comboCounter'), comboHits: $('comboHits'), comboName: $('comboName'), comboChain: $('comboChain'),
       hudBoss: $('hudBoss'), bossFill: $('bossFill'), bossGhost: $('bossGhost'),
       postureFill: $('postureFill'), bossStatus: $('bossStatus'), postureBar: $('postureFill')?.parentElement,
+      oathPips: $('oathPips'),
       banner: $('banner'), bannerMain: $('bannerMain'), bannerSub: $('bannerSub'),
       prompt: $('prompt'), legend: $('legend'),
+      subtitle: $('subtitle'), inscription: $('inscription'), hintStrip: $('hintStrip'), dmgNum: $('dmgNum'),
       startScreen: $('startScreen'), endScreen: $('endScreen'),
       endEyebrow: $('endEyebrow'), endTitle: $('endTitle'), endSub: $('endSub'), endStats: $('endStats'),
+      endCrest: $('endCrest'), endBtn: $('endBtn'),
       pausedNote: $('pausedNote'), hurtFlash: $('hurtFlash'),
       touchE: document.querySelector('.tbtn[data-act="cinder"]'),
       touchQ: document.querySelector('.tbtn[data-act="lance"]'),
+      titleSigils: $('titleSigils'), oathCodex: $('oathCodex'), oathCodexList: $('oathCodexList'),
+      titleProgress: $('titleProgress'),
     };
     this.hpGhost = 100; this.bossGhost = 1000;
     this.bannerT = 0;
@@ -26,6 +32,8 @@ export class Hud {
     this.bossVisible = false;
     this._comboShow = false; this._comboHitsText = ''; this._comboLabel = '\u0000'; this._chainText = '\u0000';
     this._skillState = '';
+    this._subT = 0; this._insT = 0; this._hintT = 0; this._dmgT = 0;
+    this._oathState = '';
   }
 
   setPlayer(p) {
@@ -37,6 +45,8 @@ export class Hud {
     this.el.estusCount.textContent = '× ' + p.estus;
     this.el.estusBox.classList.toggle('empty', p.estus <= 0);
     this.hpTarget = hpPct;
+    // low-HP: bar desaturates and pulses slowly (never flickers)
+    if (this.el.hpFill.parentElement) this.el.hpFill.parentElement.classList.toggle('low', hpPct < 30 && hpPct > 0);
     if (p.ember !== undefined) {
       const ePct = Math.max(0, Math.min(100, (p.ember / (p.emberMax || 100)) * 100));
       if (this.el.emberFill) this.el.emberFill.style.width = ePct.toFixed(1) + '%';
@@ -94,16 +104,67 @@ export class Hud {
     this.el.bossStatus.textContent = b.status || '';
   }
 
+  /** Six oath pips under the boss bar: true = intact (lit), false = broken (dark). */
+  setOaths(oaths) {
+    if (!this.el.oathPips) return;
+    const key = oaths.map((o) => (o.intact ? '1' : '0')).join('');
+    if (key === this._oathState) return;
+    this._oathState = key;
+    const pips = this.el.oathPips.children;
+    for (let i = 0; i < pips.length && i < oaths.length; i++) {
+      pips[i].classList.toggle('broken', !oaths[i].intact);
+      pips[i].title = oaths[i].oath || '';
+    }
+  }
+
   banner(main, sub = '', kind = 'bone', dur = 1.7, small = false) {
     const b = this.el.banner;
     b.style.transition = ''; b.style.opacity = '';
     this.el.bannerMain.textContent = main;
     this.el.bannerSub.textContent = sub;
+    this.el.bannerSub.style.display = sub ? '' : 'none';
     b.className = 'banner show ' + kind + (small ? ' small' : '');
     this.bannerT = dur;
   }
 
   hideBanner() { this.el.banner.className = 'banner'; this.bannerT = 0; }
+
+  /** One bark line at the bottom of the screen (never two at once). */
+  subtitle(text, dur = 2.6) {
+    if (!this.el.subtitle) return;
+    this.el.subtitle.textContent = text;
+    this.el.subtitle.classList.add('show');
+    this._subT = dur;
+  }
+
+  /** One-line pillar inscription, projected above the broken pillar base. */
+  inscription(text, x, y, dur = 2.6) {
+    if (!this.el.inscription) return;
+    this.el.inscription.textContent = text;
+    this.el.inscription.style.left = Math.round(x) + 'px';
+    this.el.inscription.style.top = Math.round(y) + 'px';
+    this.el.inscription.classList.add('show');
+    this._insT = dur;
+  }
+
+  hintStrip(text, dur = 6) {
+    if (!this.el.hintStrip) return;
+    this.el.hintStrip.textContent = text;
+    this.el.hintStrip.classList.add('show');
+    this._hintT = dur;
+  }
+  hideHintStrip() { if (this.el.hintStrip) { this.el.hintStrip.classList.remove('show'); this._hintT = 0; } }
+
+  /** The single gold number in the game — the riposte payoff. */
+  damageNumber(v) {
+    if (!this.el.dmgNum) return;
+    this.el.dmgNum.textContent = String(v);
+    this.el.dmgNum.classList.remove('show');
+    // restart the CSS animation
+    void this.el.dmgNum.offsetWidth;
+    this.el.dmgNum.classList.add('show');
+    this._dmgT = 0.6;
+  }
 
   prompt(text) {
     if (!text) { this.el.prompt.hidden = true; return; }
@@ -119,36 +180,91 @@ export class Hud {
     else setTimeout(() => { if (this.el.startScreen.classList.contains('out')) this.el.startScreen.hidden = true; }, 750);
   }
 
+  /** Title-screen progress: two ending sigils (filled when found) + collected inscriptions codex. */
+  setProfile(profile) {
+    const e = (profile && profile.endings) || 0;
+    if (this.el.titleSigils) {
+      const s = this.el.titleSigils.children;
+      if (s[0]) s[0].classList.toggle('lit', !!(e & 1));
+      if (s[1]) s[1].classList.toggle('lit', !!(e & 2));
+    }
+    if (this.el.oathCodex && this.el.oathCodexList) {
+      const list = (profile && profile.inscriptions) || [];
+      const have = e !== 0 || list.length > 0;
+      this.el.oathCodex.hidden = !have;
+      if (have) {
+        this.el.oathCodexList.innerHTML = list.map((t) => `<li>${t}</li>`).join('');
+      }
+    }
+  }
+
+  /**
+   * kind: 'defeat' | 'ending_a' | 'ending_b' (or legacy 'win').
+   * stats: { time, parries, oathsBroken, debris, endings, bestTime }
+   */
   setEnd(kind, stats) {
     const s = this.el.endScreen;
     if (!kind) { s.hidden = true; s.className = 'screen end'; return; }
     s.hidden = false;
-    s.className = 'screen end' + (kind === 'win' ? ' win' : '');
-    if (kind === 'win') {
-      this.el.endEyebrow.textContent = 'THE PILLAR WARDEN HAS FALLEN';
-      this.el.endTitle.textContent = 'WARDEN FELLED';
-      this.el.endSub.textContent = 'THE PILLAR WARDEN IS SLAIN';
-    } else {
-      this.el.endEyebrow.textContent = 'THE ARENA CLAIMS ANOTHER';
+    const isB = kind === 'ending_b';
+    s.className = 'screen end' + (kind === 'defeat' ? ' lose' : ' win') + (isB ? ' ending-b' : '');
+    if (kind === 'defeat') {
+      this.el.endEyebrow.textContent = 'THE HALL KEEPS ITS KEEPER';
       this.el.endTitle.textContent = 'YOU DIED';
-      this.el.endSub.textContent = 'RISE AGAIN, ASHEN ONE';
+      this.el.endSub.innerHTML = 'He is still standing.';
+    } else if (isB) {
+      this.el.endEyebrow.textContent = 'ENDING II · THE VIGIL CONTINUES';
+      this.el.endTitle.textContent = 'THE SEVENTH OATH';
+      this.el.endSub.innerHTML = 'The Warden falls. One oath remains.<br>You kneel. The braziers stay lit.';
+    } else {
+      this.el.endEyebrow.textContent = 'ENDING I · THE VIGIL ENDS';
+      this.el.endTitle.textContent = 'LAST OATH BROKEN';
+      this.el.endSub.innerHTML = 'Six oaths, and nothing left to hold him.<br>The hall is only stone now.';
     }
+    if (this.el.endCrest) this.el.endCrest.classList.toggle('show', isB);
+    if (this.el.endBtn) this.el.endBtn.innerHTML = 'WALK THE HALL AGAIN <span>ENTER</span>';
     if (stats) {
-      this.el.endStats.innerHTML =
-        `<div><b>${stats.time.toFixed(1)}s</b>COMBAT TIME</div>` +
-        `<div><b>${stats.parries}</b>PARRIES</div>` +
-        `<div><b>${stats.pillars}</b>PILLARS BROKEN</div>` +
-        `<div><b>${stats.debris}</b>DEBRIS</div>`;
+      const total = stats.endingsTotal ?? 2;
+      const found = stats.endingsFound ?? 0;
+      const best = (stats.bestTime && stats.bestTime > 0) ? stats.bestTime.toFixed(1) + 's' : '—';
+      const rows = [
+        [`${stats.time.toFixed(1)}s`, 'COMBAT TIME'],
+        [`${stats.parries}`, 'PARRIES'],
+        [`${stats.oathsBroken}/6`, 'OATHS BROKEN'],
+        [`${stats.debris}`, 'DEBRIS'],
+      ];
+      if (kind !== 'defeat') rows.push([`${found}/${total}`, 'ENDINGS FOUND'], [best, 'BEST TIME']);
+      this.el.endStats.innerHTML = rows.map(([v, k]) => `<div><b>${v}</b>${k}</div>`).join('');
     }
   }
 
-  setPaused(v) { this.el.pausedNote.hidden = !v; }
-  toggleLegend() { this.el.legend.classList.toggle('hidden'); }
+  setPaused(v) { if (this.el.pausedNote) this.el.pausedNote.hidden = !v; }
+  toggleLegend() {
+    this.el.legend.classList.toggle('hidden');
+    const shown = !this.el.legend.classList.contains('hidden');
+    this.el.legend.setAttribute('aria-hidden', shown ? 'false' : 'true');
+  }
 
   update(dt) {
     if (this.bannerT > 0) {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.el.banner.className = 'banner';
+    }
+    if (this._subT > 0) {
+      this._subT -= dt;
+      if (this._subT <= 0 && this.el.subtitle) this.el.subtitle.classList.remove('show');
+    }
+    if (this._insT > 0) {
+      this._insT -= dt;
+      if (this._insT <= 0 && this.el.inscription) this.el.inscription.classList.remove('show');
+    }
+    if (this._hintT > 0) {
+      this._hintT -= dt;
+      if (this._hintT <= 0 && this.el.hintStrip) this.el.hintStrip.classList.remove('show');
+    }
+    if (this._dmgT > 0) {
+      this._dmgT -= dt;
+      if (this._dmgT <= 0 && this.el.dmgNum) this.el.dmgNum.classList.remove('show');
     }
     if (this.hpTarget !== undefined) {
       if (this.hpGhost < this.hpTarget) this.hpGhost = this.hpTarget;
@@ -174,5 +290,12 @@ export class Hud {
     this.hpGhost = this.hpTarget ?? 100;
     this.el.hpGhost.style.width = (this.hpGhost ?? 100) + '%';
     this.setCombo({ hits: 0, label: '', chain: false, show: false });
+    for (const k of ['subtitle', 'inscription']) {
+      if (this.el[k]) { this.el[k].textContent = ''; this.el[k].classList.remove('show'); }
+    }
+    this._subT = 0; this._insT = 0;
+    if (this.el.dmgNum) this.el.dmgNum.classList.remove('show');
+    this._dmgT = 0;
+    this._oathState = '';
   }
 }

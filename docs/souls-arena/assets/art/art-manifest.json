@@ -1,0 +1,212 @@
+{
+  "generated": "2026-12-28",
+  "tool": "images CLI (built-in)",
+  "palette": [
+    "#0b0908",
+    "#c98a3b",
+    "#e2dfd8"
+  ],
+  "originals_dir": "reports/evidence-2026-12-28/souls-v3-art/",
+  "files": [
+    {
+      "file": "crest-seventh-oath-512.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 14246,
+      "format": "WEBP",
+      "asset": "crest-seventh-oath",
+      "desc": "Same crest at 512 webp.",
+      "use": "in-game ending sigil"
+    },
+    {
+      "file": "crest-seventh-oath.png",
+      "w": 512,
+      "h": 512,
+      "bytes": 169286,
+      "format": "PNG",
+      "asset": "crest-seventh-oath",
+      "desc": "PNG fallback 512x512 (256 colors).",
+      "use": "fallback"
+    },
+    {
+      "file": "crest-seventh-oath.webp",
+      "w": 1024,
+      "h": 1024,
+      "bytes": 41978,
+      "format": "WEBP",
+      "asset": "crest-seventh-oath",
+      "desc": "Six broken pillar stumps in a ring around one intact amber-lit pillar — asset-pack cover / ending B sigil.",
+      "use": "asset pack cover, Ending B (THE SEVENTH OATH) emblem"
+    },
+    {
+      "file": "oath-burn.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 61855,
+      "format": "PNG",
+      "asset": "oath-burn",
+      "desc": "PNG fallback 256x256.",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-burn.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 52070,
+      "format": "WEBP",
+      "asset": "oath-burn",
+      "desc": "Oath 3 BURN — vertical candle flame rising from a mound of ash.",
+      "use": "pillar 3 emblem / oath HUD"
+    },
+    {
+      "file": "oath-count.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 60501,
+      "format": "PNG",
+      "asset": "oath-count",
+      "desc": "PNG fallback 256x256.",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-count.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 54936,
+      "format": "WEBP",
+      "asset": "oath-count",
+      "desc": "Oath 2 COUNT — circular ring with six tally slashes and blade scars.",
+      "use": "pillar 2 emblem / oath HUD"
+    },
+    {
+      "file": "oath-hold.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 61956,
+      "format": "PNG",
+      "asset": "oath-hold",
+      "desc": "PNG fallback 256x256 (256 colors).",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-hold.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 70314,
+      "format": "WEBP",
+      "asset": "oath-hold",
+      "desc": "Oath 0 HOLD — notched shield bound by closed chains.",
+      "use": "pillar 0 emblem / oath HUD"
+    },
+    {
+      "file": "oath-kneel.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 62540,
+      "format": "PNG",
+      "asset": "oath-kneel",
+      "desc": "PNG fallback 256x256.",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-kneel.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 61894,
+      "format": "WEBP",
+      "asset": "oath-kneel",
+      "desc": "Oath 4 KNEEL — broken sword driven point-down, bowed crown at its foot.",
+      "use": "pillar 4 emblem / oath HUD"
+    },
+    {
+      "file": "oath-remain.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 60462,
+      "format": "PNG",
+      "asset": "oath-remain",
+      "desc": "PNG fallback 256x256.",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-remain.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 54726,
+      "format": "WEBP",
+      "asset": "oath-remain",
+      "desc": "Oath 5 REMAIN — two hands and interlocking rings girdling one cracked pillar.",
+      "use": "pillar 5 emblem / oath HUD"
+    },
+    {
+      "file": "oath-wait.png",
+      "w": 256,
+      "h": 256,
+      "bytes": 62059,
+      "format": "PNG",
+      "asset": "oath-wait",
+      "desc": "PNG fallback 256x256.",
+      "use": "fallback"
+    },
+    {
+      "file": "oath-wait.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 58146,
+      "format": "WEBP",
+      "asset": "oath-wait",
+      "desc": "Oath 1 WAIT — hourglass under a halted crescent moon.",
+      "use": "pillar 1 emblem / oath HUD"
+    },
+    {
+      "file": "stone-relief-albedo-512.webp",
+      "w": 512,
+      "h": 512,
+      "bytes": 62668,
+      "format": "WEBP",
+      "asset": "stone-relief-albedo",
+      "desc": "Same seamless relief at 512 for LOW tier.",
+      "use": "low-tier texture"
+    },
+    {
+      "file": "stone-relief-albedo.png",
+      "w": 512,
+      "h": 512,
+      "bytes": 261196,
+      "format": "PNG",
+      "asset": "stone-relief-albedo",
+      "desc": "PNG fallback 512x512 (256 colors).",
+      "use": "fallback"
+    },
+    {
+      "file": "stone-relief-albedo.webp",
+      "w": 1024,
+      "h": 1024,
+      "bytes": 251066,
+      "format": "WEBP",
+      "asset": "stone-relief-albedo",
+      "desc": "Seamless dark gothic basalt quatrefoil relief, top-down albedo (verified seamless by 512px offset).",
+      "use": "arena floor/pillar relief texture (1024)"
+    },
+    {
+      "file": "title-keyart.png",
+      "w": 1280,
+      "h": 720,
+      "bytes": 598333,
+      "format": "PNG",
+      "asset": "title-keyart",
+      "desc": "Title keyart palette-PNG fallback 1280x720 (88 colors).",
+      "use": "fallback for <img> / canvas"
+    },
+    {
+      "file": "title-keyart.webp",
+      "w": 1344,
+      "h": 756,
+      "bytes": 145888,
+      "format": "WEBP",
+      "asset": "title-keyart",
+      "desc": "Title screen / one-pager key art (16:9). Primary web asset.",
+      "use": "UI title background, og:image, portfolio card"
+    }
+  ]
+}

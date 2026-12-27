@@ -1,10 +1,16 @@
-// Bootstrap: renderer, scene, procedural textures, input (keyboard / mouse / touch), RAF loop, debug hook.
+// Bootstrap: renderer (+ optional bloom composer), scene, procedural textures, input (keyboard / mouse / touch /
+// gamepad), quality tiers, pause + settings overlay, localStorage profile, RAF loop with freeze guard, debug hook.
 import * as THREE from '../vendor/three.module.min.js';
+import { EffectComposer } from '../vendor/three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
 import * as TEX from './textures.js';
 import { Hud } from './hud.js';
 import { AudioEngine } from './audio.js';
 import { Game } from './game.js';
 import { clamp } from './util.js';
+import { BUS_BASE } from '../packages/choir-of-ash-audio.js';
 
 const canvas = document.getElementById('stage');
 const params = new URLSearchParams(location.search);
@@ -56,6 +62,55 @@ tex.lane.repeat.set(1, 4);
 const hud = new Hud();
 const audio = new AudioEngine();
 const game = new Game({ scene, camera, hud, audio, tex });
+game.touchMode = false;
+game.onGamepadStart = () => { setPaused(!game.uiPaused); };
+const profile = game.profile;
+hud.setProfile(profile);
+
+// ---------------------------------------------------------------- quality tiers + bloom
+let composer = null, bloomPass = null;
+let pauseOverlay, qualitySelect = null, resumeBtn, restartBtn, controlsBtn, muteBtn, volMaster, volMusic, volSfx, vowSel, pauseBtn;
+let qualityLocked = params.has('quality');
+let currentQuality = 'mid';
+function qualityTier() {
+  if (params.has('quality')) {
+    const q = params.get('quality');
+    if (['low', 'mid', 'high'].includes(q)) return q;
+  }
+  if (profile.quality && ['low', 'mid', 'high'].includes(profile.quality)) return profile.quality;
+  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  if (coarse || window.innerWidth <= 700) return 'low';
+  return 'mid';
+}
+function ensureComposer() {
+  if (composer) return composer;
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.55, 0.4, 0.82);
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  return composer;
+}
+function applyQuality(q) {
+  currentQuality = q;
+  game.quality = q;
+  const prMax = q === 'high' ? 2 : (q === 'mid' ? 1.5 : 1);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prMax));
+  if (composer) composer.setPixelRatio(renderer.getPixelRatio());
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  if (q === 'high') { ensureComposer(); if (composer) { composer.setSize(window.innerWidth, window.innerHeight); if (bloomPass) bloomPass.enabled = true; } }
+  else if (composer) { if (bloomPass) bloomPass.enabled = false; }
+  game.arena.setQuality(q);
+  game.effects.setBudget(q === 'high' ? 1 : (q === 'mid' ? 0.6 : 0.25));
+  if (qualitySelect) qualitySelect.value = q;
+  return q;
+}
+function renderFrame() {
+  if (currentQuality === 'high' && composer) composer.render();
+  else renderer.render(scene, camera);
+}
 
 // ---------------------------------------------------------------- touch mode
 function isTouchDevice() {
@@ -73,6 +128,20 @@ function applyTouchMode() {
   if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
 }
 applyTouchMode();
+applyQuality(qualityTier());
+
+// ---------------------------------------------------------------- profile-driven volumes
+function applyVolumes() {
+  const v = profile.volume || { master: 1, music: 1, sfx: 1 };
+  audio.setVolume(v.master ?? 1);
+  audio.setMuted(!!profile.muted);
+  setBusVolume('music', v.music ?? 1);
+  setBusVolume('sfx', v.sfx ?? 1);
+  setBusVolume('amb', v.sfx ?? 1);
+}
+function setBusVolume(name, v) {
+  if (audio.nodes && audio.nodes[name] && BUS_BASE[name] !== undefined) audio.nodes[name].gain.value = BUS_BASE[name] * v;
+}
 
 // ---------------------------------------------------------------- input: keyboard
 function syncKeyInput() {
@@ -86,19 +155,45 @@ const KEYMAP = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
 };
 
+function setPaused(v) {
+  if (!game.started || game.over) v = false;
+  game.paused = !!v;
+  game.uiPaused = !!v;
+  pauseOverlay.hidden = !game.paused;
+  hud.setPaused(false);
+  if (game.paused) { audio.stop(); } else { audio.start(); audio.init(); }
+  if (game.paused) {
+    if (volMaster) volMaster.value = String(Math.round((profile.volume.master ?? 1) * 100));
+    if (volMusic) volMusic.value = String(Math.round((profile.volume.music ?? 1) * 100));
+    if (volSfx) volSfx.value = String(Math.round((profile.volume.sfx ?? 1) * 100));
+    if (muteBtn) muteBtn.textContent = audio.muted ? 'ON' : 'OFF';
+    if (vowSel) vowSel.value = game.vow || 'none';
+  }
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'Escape') {
+    if (game.started && !game.over) setPaused(!game.uiPaused);
+    return;
+  }
+  if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
+  if (game.introActive) { game.skipIntro(); return; }
   if (e.code === 'Enter' || e.code === 'NumpadEnter') {
     if (!game.started) { startGame(); return; }
     if (game.endShown) { restart(); return; }
+    return;
   }
   if (e.repeat) return;
   if (KEYMAP[e.code]) {
     game.input.keys[KEYMAP[e.code]] = true; syncKeyInput();
-    if (!game.started) startGame();
+    if (!game.started) { startGame(); return; }
+    if (game.uiPaused) return;
     return;
   }
-  if (!game.started) { if (e.code !== 'Escape') startGame(); return; }
+  if (!game.started) return;                 // v3: M/H/P on the title no longer start the game
+  if (e.code === 'KeyP') { setPaused(!game.uiPaused); return; }
+  if (game.uiPaused) return;
   switch (e.code) {
     case 'KeyJ': game.tryLight(); break;
     case 'KeyK': game.tryHeavy(); break;
@@ -108,8 +203,7 @@ window.addEventListener('keydown', (e) => {
     case 'Space': case 'ShiftLeft': case 'ShiftRight': game.tryContext(); break;
     case 'KeyR': game.tryEstus(); break;
     case 'Tab': game.toggleLock(); break;
-    case 'KeyM': audio.setMuted(!audio.muted); break;
-    case 'KeyP': if (!game.over) { game.paused = !game.paused; hud.setPaused(game.paused); } break;
+    case 'KeyM': audio.setMuted(!audio.muted); profile.muted = audio.muted; applyVolumes(); if (muteBtn) muteBtn.textContent = audio.muted ? 'ON' : 'OFF'; game.saveProfile(); break;
     case 'KeyH': hud.toggleLegend(); break;
     default: break;
   }
@@ -135,7 +229,10 @@ function requestLock() {
 
 canvas.addEventListener('mousedown', (e) => {
   if (!game.started) { startGame(); return; }
+  if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
+  if (game.introActive) { game.skipIntro(); return; }
   if (game.endShown) { restart(); return; }
+  if (game.uiPaused) return;
   if (e.button === 0) {
     game.tryLight();
     if (!document.pointerLockElement && !game.over) requestLock();
@@ -194,7 +291,10 @@ document.querySelectorAll('.tbtn').forEach((btn) => {
     e.preventDefault(); e.stopPropagation();
     btn.classList.add('down');
     if (!game.started) { startGame(); return; }
+    if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
+  if (game.introActive) { game.skipIntro(); return; }
     if (game.endShown) { restart(); return; }
+    if (game.uiPaused) return;
     switch (act) {
       case 'light': game.tryLight(); break;
       case 'heavy': game.tryHeavy(); break;
@@ -220,31 +320,61 @@ document.querySelectorAll('.tbtn').forEach((btn) => {
 canvas.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 canvas.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 
-// ---------------------------------------------------------------- start / end buttons
+// ---------------------------------------------------------------- start / end / pause buttons
 const startBtn = document.getElementById('startBtn');
 const endBtn = document.getElementById('endBtn');
+pauseOverlay = document.getElementById('pauseOverlay');
+resumeBtn = document.getElementById('resumeBtn');
+restartBtn = document.getElementById('restartBtn');
+controlsBtn = document.getElementById('controlsBtn');
+muteBtn = document.getElementById('muteBtn');
+volMaster = document.getElementById('volMaster');
+volMusic = document.getElementById('volMusic');
+volSfx = document.getElementById('volSfx');
+qualitySelect = document.getElementById('qualitySel');
+vowSel = document.getElementById('vowSel');
+pauseBtn = document.getElementById('pauseBtn');
 
 function startGame() {
   if (game.started) return;
   audio.init();
+  applyVolumes();
   game.start();
   if (!game.touchMode) requestLock();
 }
 function restart() {
   game.reset();
   game.resume();
+  audio.setMusicState('p1');
   hud.setEnd(null);
   const lockBtn = document.querySelector('.tbtn[data-act="lock"]');
   if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
 }
 startBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
 endBtn.addEventListener('click', (e) => { e.stopPropagation(); restart(); });
+if (pauseBtn) pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setPaused(!game.uiPaused); });
+if (resumeBtn) resumeBtn.addEventListener('click', () => setPaused(false));
+if (restartBtn) restartBtn.addEventListener('click', () => { setPaused(false); restart(); });
+if (controlsBtn) controlsBtn.addEventListener('click', () => { hud.toggleLegend(); const on = !hud.el.legend.classList.contains('hidden'); controlsBtn.textContent = on ? 'HIDE' : 'SHOW'; });
+if (muteBtn) muteBtn.addEventListener('click', () => { audio.setMuted(!audio.muted); profile.muted = audio.muted; applyVolumes(); muteBtn.textContent = audio.muted ? 'ON' : 'OFF'; game.saveProfile(); });
+if (volMaster) volMaster.addEventListener('input', () => { profile.volume.master = Number(volMaster.value) / 100; applyVolumes(); game.saveProfile(); });
+if (volMusic) volMusic.addEventListener('input', () => { profile.volume.music = Number(volMusic.value) / 100; applyVolumes(); game.saveProfile(); });
+if (volSfx) volSfx.addEventListener('input', () => { profile.volume.sfx = Number(volSfx.value) / 100; applyVolumes(); game.saveProfile(); });
+if (qualitySelect) qualitySelect.addEventListener('change', () => { qualityLocked = true; profile.quality = qualitySelect.value; applyQuality(qualitySelect.value); game.saveProfile(); });
+if (vowSel) vowSel.addEventListener('change', () => { game.setVow(vowSel.value); });
+document.querySelectorAll('.vow-btn').forEach((b) => b.addEventListener('click', () => {
+  game.setVow(b.dataset.vow);
+  document.querySelectorAll('.vow-btn').forEach((o) => o.classList.toggle('on', o === b));
+  if (vowSel) vowSel.value = b.dataset.vow;
+}));
 
 // ---------------------------------------------------------------- resize
 function onResize() {
   const w = window.innerWidth, h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const prMax = currentQuality === 'high' ? 2 : (currentQuality === 'mid' ? 1.5 : 1);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prMax));
   renderer.setSize(w, h, false);
+  if (composer) composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   applyTouchMode();
@@ -253,34 +383,54 @@ window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', onResize);
 onResize();
 
-// ---------------------------------------------------------------- main loop
+// ---------------------------------------------------------------- main loop (freeze guard + adaptive quality)
 let last = performance.now();
-let fpsAcc = 0, fpsFrames = 0;
+let fpsAcc = 0, fpsFrames = 0, lowFpsWindow = 0, guardFrame = 0;
+const _fwd = new THREE.Vector3(), _up = new THREE.Vector3();
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = clamp((now - last) / 1000, 0, 0.05);
+  const rawDt = (now - last) / 1000;
   last = now;
-  fpsAcc += dt; fpsFrames++;
-  if (fpsAcc >= 0.5) { game.fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
-  // While paused the simulation is frozen, so the last presented frame stays on the canvas:
-  // skip the full re-render (explicit __SOULS_DEBUG__.step() calls still draw when needed).
+  const dt = clamp(rawDt, 0, 0.05);
+  // freeze guard: after a long stall (>250 ms) simulate every other frame only
+  if (rawDt > 0.25) guardFrame = 2;
+  if (guardFrame > 0) { guardFrame--; if (guardFrame > 0) return; }
+  fpsAcc += rawDt; fpsFrames++;
+  if (fpsAcc >= 0.5) {
+    const fps = fpsFrames / fpsAcc;
+    game.fps = Math.round(fps);
+    // adaptive quality: a 3 s rolling window under 45 FPS drops one tier (unless ?quality= is pinned)
+    if (!qualityLocked && fps < 45) { lowFpsWindow += fpsAcc; if (lowFpsWindow >= 3 && currentQuality !== 'low') { applyQuality(currentQuality === 'high' ? 'mid' : 'low'); lowFpsWindow = 0; } }
+    else lowFpsWindow = 0;
+    fpsAcc = 0; fpsFrames = 0;
+  }
   if (!game.paused) {
     game.update(dt);
     game.render();
-    renderer.render(scene, camera);
+    renderFrame();
+    // audio listener follows the camera; ambience crackle bed knows how many fires burn
+    if (audio.ready) {
+      camera.getWorldDirection(_fwd); _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      audio.setListener(camera.position, _fwd, _up);
+      audio.tickAmbience(dt, game.arena ? game.arena.fireZones.filter((z) => z.active) : []);
+    }
+    // DOM letterbox state (riposte 0.4 s, killcam, epilogue, phase shift)
+    document.body.classList.toggle('letterbox-on', (game.letterboxT > 0) || !!(game.killcam && game.killcam.active) || !!game.epilogueActive);
   }
 }
 requestAnimationFrame(loop);
 
 // ---------------------------------------------------------------- debug / shorts capture hook
 window.__SOULS_DEBUG__ = {
-  game, scene, camera, renderer, hud, audio, tex,
+  game, scene, camera, renderer, hud, audio, tex, profile,
   start: () => { startGame(); return game.getState(); },
-  pause: () => { game.pause(); return true; },
-  resume: () => { game.resume(); return false; },
-  step: (dt = 1 / 60) => { const s = game.step(dt); renderer.render(scene, camera); return s; },
+  pause: () => { game.paused = true; return true; },
+  resume: () => { game.paused = false; return false; },
+  setPaused: (v) => { setPaused(v); return game.paused; },
+  step: (dt = 1 / 60) => { const s = game.step(dt); renderFrame(); return s; },
   advance: (dt = 1 / 60) => game.step(dt),
-  reset: () => { game.reset(); game.render(); renderer.render(scene, camera); return game.getState(); },
+  reset: () => { game.reset(); game.render(); renderFrame(); return game.getState(); },
+  renderOnce: () => { renderFrame(); return true; },
   triggerBossChargeIntoPillar: (i) => game.triggerBossChargeIntoPillar(i),
   triggerBrazierTopple: (i) => game.triggerBrazierTopple(i),
   triggerPillarLeap: (i) => game.triggerPillarLeap(i),
@@ -296,14 +446,33 @@ window.__SOULS_DEBUG__ = {
   roll: () => game.tryContext(),
   estus: () => game.tryEstus(),
   toggleLock: () => game.toggleLock(),
-  // v2.1 camera occlusion (method ② pillar/wall fade + method ① x-ray silhouette)
+  // v2.1 camera occlusion
   triggerCameraOcclusion: (i) => game.triggerCameraOcclusion(i),
   setCameraOcclusion: (on) => game.setCameraOcclusion(on),
-  setOverview: (on) => { game.setOverview(on); renderer.render(scene, camera); return game.overview; },
+  setOverview: (on) => { game.setOverview(on); renderFrame(); return game.overview; },
   hideBanner: () => {
     const el = hud.el.banner;
     el.style.transition = 'none'; hud.hideBanner(); el.style.opacity = '0';
     return true;
+  },
+  // v3 capture hooks
+  setQuality: (q) => applyQuality(q),
+  getQuality: () => currentQuality,
+  post: () => ({ composer: !!composer, bloom: !!(bloomPass && bloomPass.enabled), quality: currentQuality, locked: qualityLocked }),
+  bloomPass: () => bloomPass,
+  composer: () => composer,
+  skipIntro: () => game.skipIntro(),
+  triggerPhaseShift: () => game.triggerPhaseShift(),
+  triggerOathBroken: (i) => game.triggerOathBroken(i),
+  triggerEndingChoice: (kind) => game.triggerEndingChoice(kind),
+  playKillcam: (kind) => game.playKillcam(kind || 'kill'),
+  setKillcamCamera: (v) => game.setKillcamCamera(v),
+  setVow: (v) => game.setVow(v),
+  getProfile: () => game.profile,
+  saveProfile: () => game.saveProfile(),
+  playAudioState: async (state, seconds, sfx) => {
+    const mod = await import('../packages/choir-of-ash-audio.js');
+    return mod.renderState(state, seconds || 8, sfx || []);
   },
   getState: () => game.getState(),
 };

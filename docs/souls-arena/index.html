@@ -4,23 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>The Pillar Warden — 3D Souls-Like Boss Arena</title>
-<meta name="description" content="A single-room 3D souls-like boss arena built with Three.js and zero external assets: six kintsugi pillars that shatter into physics debris, four braziers you topple to ignite the floor, pillar leaps into plunging attacks, vaults over rubble, and a boss that can be baited into its own pillars.">
+<meta name="description" content="A single-room 3D souls-like boss arena built with Three.js and zero external assets: six oath pillars that shatter into living rubble, an ember floor that gives way, a procedural choir-of-ash score, and two endings.">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#07080d">
 <link rel="canonical" href="https://gigaminkyu.github.io/portfolio/souls-arena/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="The Pillar Warden — 3D souls-like arena">
-<meta property="og:description" content="Shatter the pillars. Topple the braziers. Kick off the stone and plunge. A one-room 3D souls-like in pure Three.js.">
+<meta property="og:description" content="Six oaths keep him standing. Break the pillars, survive the floor, and choose what the last oath means.">
 <meta property="og:url" content="https://gigaminkyu.github.io/portfolio/souls-arena/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
 <canvas id="stage" aria-label="3D souls-like boss arena. WASD to move, Space to roll, leap or vault, J light attack, K heavy attack, E Cinder Arc, Q Lance Dash, F parry, R estus, Tab lock-on."></canvas>
 <div class="vignette" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 <div class="hurt-flash" id="hurtFlash" aria-hidden="true"></div>
+<div class="letterbox top" id="letterTop" aria-hidden="true"></div>
+<div class="letterbox bottom" id="letterBottom" aria-hidden="true"></div>
 
 <!-- ───────────── player HUD ───────────── -->
 <section class="hud-player" id="hudPlayer" aria-label="Player status">
@@ -49,21 +52,21 @@
   </div>
 </section>
 
-<!-- ───────────── v2: E / Q skill slots (desktop) ───────────── -->
+<!-- ───────────── E / Q skill slots (desktop) — keycap + one-word name only ───────────── -->
 <section class="skillbar" id="skillBar" aria-label="Ember arts">
   <div class="skill" id="skillE" title="Cinder Arc — EMBER 40">
     <kbd>E</kbd>
-    <div class="sk-txt"><b>CINDER ARC</b><span>EMBER 40 · 1.0s CD</span></div>
+    <div class="sk-txt"><b>CINDER</b></div>
     <i class="sk-cd" id="cdE"></i>
   </div>
   <div class="skill" id="skillQ" title="Lance Dash — EMBER 35">
     <kbd>Q</kbd>
-    <div class="sk-txt"><b>LANCE DASH</b><span>EMBER 35 · 1.8s CD</span></div>
+    <div class="sk-txt"><b>LANCE</b></div>
     <i class="sk-cd" id="cdQ"></i>
   </div>
 </section>
 
-<!-- ───────────── v2: combo / chain counter ───────────── -->
+<!-- ───────────── combo / chain counter ───────────── -->
 <aside class="combo-counter" id="comboCounter" aria-label="Combo counter">
   <b class="combo-hits" id="comboHits"></b>
   <span class="combo-name" id="comboName"></span>
@@ -80,24 +83,36 @@
     <i id="bossGhost"></i><b id="bossFill"></b>
   </div>
   <div class="bar posture" role="meter" aria-label="Boss posture"><b id="postureFill"></b></div>
+  <div class="oath-pips" id="oathPips" aria-label="Six oaths">
+    <span class="oath-pip" title="HOLD"><img class="pip-rune" src="./assets/art/oath-hold.webp" alt="" onerror="this.remove()"></span>
+    <span class="oath-pip" title="WAIT"><img class="pip-rune" src="./assets/art/oath-wait.webp" alt="" onerror="this.remove()"></span>
+    <span class="oath-pip" title="COUNT"><img class="pip-rune" src="./assets/art/oath-count.webp" alt="" onerror="this.remove()"></span>
+    <span class="oath-pip" title="BURN"><img class="pip-rune" src="./assets/art/oath-burn.webp" alt="" onerror="this.remove()"></span>
+    <span class="oath-pip" title="KNEEL"><img class="pip-rune" src="./assets/art/oath-kneel.webp" alt="" onerror="this.remove()"></span>
+    <span class="oath-pip" title="REMAIN"><img class="pip-rune" src="./assets/art/oath-remain.webp" alt="" onerror="this.remove()"></span>
+  </div>
   <div class="boss-status"><span id="bossStatus"></span></div>
 </section>
 
-<!-- ───────────── combat verb / banner ───────────── -->
+<!-- ───────────── banner / subtitle / inscription / hint / gold number ───────────── -->
 <div class="banner" id="banner" aria-live="polite">
   <strong id="bannerMain"></strong>
   <span id="bannerSub"></span>
 </div>
+<div class="subtitle" id="subtitle" aria-live="polite"></div>
+<div class="inscription" id="inscription" aria-live="polite"></div>
+<div class="hint-strip" id="hintStrip"></div>
+<div class="dmg-num" id="dmgNum" aria-hidden="true"></div>
 <div class="prompt" id="prompt" hidden></div>
 
-<aside class="legend" id="legend" aria-label="Controls">
-  <div><kbd>WASD</kbd> move</div>
-  <div><kbd>SPACE</kbd> roll · pillar leap · vault</div>
-  <div><kbd>J</kbd> light combo ×3 → <kbd>K</kbd> branch heavy</div>
-  <div><kbd>E</kbd> Cinder Arc · <kbd>Q</kbd> Lance Dash</div>
+<!-- ───────────── legend (hidden by default, H toggles) ───────────── -->
+<aside class="legend hidden" id="legend" aria-label="Controls" aria-hidden="true">
+  <div><kbd>WASD</kbd> move · <kbd>TAB</kbd> lock-on</div>
+  <div><kbd>J</kbd> combo → <kbd>K</kbd> branch heavy</div>
+  <div><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</div>
   <div><kbd>F</kbd> parry → <kbd>J</kbd> riposte</div>
-  <div><kbd>R</kbd> estus · <kbd>TAB</kbd> lock-on · <kbd>M</kbd> mute</div>
-  <div><kbd>H</kbd> hide legend · <kbd>P</kbd> pause</div>
+  <div><kbd>SPACE</kbd> roll · leap · vault</div>
+  <div><kbd>R</kbd> estus · <kbd>M</kbd> mute · <kbd>P</kbd> pause</div>
 </aside>
 
 <!-- ───────────── touch controls (mobile) ───────────── -->
@@ -117,33 +132,84 @@
     <button type="button" class="tbtn small" data-act="lock" aria-label="Toggle lock-on">LOCK</button>
   </div>
 </div>
+<button type="button" class="pause-btn" id="pauseBtn" aria-label="Pause">II</button>
 
 <!-- ───────────── start screen ───────────── -->
 <div class="screen start" id="startScreen">
+  <div class="start-art" aria-hidden="true"></div>
   <div class="screen-inner">
-    <p class="eyebrow">A ONE-ROOM SOULS-LIKE · THREE.JS · ZERO ASSETS</p>
+    <p class="eyebrow">ONE ROOM · SIX OATHS · ZERO ASSETS</p>
     <h1>THE PILLAR WARDEN</h1>
     <p class="subline">KEEPER OF THE BROKEN HALL</p>
-    <ul class="feat">
-      <li><b>COMBO BRANCHES</b> J→J→J triple slash, J→K Ember Thrust, J→J→J→K Sunder Slam · Roll→J Roll Slash</li>
-      <li><b>EMBER ARTS</b> E Cinder Arc (ignites braziers) · Q Lance Dash → E→Q / Q→K <i>CHAIN ×1.35</i></li>
-      <li><b>RIPOSTE</b> break the Warden's posture with parries, then J — 110 damage finisher</li>
-      <li><b>SHATTER &amp; BURN</b> crack the pillars and topple the braziers to set the floor ablaze</li>
-      <li><b>PILLAR LEAP</b> kick off a pillar for a plunging cleave, or vault the rubble to strike from above</li>
-    </ul>
-    <button type="button" id="startBtn" class="btn-primary">ENTER THE ARENA</button>
-    <p class="hint">CLICK OR PRESS ENTER · HEADPHONES RECOMMENDED</p>
+    <p class="tagline">Six oaths keep him standing.</p>
+    <div class="title-progress" id="titleProgress">
+      <div class="title-sigils" id="titleSigils" aria-label="Endings found"><span class="sigil"></span><span class="sigil"></span></div>
+      <div class="oath-codex" id="oathCodex" hidden>
+        <p class="codex-head">THE SIX OATHS</p>
+        <ul id="oathCodexList"></ul>
+      </div>
+    </div>
+    <details class="howto" id="howto">
+      <summary>HOW TO FIGHT</summary>
+      <ul class="howto-list">
+        <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> roll</li>
+        <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd></li>
+        <li><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</li>
+        <li><kbd>F</kbd> parry → <kbd>J</kbd> riposte</li>
+        <li><kbd>SPACE</kbd> pillar leap · vault</li>
+        <li><kbd>R</kbd> estus · <kbd>TAB</kbd> lock-on · <kbd>P</kbd> pause</li>
+      </ul>
+    </details>
+    <div class="vow-row" id="vowRow" hidden>
+      <span class="vow-label">VOW</span>
+      <button type="button" class="vow-btn on" data-vow="none">NONE</button>
+      <button type="button" class="vow-btn" data-vow="unbroken">UNBROKEN</button>
+      <button type="button" class="vow-btn" data-vow="unbound">UNBOUND</button>
+    </div>
+    <button type="button" id="startBtn" class="btn-primary">ENTER THE HALL</button>
+    <p class="hint">CLICK OR PRESS ENTER</p>
   </div>
 </div>
 
 <!-- ───────────── end screen ───────────── -->
 <div class="screen end" id="endScreen" hidden>
   <div class="screen-inner">
+    <img class="end-crest" id="endCrest" src="./assets/art/crest-seventh-oath-512.webp" alt="" onerror="this.remove()">
     <p class="eyebrow" id="endEyebrow"></p>
     <h1 id="endTitle"></h1>
     <p class="subline" id="endSub"></p>
     <div class="end-stats" id="endStats"></div>
-    <button type="button" id="endBtn" class="btn-primary">RISE AGAIN <span>ENTER</span></button>
+    <button type="button" id="endBtn" class="btn-primary">WALK THE HALL AGAIN <span>ENTER</span></button>
+  </div>
+</div>
+
+<!-- ───────────── pause / settings overlay ───────────── -->
+<div class="pause-overlay" id="pauseOverlay" hidden>
+  <div class="pause-panel" role="dialog" aria-label="Paused">
+    <p class="pause-title">PAUSED</p>
+    <div class="pause-grid">
+      <button type="button" class="btn-primary small" id="resumeBtn">RESUME</button>
+      <button type="button" class="btn-ghost" id="restartBtn">RESTART</button>
+    </div>
+    <label class="set-row"><span>MASTER</span><input type="range" id="volMaster" min="0" max="100" value="100"></label>
+    <label class="set-row"><span>MUSIC</span><input type="range" id="volMusic" min="0" max="100" value="100"></label>
+    <label class="set-row"><span>SFX</span><input type="range" id="volSfx" min="0" max="100" value="100"></label>
+    <label class="set-row"><span>QUALITY</span>
+      <select id="qualitySel">
+        <option value="low">LOW</option>
+        <option value="mid" selected>MID</option>
+        <option value="high">HIGH</option>
+      </select>
+    </label>
+    <div class="set-row"><span>CONTROLS</span><button type="button" class="btn-ghost" id="controlsBtn">SHOW</button></div>
+    <div class="set-row"><span>MUTE</span><button type="button" class="btn-ghost" id="muteBtn">OFF</button></div>
+    <div class="set-row vow-pause"><span>VOW</span>
+      <select id="vowSel">
+        <option value="none">NONE</option>
+        <option value="unbroken">UNBROKEN</option>
+        <option value="unbound">UNBOUND</option>
+      </select>
+    </div>
   </div>
 </div>
 

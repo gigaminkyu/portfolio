@@ -3,71 +3,11 @@
 // instanced debris physics, fire zones, scorch decals, ember/ash ambience, lights.
 import * as THREE from '../vendor/three.module.min.js';
 import { clamp, lerp, damp, rand, TAU, easeInQuad, easeOutCubic } from './util.js';
+import { sightHitsCylinder, sightHitsBox, CAM_FADE_OPACITY, PILLAR_OCC_RADIUS, PILLAR_OCC_HEIGHT, GHOST_EMISSIVE, FireChimneyField } from '../packages/pillar-occlusion-xray.js';
 
 const ARENA_RADIUS = 17.0;
-
-// ------------------------------------------------------------ v2.1 camera occlusion (devlog ② fade + ① x-ray)
-// Faded opacity for any intact column / wall segment that blocks the camera→player sight line.
-const CAM_FADE_OPACITY = 0.24;
-// Vertical cylinder that stands in for an intact pillar when testing the sight line.
-const PILLAR_OCC_RADIUS = 0.88;
-const PILLAR_OCC_HEIGHT = 6.4;
-// Dim cool self-glow added to a ghosted column so the faded stone still reads against the night scene
-// (linear RGB; scaled by how far the fade has progressed — never a neon tint).
-const GHOST_EMISSIVE = { r: 0.032, g: 0.058, b: 0.125 };
-
-/**
- * Eye-to-target line (a→b, 3D) against an upright cylinder (cx, cz, r, height).
- * Returns the hit parameter t ∈ (0, 1) measured from the camera, or -1 when clear.
- * t is clamped away from both ends so an obstacle next to (or behind) the target never counts.
- */
-function sightHitsCylinder(ax, ay, az, bx, by, bz, cx, cz, r, h) {
-  const dx = bx - ax, dz = bz - az;
-  const len2 = dx * dx + dz * dz;
-  if (len2 < 1e-6) return -1;
-  const t = ((cx - ax) * dx + (cz - az) * dz) / len2;
-  if (t <= 0.001 || t >= 0.985) return -1;
-  const px = ax + dx * t, pz = az + dz * t;
-  const ddx = px - cx, ddz = pz - cz;
-  if (ddx * ddx + ddz * ddz > r * r) return -1;
-  const y = ay + (by - ay) * t;
-  if (y < -0.05 || y > h) return -1;
-  return t;
-}
-
-/**
- * Eye-to-target line against an oriented box (wall segment / buttress): 2D slab test in the box's
- * local XZ frame (three.js rotation.y = yaw), with the same vertical range check.
- */
-function sightHitsBox(ax, ay, az, bx, by, bz, box) {
-  const c = Math.cos(box.yaw), s = Math.sin(box.yaw);
-  const rx0 = ax - box.cx, rz0 = az - box.cz;
-  const lx0 = rx0 * c - rz0 * s, lz0 = rx0 * s + rz0 * c;
-  const rx1 = bx - box.cx, rz1 = bz - box.cz;
-  const lx1 = rx1 * c - rz1 * s, lz1 = rx1 * s + rz1 * c;
-  const dx = lx1 - lx0, dz = lz1 - lz0;
-  let tmin = 0, tmax = 1;
-  if (Math.abs(dx) < 1e-9) {
-    if (Math.abs(lx0) > box.hx) return -1;
-  } else {
-    let t1 = (-box.hx - lx0) / dx, t2 = (box.hx - lx0) / dx;
-    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return -1;
-  }
-  if (Math.abs(dz) < 1e-9) {
-    if (Math.abs(lz0) > box.hz) return -1;
-  } else {
-    let t1 = (-box.hz - lz0) / dz, t2 = (box.hz - lz0) / dz;
-    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return -1;
-  }
-  if (tmin <= 0.001 || tmin >= 0.985) return -1;
-  const y = ay + (by - ay) * tmin;
-  if (y < -0.05 || y > box.h) return -1;
-  return tmin;
-}
+const OATH_NAMES = ['HOLD', 'WAIT', 'COUNT', 'BURN', 'KNEEL', 'REMAIN'];
+const CHIMNEY_CYCLE = 9.0, CHIMNEY_WARN = 1.0, CHIMNEY_ERUPT = 0.6, CHIMNEY_R = 1.4;
 
 // ------------------------------------------------------------------ fluted gothic column shaft
 function makeFlutedGeometry(rTop, rBot, h, flutes = 12, segments = 48, depth = 0.085) {
@@ -103,7 +43,7 @@ class DebrisPool {
         active: false, settled: false,
         pos: new THREE.Vector3(), vel: new THREE.Vector3(),
         quat: new THREE.Quaternion(), axis: new THREE.Vector3(1, 0, 0), angVel: 0,
-        scale: new THREE.Vector3(1, 1, 1), age: 0, restY: 0.1,
+        scale: new THREE.Vector3(1, 1, 1), age: 0, restY: 0.1, owner: null, settledCb: false,
       });
       this.mesh.setMatrixAt(i, zero);
     }
@@ -112,7 +52,7 @@ class DebrisPool {
     this._q = new THREE.Quaternion();
   }
 
-  spawn({ x, y, z, vx, vy, vz, sx, sy, sz, angVel = 6, rest = this.restitution }) {
+  spawn({ x, y, z, vx, vy, vz, sx, sy, sz, angVel = 6, rest = this.restitution, owner = null }) {
     let slot = -1;
     for (let k = 0; k < this.cap; k++) {
       const i = (this.cursor + k) % this.cap;
@@ -128,7 +68,9 @@ class DebrisPool {
     it.scale.set(sx, sy, sz);
     it.rest = rest;
     it.restY = Math.min(sx, sy, sz) * 0.46;
+    it.owner = owner; it.settledCb = false;
     this._write(slot);
+    this.mesh.instanceMatrix.needsUpdate = true;
     return it;
   }
 
@@ -136,7 +78,6 @@ class DebrisPool {
     const it = this.items[i];
     this._m.compose(it.pos, it.quat, it.scale);
     this.mesh.setMatrixAt(i, this._m);
-    this.mesh.instanceMatrix.needsUpdate = true;
   }
 
   update(dt) {
@@ -161,6 +102,8 @@ class DebrisPool {
         it.pos.y = it.restY;
         if (Math.abs(it.vel.y) < 1.5) {
           it.vel.set(0, 0, 0); it.angVel = 0; it.settled = true;
+          // v3 CARD 05: settling is an event — the rubble cluster test runs only here
+          if (!it.settledCb) { it.settledCb = true; if (this.onSettle) this.onSettle(it); }
         } else {
           it.vel.y = -it.vel.y * it.rest;
           it.vel.x *= 0.68; it.vel.z *= 0.68;
@@ -215,8 +158,24 @@ export class Arena {
     this.lastOcclusion = { pillars: [], walls: 0, boss: false, occluded: false };
     this.phase = 1;
     this.phaseK = 0;
+    this.quality = 'mid';
+    this.basinActive = false;
     this.group = new THREE.Group();
     scene.add(this.group);
+    // v3 CARD 05 rubble mounds + CARD 02 fire chimneys
+    this.rubble = [];
+    this.chimneys = [];
+    this.chimneyField = new FireChimneyField({ cycle: CHIMNEY_CYCLE, warn: CHIMNEY_WARN, erupt: CHIMNEY_ERUPT, radius: CHIMNEY_R });
+    this._settleCount = {};
+    this._rubbleOwners = {};
+    this._basin = null;
+    this.floorCap = null;
+    // cached colours (v3 P1-0: no per-frame Color allocations)
+    this._colHemiP2 = new THREE.Color(0xc98a6a);
+    this._colWinP2 = new THREE.Color(0xff5a28);
+    this._colRayP2 = new THREE.Color(0xff9a70);
+    this._colWinCool = new THREE.Color(0x7f9fd8);
+    this._colRayCool = new THREE.Color(0x9db9ee);
 
     this._mats = {
       stone: new THREE.MeshPhongMaterial({ color: 0x56607a, specular: 0x8a9ab8, shininess: 24 }),
@@ -239,6 +198,8 @@ export class Arena {
     this._buildDebris();
     this._buildFire();
     this._buildLights();
+    this._buildBasin();
+    this.stoneDebris.onSettle = (it) => this._onDebrisSettled(it);
   }
 
   emit(type, data = {}) { this.events.push({ type, ...data }); }
@@ -248,10 +209,15 @@ export class Arena {
   _buildStatic() {
     const g = this.group;
     // main floor — wet stone: phong specular catches the moon & brazier light
+    // v3 CARD 02: built as a ring with a separate centre cap so the 4.6 m basin can fall away at 50%
     const floorMat = new THREE.MeshPhongMaterial({ map: this.tex.floor, specular: 0x162132, shininess: 150, color: 0xbfc6d6 });
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(18.8, 72), floorMat);
+    const floor = new THREE.Mesh(new THREE.RingGeometry(6.2, 18.8, 72), floorMat);
     floor.rotation.x = -Math.PI / 2;
     g.add(floor);
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(6.2, 72), floorMat);
+    cap.rotation.x = -Math.PI / 2; cap.position.y = 0.004;
+    g.add(cap);
+    this.floorCap = cap;
     // outer curb ring
     const curb = new THREE.Mesh(new THREE.RingGeometry(17.2, 18.9, 72), this._mats.stoneDarker);
     curb.rotation.x = -Math.PI / 2; curb.position.y = 0.012;
@@ -320,6 +286,27 @@ export class Arena {
         finial.position.set(Math.sin(a2) * 18.55, bh + 2.3, Math.cos(a2) * 18.55); g.add(finial);
       }
     }
+    // v3 P2-2: the north wall gap is a broken door arch — the door "they" left through
+    {
+      const archMat = this._mats.stoneDark;
+      const az = -18.3;
+      const jambL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.4, 1.4), archMat);
+      jambL.position.set(-2.15, 2.7, az); g.add(jambL);
+      const jambR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.4, 1.4), archMat);
+      jambR.position.set(2.15, 2.7, az); g.add(jambR);
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.5, 8, 18, Math.PI), this._mats.stone);
+      arch.position.set(0, 5.4, az); g.add(arch);
+      const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.8, 1.2), this._mats.gold);
+      keystone.position.set(0, 7.7, az); g.add(keystone);
+      // jagged broken edge on the left jamb (half the arch is gone)
+      for (let k = 0; k < 4; k++) {
+        const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34 + k * 0.05, 0), archMat);
+        chunk.position.set(-2.05 + k * 0.2, 5.5 + k * 0.32, az);
+        chunk.rotation.set(k, k * 1.4, k * 0.7); g.add(chunk);
+      }
+      this.doorArch = { z: az, x: 0 };
+    }
+
     // fallen stones around the perimeter
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * TAU + 0.4;
@@ -519,7 +506,7 @@ export class Arena {
       vein.rotation.x = Math.PI / 2; vein.position.y = 0.9; stub.add(vein);
 
       this.pillars.push({
-        index: i, x, z, hp: 2, maxHp: 2, intact: true,
+        index: i, x, z, hp: 2, maxHp: 2, intact: true, oath: OATH_NAMES[i],
         group, crackShell, crackMat, glow, glowMat, stub,
         colliderR: 0.95, vaultR: 0.82, vaultH: 0.95, flashT: 0,
         // v2.1 camera occlusion: fade-able material set + fade state (1 = opaque, CAM_FADE_OPACITY = ghost)
@@ -659,14 +646,19 @@ export class Arena {
 
   // ------------------------------------------------------------ fire zones + scorch decals
   _buildFire() {
-    // ground glow planes (pooled, one per active zone)
+    // ground glow planes (pooled, one per active zone) + a visible outer boundary ring (C-03)
     this.fireZonePool = [];
+    const ringGeo = new THREE.RingGeometry(0.965, 1.0, 56);
     for (let i = 0; i < 6; i++) {
       const mat = new THREE.MeshBasicMaterial({ map: this.tex.glow, color: 0xff7a2a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
       m.rotation.x = -Math.PI / 2; m.position.y = 0.05; m.visible = false; m.renderOrder = 1;
       this.scene.add(m);
-      this.fireZonePool.push({ mesh: m, mat, busy: false });
+      const rmat = new THREE.MeshBasicMaterial({ color: 0xffb066, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+      const rm = new THREE.Mesh(ringGeo, rmat);
+      rm.rotation.x = -Math.PI / 2; rm.position.y = 0.06; rm.visible = false; rm.renderOrder = 3;
+      this.scene.add(rm);
+      this.fireZonePool.push({ mesh: m, mat, ring: rm, ringMat: rmat, busy: false });
     }
     // scorch decals (persist until reset)
     for (let i = 0; i < 12; i++) {
@@ -689,12 +681,15 @@ export class Arena {
   }
 
   addFireZone(x, z, r = 2.7, dur = 14) {
+    // CARD 05: fire spreads over a rubble mound — the zone radius grows by 0.8
+    if (this.rubbleAt(x, z, 0.4)) r += 0.8;
     const slot = this.fireZonePool.find((p) => !p.busy);
     if (!slot) return null;
     slot.busy = true;
     slot.mesh.visible = true; slot.mesh.position.set(x, 0.05, z);
     slot.mesh.scale.set(r * 1.18, r * 1.18, 1);
     slot.mat.opacity = 0.5;
+    if (slot.ring) { slot.ring.visible = true; slot.ring.position.set(x, 0.06, z); slot.ring.scale.set(r * 1.18, r * 1.18, 1); slot.ringMat.opacity = 0.85; }
     const sprites = [];
     for (let i = 0; i < 14; i++) {
       const s = this.fireSprites.find((q) => !q.busy);
@@ -743,9 +738,30 @@ export class Arena {
 
   setPhase(n) { this.phase = n; }
 
+  /** v3: quality tier (high | mid | low) — scales ambience particle budgets and brazier point lights. */
+  setQuality(q) {
+    this.quality = q;
+    const k = q === 'high' ? 1 : (q === 'mid' ? 0.6 : 0.25);
+    const setPts = (cfg) => { if (cfg && cfg.pts && cfg.pts.geometry) cfg.pts.geometry.setDrawRange(0, Math.max(1, Math.floor(cfg.count * k))); };
+    setPts(this.emberPts); setPts(this.ashPts);
+    if (this.motes) this.motes.geometry.setDrawRange(0, Math.max(1, Math.floor(150 * k)));
+    this._brazierLightCap = q === 'high' ? 4 : (q === 'mid' ? 2 : 0);
+    return this.quality;
+  }
+
+  /** v3: floor height (Phase 3 basin). 0 until the collapse. */
+  floorHeight(x, z) {
+    if (!this.basinActive) return 0;
+    const r = Math.hypot(x, z);
+    if (r < 4.6) return -1.2;
+    if (r < 6.2) return -1.2 * (1 - (r - 4.6) / 1.6);
+    return 0;
+  }
+
   // ------------------------------------------------------------ damage API
   damagePillar(pillar, dmg, dir = null) {
     if (!pillar.intact) return null;
+    if (this.pillarsInvulnerable) return null;      // VOW OF THE UNBROKEN: the six oaths cannot be broken
     pillar.hp -= dmg;
     pillar.flashT = 0.18;
     if (pillar.hp <= 0) {
@@ -757,7 +773,7 @@ export class Arena {
     pillar.glowMat.opacity = 0.55;
     this.effects.sparks(new THREE.Vector3(pillar.x, 1.6 + rand(0, 1.5), pillar.z), { count: 10, color: 0xffc062, speed: 5, life: 0.4 });
     this.effects.dust(new THREE.Vector3(pillar.x, 0.6, pillar.z), { count: 4, spread: 0.5, size: 0.9, life: 0.6, alpha: 0.3 });
-    this.audio.shatter(false);
+    if (this.audio.hitMaterial) this.audio.hitMaterial('stone'); else this.audio.shatter(false);
     this.emit('pillar_cracked', { pillar });
     return 'cracked';
   }
@@ -783,7 +799,7 @@ export class Arena {
         vy: rand(2.5, 8.5),
         vz: Math.sin(a) * sp + d.z * rand(2, 6.5),
         sx: rand(0.22, 0.62), sy: rand(0.16, 0.46), sz: rand(0.2, 0.56),
-        angVel: rand(4, 11),
+        angVel: rand(4, 11), owner: pillar.index,
       });
     }
     // kintsugi gold shards
@@ -803,6 +819,175 @@ export class Arena {
     this.effects.groundCrack({ x: cx, z: cz, r: 3.6, color: 0xffc470, dur: 1.1, opacity: 0.55 });
     this.audio.shatter(true);
     this.emit('pillar_shattered', { pillar, dir });
+    if (this.basinActive) this._syncChimneys();
+  }
+
+  // ------------------------------------------------------------ v3 CARD 02: the floor gives way
+  _buildBasin() {
+    const grp = new THREE.Group(); grp.visible = false; this.scene.add(grp);
+    const darkMat = new THREE.MeshPhongMaterial({ color: 0x24201c, specular: 0x3a2a1a, shininess: 12 });
+    // basin floor at y = -1.2
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(4.72, 56), darkMat);
+    bottom.rotation.x = -Math.PI / 2; bottom.position.y = -1.2; grp.add(bottom);
+    // ember glow on the basin floor
+    const glowMat = new THREE.MeshBasicMaterial({ map: this.tex.glow, color: 0xff6a2a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 8.4), glowMat);
+    glow.rotation.x = -Math.PI / 2; glow.position.y = -1.18; grp.add(glow);
+    // sloped collar 4.6 -> 6.2 rising from -1.2 to 0
+    const slopeGeo = new THREE.RingGeometry(4.6, 6.2, 56, 4);
+    const pos = slopeGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i); // ring lies in XY before rotation
+      const r = Math.hypot(x, y);
+      const h = -1.2 * (1 - clamp((r - 4.6) / 1.6, 0, 1));
+      pos.setZ(i, h);
+    }
+    slopeGeo.computeVertexNormals();
+    const slope = new THREE.Mesh(slopeGeo, new THREE.MeshPhongMaterial({ color: 0x3a3530, specular: 0x5a4630, shininess: 18, side: THREE.DoubleSide }));
+    slope.rotation.x = -Math.PI / 2; grp.add(slope);
+    // broken rim ring
+    const rim = new THREE.Mesh(new THREE.RingGeometry(6.2, 6.55, 56), this._mats.stoneDarker);
+    rim.rotation.x = -Math.PI / 2; rim.position.y = 0.015; grp.add(rim);
+    this._basin = { group: grp, glowMat, bottom };
+  }
+
+  beginCollapse() {
+    if (this.basinActive) return false;
+    this.basinActive = true;
+    if (this.floorCap) this.floorCap.visible = false;
+    if (this._basin) this._basin.group.visible = true;
+    // the seal falls into the pit with the floor
+    if (this.seal) { this.seal.position.y = -1.13; this.seal.scale.set(0.58, 0.58, 1); }
+    if (this.sealInner) { this.sealInner.position.y = -1.12; this.sealInner.scale.set(0.32, 0.32, 1); }
+    // 14 floor slabs drop into the pit
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * TAU + rand(-0.15, 0.15), rr = rand(1.4, 5.4);
+      this.stoneDebris.spawn({
+        x: Math.cos(a) * rr, y: rand(0.05, 0.35), z: Math.sin(a) * rr,
+        vx: Math.cos(a) * rand(0.5, 2.2), vy: rand(-2.5, 1.0), vz: Math.sin(a) * rand(0.5, 2.2),
+        sx: rand(0.7, 1.5), sy: rand(0.14, 0.26), sz: rand(0.6, 1.3), angVel: rand(2, 7),
+      });
+    }
+    this.effects.dust(new THREE.Vector3(0, 0.4, 0), { count: 26, spread: 4.6, up: 3.0, size: 3.4, life: 1.5, alpha: 0.5, speed: 5.5 });
+    this.effects.shockwave({ x: 0, z: 0, r0: 4.6, r1: 6.4, dur: 0.7, color: 0xff8a3a, opacity: 0.95 });
+    this.effects.embers(new THREE.Vector3(0, 0.4, 0), { count: 46, spread: 4.0, up: 3.4, size: 0.24, life: 1.4 });
+    this.effects.glow(new THREE.Vector3(0, -0.4, 0), { size: 12, life: 0.8, color: 0xff7a2a, o0: 0.9 });
+    this.audio.slam();
+    this._syncChimneys();
+    this.emit('floor_collapsed', {});
+    return true;
+  }
+
+  /** CARD 02: every broken pillar base becomes a fire chimney once the floor has given way.
+   *  Timing (9 s cycle -> 1.0 s warn -> 0.6 s erupt) lives in FireChimneyField (packages/pillar-occlusion-xray.js);
+   *  the arena only owns the meshes and the eruption consequences. */
+  _syncChimneys() {
+    for (const p of this.pillars) {
+      if (p.intact) continue;
+      if (this.chimneys.some((c) => c.index === p.index)) continue;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+      const warn = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.5, 40), mat);
+      warn.rotation.x = -Math.PI / 2; warn.position.set(p.x, 0.07, p.z); warn.visible = false; warn.renderOrder = 4;
+      this.scene.add(warn);
+      const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const glow = new THREE.Sprite(glowMat); glow.position.set(p.x, 1.2, p.z); glow.scale.set(2.2, 3.4, 1); glow.visible = false; glow.renderOrder = 5;
+      this.scene.add(glow);
+      this.chimneys.push({ index: p.index, x: p.x, z: p.z, warnMesh: warn, warnMat: mat, glow, glowMat, erupted: 0 });
+      this.chimneyField.add(p.index, p.x, p.z);
+    }
+  }
+
+  chimneyCount() { return this.chimneyField.list.length; }
+
+  _updateChimneys(dt, t) {
+    if (!this.basinActive) return;
+    const vis = (idx) => this.chimneys.find((q) => q.index === idx);
+    this.chimneyField.update(dt, {
+      onWarn: (c) => { const v = vis(c.index); if (v) v.warnMesh.visible = true; this.audio.telegraph('whirl'); },
+      onTick: (c, k) => {
+        const v = vis(c.index); if (!v) return;
+        if (c.phase === 'warn') { v.warnMat.opacity = 0.45 + 0.45 * Math.sin(t * 22); v.warnMesh.scale.setScalar(0.6 + 0.4 * k); }
+        else if (c.phase === 'erupt') { v.glow.scale.set(2.2 + 1.2 * Math.sin(k * Math.PI), 3.4 + 4.6 * Math.sin(k * Math.PI), 1); v.glowMat.opacity = 0.95 * Math.sin(k * Math.PI); }
+      },
+      onErupt: (e) => {
+        const v = vis(e.index); if (v) { v.warnMesh.visible = false; v.glow.visible = true; v.erupted++; }
+        this.emit('chimney_erupt', { x: e.x, z: e.z, r: e.r, index: e.index });
+        this.effects.glow(new THREE.Vector3(e.x, 1.2, e.z), { size: 5.0, life: 0.4, color: 0xff8a3a, o0: 0.9 });
+        this.effects.embers(new THREE.Vector3(e.x, 0.6, e.z), { count: 26, spread: 0.9, up: 5.0, size: 0.22, life: 1.0 });
+        this.effects.shockwave({ x: e.x, z: e.z, r0: 0.4, r1: 2.4, dur: 0.4, color: 0xff8a3a, opacity: 0.9 });
+        this.audio.slam();
+      },
+      onEnd: (c) => { const v = vis(c.index); if (v) { v.glow.visible = false; v.glowMat.opacity = 0; } },
+    });
+  }
+
+  /** Debug/capture: put a chimney straight into its warn phase. */
+  forceChimneyErupt(i = 0) {
+    if (!this.basinActive || !this.chimneys.length) return null;
+    const v = this.chimneys[i % this.chimneys.length];
+    const c = this.chimneyField.force(i);
+    return c ? { index: v.index, x: v.x, z: v.z } : null;
+  }
+
+  // ------------------------------------------------------------ v3 CARD 05: living rubble
+  _onDebrisSettled(it) {
+    if (it.owner === null || it.owner === undefined) return;
+    const o = it.owner;
+    this._settleCount[o] = (this._settleCount[o] || 0) + 1;
+    if (this._settleCount[o] >= 6 && !this._rubbleOwners[o] && this.rubble.length < 6) {
+      this._formRubble(o);
+    }
+  }
+
+  /** Spatial-hash cluster of one pillar's settled stones -> a single mound collider at the densest cell. */
+  _formRubble(owner) {
+    const CELL = 2.4;
+    const items = [];
+    for (let i = 0; i < this.stoneDebris.cap; i++) {
+      const it = this.stoneDebris.items[i];
+      if (it.active && it.settled && it.owner === owner) items.push(it);
+    }
+    if (items.length < 6) return null;
+    const grid = new Map();
+    for (const it of items) {
+      const gx = Math.floor(it.pos.x / CELL), gz = Math.floor(it.pos.z / CELL);
+      const key = gx + ',' + gz;
+      let cell = grid.get(key);
+      if (!cell) { cell = { gx, gz, n: 0, sx: 0, sz: 0 }; grid.set(key, cell); }
+      cell.n++; cell.sx += it.pos.x; cell.sz += it.pos.z;
+    }
+    let best = null;
+    for (const c of grid.values()) if (!best || c.n > best.n) best = c;
+    if (!best) return null;
+    const x = best.sx / best.n, z = best.sz / best.n;
+    // radius grows with the cluster count, clamped 1.3 .. 2.4; height 0.35 .. 0.95
+    const r = clamp(1.15 + best.n * 0.075, 1.3, 2.4);
+    const h = clamp(0.3 + best.n * 0.032, 0.35, 0.95);
+    // mesh: a pile of dark boulders
+    const grp = new THREE.Group(); grp.position.set(x, 0, z);
+    const mat = this._mats.stoneDark;
+    const rocks = 7;
+    for (let k = 0; k < rocks; k++) {
+      const a = (k / rocks) * TAU + rand(-0.2, 0.2), rr = k === 0 ? 0 : rand(0.35, 0.85) * r;
+      const s = k === 0 ? h * 0.95 : rand(0.28, 0.52) * (0.7 + h);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), k % 2 ? mat : this._mats.stone);
+      rock.position.set(Math.cos(a) * rr, k === 0 ? h * 0.62 : rand(0.1, 0.38) * h + 0.12, Math.sin(a) * rr);
+      rock.scale.y = 0.72; rock.rotation.set(k, k * 1.7, k * 0.6);
+      grp.add(rock);
+    }
+    this.scene.add(grp);
+    const mound = { owner, x, z, r, h, group: grp, count: best.n };
+    this.rubble.push(mound);
+    this._rubbleOwners[owner] = mound;
+    this.effects.dust(new THREE.Vector3(x, 0.4, z), { count: 10, spread: r * 0.6, up: 1.1, size: 1.8, life: 1.0, alpha: 0.4, speed: 2.6 });
+    this.effects.shockwave({ x, z, r0: 0.4, r1: r + 0.6, dur: 0.45, color: 0xffc070, opacity: 0.7 });
+    this.emit('rubble_formed', { mound });
+    return mound;
+  }
+
+  rubbleAt(x, z, pad = 0) {
+    for (const m of this.rubble) if (Math.hypot(x - m.x, z - m.z) < m.r * 0.9 + pad) return m;
+    return null;
   }
 
   breakCrate(obj, dir = null) {
@@ -970,6 +1155,7 @@ export class Arena {
     const list = [];
     for (const p of this.pillars) if (!p.intact) list.push({ kind: 'stub', x: p.x, z: p.z, r: p.vaultR, h: p.vaultH, ref: p });
     for (const c of this.crates) if (c.alive) list.push({ kind: c.type, x: c.x, z: c.z, r: c.vaultR, h: c.vaultH, ref: c });
+    for (const m of this.rubble) list.push({ kind: 'rubble', x: m.x, z: m.z, r: m.r * 0.85, h: m.h, ref: m });
     return list;
   }
 
@@ -994,7 +1180,7 @@ export class Arena {
     for (const c of this.crates) { c.alive = true; c.mesh.visible = true; }
     for (const z of this.fireZones) {
       z.active = false; z.dur = 0;
-      if (z.slot) { z.slot.busy = false; z.slot.mesh.visible = false; z.slot.mat.opacity = 0; }
+      if (z.slot) { z.slot.busy = false; z.slot.mesh.visible = false; z.slot.mat.opacity = 0; if (z.slot.ring) { z.slot.ring.visible = false; z.slot.ringMat.opacity = 0; } }
       for (const s of z.sprites) { s.busy = false; s.sprite.visible = false; }
     }
     this.fireZones = [];
@@ -1006,6 +1192,21 @@ export class Arena {
     this.stoneDebris.reset(); this.woodDebris.reset(); this.goldDebris.reset();
     this.phase = 1; this.phaseK = 0;
     this.events = [];
+    // v3 CARD 02/05 reset: basin, chimneys, rubble
+    this.basinActive = false;
+    if (this.floorCap) this.floorCap.visible = true;
+    if (this._basin) this._basin.group.visible = false;
+    if (this.seal) { this.seal.position.y = 0.022; this.seal.scale.set(1, 1, 1); }
+    if (this.sealInner) { this.sealInner.position.y = 0.027; this.sealInner.scale.set(0.55, 0.55, 1); }
+    for (const c of this.chimneys) {
+      c.warnMesh.visible = false; c.warnMat.opacity = 0; c.glow.visible = false; c.glowMat.opacity = 0;
+      this.scene.remove(c.warnMesh); this.scene.remove(c.glow);
+    }
+    this.chimneys = [];
+    this.chimneyField.clear();
+    for (const m of this.rubble) this.scene.remove(m.group);
+    this.rubble = [];
+    this._settleCount = {}; this._rubbleOwners = {};
   }
 
   // ------------------------------------------------------------ frame update
@@ -1025,13 +1226,13 @@ export class Arena {
     if (pk > 0.001) {
       this.rimCool.color.copy(this._rimCoolBase).lerp(this._rimCoolPhase2, pk);
       this.rimCool.intensity = 0.85 + 1.05 * pk;
-      this.hemi.color.setHex(0x6f86ba).lerp(new THREE.Color(0xc98a6a), pk * 0.6);
+      this.hemi.color.setHex(0x6f86ba).lerp(this._colHemiP2, pk * 0.6);
     } else {
       this.rimCool.color.copy(this._rimCoolBase);
       this.rimCool.intensity = 0.85;
     }
     for (const w of this.windowGlows) {
-      w.mat.color.setHex(0x7f9fd8).lerp(new THREE.Color(0xff5a28), pk);
+      w.mat.color.copy(this._colWinCool).lerp(this._colWinP2, pk);
       w.mat.opacity = w.base + 0.25 * pk;
     }
 
@@ -1042,6 +1243,12 @@ export class Arena {
         p.crackMat.opacity = (0.82 + 0.18 * Math.sin(t * 5 + p.index)) * (0.45 + 0.55 * fadeK);
         p.glowMat.opacity = (0.42 + 0.14 * Math.sin(t * 4 + p.index * 1.7)) * (0.45 + 0.55 * fadeK);
       }
+    }
+
+    // ---- v3 CARD 02: basin glow + fire chimneys
+    if (this.basinActive) {
+      if (this._basin) this._basin.glowMat.opacity = 0.62 + 0.2 * Math.sin(t * 2.6);
+      this._updateChimneys(dt, t);
     }
 
     // ---- debris physics
@@ -1082,7 +1289,7 @@ export class Arena {
     // brazier point lights flicker
     for (let i = 0; i < this.brazierLights.length; i++) {
       const b = this.braziers[i], pl = this.brazierLights[i];
-      const alive = b.state === 'upright';
+      const alive = b.state === 'upright' && i < (this._brazierLightCap ?? 4);
       const target = alive ? 6.2 : 0;
       pl.intensity = damp(pl.intensity, target, 4, dt) * (0.86 + 0.1 * Math.sin(t * 12 + i * 2.1) + 0.06 * Math.sin(t * 27 + i));
       pl.position.x = b.x0; pl.position.z = b.z0;
@@ -1116,7 +1323,7 @@ export class Arena {
       }
       if (zone.dur <= 0) {
         zone.active = false;
-        if (zone.slot) { zone.slot.busy = false; zone.slot.mesh.visible = false; zone.slot.mat.opacity = 0; }
+        if (zone.slot) { zone.slot.busy = false; zone.slot.mesh.visible = false; zone.slot.mat.opacity = 0; if (zone.slot.ring) { zone.slot.ring.visible = false; zone.slot.ringMat.opacity = 0; } }
         for (const s of zone.sprites) { s.busy = false; s.sprite.visible = false; }
         this.effects.dust(new THREE.Vector3(zone.x, 0.25, zone.z), { count: 5, spread: zone.r * 0.5, up: 0.5, size: 1.1, life: 0.8, alpha: 0.22, color: 0x55504a });
         this.emit('fire_expired', { zone });
@@ -1154,7 +1361,7 @@ export class Arena {
     for (const r of this.godRays) {
       r.mesh.rotation.z = Math.sin(t * 0.17 * r.sway + r.ph) * 0.1 + (r.ph % 2 ? 0.05 : -0.05);
       r.mat.opacity = r.base * (0.78 + 0.22 * Math.sin(t * 0.5 + r.ph)) * (1 + pk * 0.35);
-      r.mat.color.setHex(0x9db9ee).lerp(new THREE.Color(0xff9a70), pk * 0.7);
+      r.mat.color.copy(this._colRayCool).lerp(this._colRayP2, pk * 0.7);
     }
     // ---- seal rotating rune rings
     if (this.seal) {
