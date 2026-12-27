@@ -471,8 +471,12 @@ window.__SOULS_DEBUG__ = {
   getProfile: () => game.profile,
   saveProfile: () => game.saveProfile(),
   playAudioState: async (state, seconds, sfx) => {
-    const mod = await import('../packages/choir-of-ash-audio.js');
+    const mod = await import(new URL('../packages/choir-of-ash-audio.js', import.meta.url).href);
     return mod.renderState(state, seconds || 8, sfx || []);
+  },
+  playAudioConfig: async () => {
+    const mod = await import(new URL('../packages/choir-of-ash-audio.js', import.meta.url).href);
+    return { mix: mod.MUSIC_MIX, bus: mod.BUS_BASE, send: mod.REVERB_SEND };
   },
   getState: () => game.getState(),
 };

@@ -500,7 +500,7 @@ def main():
         check('v3_audio_offline_zero_clipping', clip_total == 0, clip_total)
         check('v3_audio_offline_peak_le_minus1dbfs', worst_peak <= -1.0, round(worst_peak, 2))
         check('v3_audio_offline_rms_sane', all(-40 < r['rmsDb'] < -1 for r in audio_runs), round(worst_rms, 2))
-        mix_keys = page.evaluate("async () => { const m = await import('../packages/choir-of-ash-audio.js'); return { mix: m.MUSIC_MIX, bus: m.BUS_BASE, send: m.REVERB_SEND }; }")
+        mix_keys = page.evaluate("async () => await window.__SOULS_DEBUG__.playAudioConfig()")
         report['audio']['config'] = mix_keys
         check('v3_audio_mix_table_states', all(k in mix_keys['mix'] for k in ['title', 'intro', 'p1', 'p2', 'last_stand', 'low_hp', 'ending_a', 'ending_b', 'defeat']) and mix_keys['mix']['p1']['bpm'] == 72 and mix_keys['mix']['p2']['bpm'] == 84, sorted(mix_keys['mix'].keys()))
         check('v3_audio_bus_capsule_values', mix_keys['bus'] == {'amb': 0.5, 'music': 0.55, 'sfx': 0.8, 'ui': 0.5}, mix_keys['bus'])
