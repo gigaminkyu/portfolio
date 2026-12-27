@@ -177,18 +177,24 @@ export class Arena {
     this._colWinCool = new THREE.Color(0x7f9fd8);
     this._colRayCool = new THREE.Color(0x9db9ee);
 
+    // v3.1 PBR skins (MeshStandardMaterial + PMREM environment): stone carries the procedural masonry normal
+    // map, gold/iron carry hammered-metal normal + roughness maps and mirror the hall's light box.
+    const T = tex;
+    const sm = (ns) => (T.stoneN ? { normalMap: T.stoneN, normalScale: new THREE.Vector2(ns, ns), roughnessMap: T.stoneR } : {});
+    const mm = (ns) => (T.metalN ? { normalMap: T.metalN, normalScale: new THREE.Vector2(ns, ns), roughnessMap: T.metalR } : {});
+    this._sm = sm; this._mm = mm;
     this._mats = {
-      stone: new THREE.MeshPhongMaterial({ color: 0x56607a, specular: 0x8a9ab8, shininess: 24 }),
-      stoneDark: new THREE.MeshPhongMaterial({ color: 0x394052, specular: 0x5d6a84, shininess: 16 }),
-      stoneDarker: new THREE.MeshPhongMaterial({ color: 0x262b38, specular: 0x404a5e, shininess: 10 }),
-      stoneLight: new THREE.MeshPhongMaterial({ color: 0x7a86a2, specular: 0xb0bee0, shininess: 40 }),
-      gold: new THREE.MeshPhongMaterial({ color: 0xc49a4a, emissive: 0x4a3408, specular: 0xffe4a0, shininess: 50 }),
-      iron: new THREE.MeshPhongMaterial({ color: 0x1f2229, specular: 0x4c5464, shininess: 20 }),
-      ironLight: new THREE.MeshPhongMaterial({ color: 0x4a505c, specular: 0x9aa6bc, shininess: 34 }),
+      stone: new THREE.MeshStandardMaterial({ color: 0x56617c, roughness: 0.78, metalness: 0.08, envMapIntensity: 0.34, ...sm(0.85) }),
+      stoneDark: new THREE.MeshStandardMaterial({ color: 0x384055, roughness: 0.88, metalness: 0.06, envMapIntensity: 0.28, ...sm(0.9) }),
+      stoneDarker: new THREE.MeshStandardMaterial({ color: 0x252a37, roughness: 0.94, metalness: 0.05, envMapIntensity: 0.22, ...sm(0.9) }),
+      stoneLight: new THREE.MeshStandardMaterial({ color: 0x7f8ca8, roughness: 0.6, metalness: 0.1, envMapIntensity: 0.48, ...sm(0.7) }),
+      gold: new THREE.MeshStandardMaterial({ color: 0xd2a44e, roughness: 0.2, metalness: 1.0, emissive: 0x4a3408, envMapIntensity: 1.3, ...mm(0.35) }),
+      iron: new THREE.MeshStandardMaterial({ color: 0x2b2f3a, roughness: 0.46, metalness: 0.9, envMapIntensity: 0.85, ...this._mm(0.5) }),
+      ironLight: new THREE.MeshStandardMaterial({ color: 0x58627a, roughness: 0.32, metalness: 0.94, envMapIntensity: 1.05, ...mm(0.45) }),
       coal: new THREE.MeshBasicMaterial({ color: 0xff6a22 }),
       coalHot: new THREE.MeshBasicMaterial({ color: 0xffb44a }),
-      wood: new THREE.MeshLambertMaterial({ map: tex.wood }),
-      barrel: new THREE.MeshLambertMaterial({ map: tex.barrel }),
+      wood: new THREE.MeshStandardMaterial({ map: tex.wood, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.35 }),
+      barrel: new THREE.MeshStandardMaterial({ map: tex.barrel, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.35 }),
     };
 
     this._buildStatic();
@@ -208,15 +214,21 @@ export class Arena {
   // ------------------------------------------------------------ static scenery
   _buildStatic() {
     const g = this.group;
-    // main floor — wet stone: phong specular catches the moon & brazier light
+    // main floor — wet relief stone: Standard PBR with albedo-derived normal / roughness / AO (v3.1)
     // v3 CARD 02: built as a ring with a separate centre cap so the 4.6 m basin can fall away at 50%
-    const floorMat = new THREE.MeshPhongMaterial({ map: this.tex.floor, specular: 0x162132, shininess: 150, color: 0xbfc6d6 });
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: this.tex.floor, color: 0xbfc6d6, roughness: 1.0, metalness: 0.04, envMapIntensity: 0.55,
+      ...(this.tex.floorN ? { normalMap: this.tex.floorN, roughnessMap: this.tex.floorR, aoMap: this.tex.floorAO, aoMapIntensity: 0.9 } : {}),
+    });
+    if (floorMat.normalMap) floorMat.normalScale = new THREE.Vector2(1.25, 1.25);
     this._floorMat = floorMat;   // v3: optional art slot (assets/art/stone-relief-albedo) swapped in from main.js when present
     const floor = new THREE.Mesh(new THREE.RingGeometry(6.2, 18.8, 72), floorMat);
-    floor.rotation.x = -Math.PI / 2;
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+    if (!floor.geometry.attributes.uv1 && floor.geometry.attributes.uv) floor.geometry.setAttribute('uv1', floor.geometry.attributes.uv);
     g.add(floor);
     const cap = new THREE.Mesh(new THREE.CircleGeometry(6.2, 72), floorMat);
-    cap.rotation.x = -Math.PI / 2; cap.position.y = 0.004;
+    cap.rotation.x = -Math.PI / 2; cap.position.y = 0.004; cap.receiveShadow = true;
+    if (!cap.geometry.attributes.uv1 && cap.geometry.attributes.uv) cap.geometry.setAttribute('uv1', cap.geometry.attributes.uv);
     g.add(cap);
     this.floorCap = cap;
     // outer curb ring
@@ -242,7 +254,7 @@ export class Arena {
     // walls: broken ring of gothic masonry segments (some gaps show the moon)
     const wallTex = this.tex.wall;
     wallTex.repeat.set(1, 1);
-    const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.2, ...(this.tex.stoneN ? { normalMap: this.tex.stoneN, normalScale: new THREE.Vector2(0.8, 0.8) } : {}) });
     const gaps = new Set([3, 10, 16]);
     const SEG = 20;
     this.wallSegments = [];
@@ -368,11 +380,12 @@ export class Arena {
     // floating embers + ash (v2 ambience): rising warm sparks + cold drifting ash flakes
     this._buildAmbientParticles();
 
-    // god-ray light shafts slanting through the broken roof (v2)
+    // god-ray light shafts slanting through the broken roof (v2) + v3.1 high-tier extra cross shafts
     this.godRays = [];
     const rayDefs = [
       [-6.5, -3.5, 4.6, 16, 0.2], [5.8, -5.2, 3.8, 15, 0.17], [1.2, 4.5, 4.2, 16, 0.14],
       [-8.4, 4.2, 3.2, 14, 0.12], [8.8, 2.8, 3.4, 15, 0.16], [0.6, -8.0, 5.0, 17, 0.19],
+      [-2.6, -6.2, 3.0, 17, 0.16], [4.4, 1.2, 2.6, 16, 0.13], [-4.2, -0.6, 2.8, 15, 0.12],
     ];
     for (let i = 0; i < rayDefs.length; i++) {
       const [x, z, w, h, op] = rayDefs[i];
@@ -387,6 +400,7 @@ export class Arena {
       m.rotation.x = 0.3;                           // lean the shaft
       m.rotation.z = (i % 2 ? 1 : -1) * 0.16;
       m.renderOrder = 2;
+      if (i >= 6) m.userData.extraRay = true;       // v3.1 cross shafts (skipped on LOW)
       this.scene.add(m);
       this.godRays.push({ mesh: m, mat, base: op, ph: i * 1.3, w, sway: 0.7 + (i % 3) * 0.25 });
     }
@@ -412,6 +426,9 @@ export class Arena {
     };
     this.emberPts = mk(78, 0xff9a48, 0.2, 0.85, 1, 7.5);
     this.ashPts = mk(64, 0x8f96a8, 0.13, 0.5, 0.35, 8.5);
+    // v3.1 ash fall: a second, larger cold-ash volume drifting DOWN through the god rays
+    this.ashFall = mk(72, 0xbfc4d4, 0.17, 0.46, -0.5, 9.5);
+    for (const o of this.ashFall.data) { o.vy = -Math.abs(o.vy) * 0.6; }
   }
 
   // ------------------------------------------------------------ pillars (fluted gothic columns)
@@ -448,10 +465,16 @@ export class Arena {
         leaf.position.set(Math.cos(ka) * 0.88, 0.42, Math.sin(ka) * 0.88);
         leaf.rotation.set(Math.sin(ka) * 1.1, 0, -Math.cos(ka) * 1.1); leaf.scale.set(0.8, 0.7, 1.5); group.add(leaf);
       }
-      // fluted shaft
-      const shaftMat = new THREE.MeshPhongMaterial({ map: this.tex.pillar, specular: 0x8ea0c4, shininess: 30 });
+      // fluted shaft — PBR: albedo-derived normal / roughness / AO so the carving catches raking light
+      const shaftMat = new THREE.MeshStandardMaterial({
+        map: this.tex.pillar, color: 0xd6dae6, roughness: 1.0, metalness: 0.07, envMapIntensity: 0.38,
+        ...(this.tex.pillarN ? { normalMap: this.tex.pillarN, roughnessMap: this.tex.pillarR, aoMap: this.tex.pillarAO, aoMapIntensity: 0.95 } : {}),
+      });
+      if (shaftMat.normalMap) shaftMat.normalScale = new THREE.Vector2(1.5, 1.5);
       const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+      if (!shaftGeo.attributes.uv1 && shaftGeo.attributes.uv) shaftGeo.setAttribute('uv1', shaftGeo.attributes.uv);
       shaft.position.y = 0.72 + 2.21; group.add(shaft);
+      shaft.castShadow = true; shaft.receiveShadow = true;
       // gold inlay bands
       for (const [by, br] of [[1.42, 0.705], [4.42, 0.6]]) {
         const band = new THREE.Mesh(new THREE.TorusGeometry(br, 0.05, 6, 26), pm.gold);
@@ -506,6 +529,8 @@ export class Arena {
       const vein = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.03, 4, 16), this._mats.gold);
       vein.rotation.x = Math.PI / 2; vein.position.y = 0.9; stub.add(vein);
 
+      // v3.1 PBR: the whole column (plinth, shaft, capital, gold trim) is a shadow caster on the HIGH tier
+      group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       this.pillars.push({
         index: i, x, z, hp: 2, maxHp: 2, intact: true, oath: OATH_NAMES[i],
         group, crackShell, crackMat, glow, glowMat, stub,
@@ -567,7 +592,7 @@ export class Arena {
         }
       }
       // bowl
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.3, 0.36, 12, 1, true), new THREE.MeshPhongMaterial({ color: 0x1f2229, side: THREE.DoubleSide, specular: 0x5a6478, shininess: 22 }));
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.3, 0.36, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0x262a33, side: THREE.DoubleSide, roughness: 0.42, metalness: 0.9, envMapIntensity: 0.9, ...this._mm(0.5) }));
       bowl.position.y = 1.0; inner.add(bowl);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.05, 6, 20), ironL);
       rim.rotation.x = Math.PI / 2; rim.position.y = 1.18; inner.add(rim);
@@ -640,8 +665,8 @@ export class Arena {
   // ------------------------------------------------------------ debris
   _buildDebris() {
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.stoneDebris = new DebrisPool(this.scene, boxGeo, new THREE.MeshLambertMaterial({ color: 0x5d6577 }), 420, { gravity: 26, restitution: 0.32 });
-    this.woodDebris = new DebrisPool(this.scene, boxGeo, new THREE.MeshLambertMaterial({ color: 0x5b3d25 }), 220, { gravity: 22, restitution: 0.28 });
+    this.stoneDebris = new DebrisPool(this.scene, boxGeo, new THREE.MeshStandardMaterial({ color: 0x56607a, roughness: 0.8, metalness: 0.05, envMapIntensity: 0.3, ...this._sm(0.7) }), 420, { gravity: 26, restitution: 0.32 });
+    this.woodDebris = new DebrisPool(this.scene, boxGeo, new THREE.MeshStandardMaterial({ color: 0x5b3d25, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.3 }), 220, { gravity: 22, restitution: 0.28 });
     this.goldDebris = new DebrisPool(this.scene, new THREE.OctahedronGeometry(0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffc970 }), 80, { gravity: 24, restitution: 0.42 });
   }
 
@@ -710,6 +735,11 @@ export class Arena {
     this.scene.add(hemi);
     const moon = new THREE.DirectionalLight(0xa9c2ee, 1.6);
     moon.position.set(-14, 26, -12);
+    // v3.1: PCF soft shadow key light (enabled on the HIGH tier by pbr.applyRenderTier; off otherwise)
+    moon.castShadow = false;
+    moon.shadow.mapSize.set(1024, 1024);
+    moon.shadow.camera.left = -17; moon.shadow.camera.right = 17; moon.shadow.camera.top = 17; moon.shadow.camera.bottom = -17;
+    moon.shadow.camera.near = 2; moon.shadow.camera.far = 70; moon.shadow.bias = -0.0009; moon.shadow.normalBias = 0.035;
     this.scene.add(moon);
     // cool back rim — pulls the gothic silhouettes out of the dark
     const rimCool = new THREE.DirectionalLight(0x9cc0ff, 0.85);
@@ -732,15 +762,27 @@ export class Arena {
     this.scene.add(this.fireLight);
     this.fireLightTarget = new THREE.Vector3(0, 1.8, 0);
     this.fireLightIntensity = 8;
+    // v3.1: warm rim light that hugs the Warden's back (placed per-frame in Game._poseBoss)
+    this.bossRim = new THREE.PointLight(0xffa25a, 0, 10, 1.7);
+    this.bossRim.position.set(0, 5, 0);
+    this.scene.add(this.bossRim);
     this.hemi = hemi; this.moonLight = moon; this.rimLight = rim; this.rimCool = rimCool;
     this._rimCoolBase = new THREE.Color(0x9cc0ff);
     this._rimCoolPhase2 = new THREE.Color(0xff6a35);
   }
 
-  /** v3 art slot: use an albedo texture (e.g. assets/art/stone-relief-albedo-512.webp) for the arena floor; the procedural canvas texture stays as fallback. */
-  setFloorTexture(tex) {
+  /** v3 art slot: use an albedo texture (e.g. assets/art/stone-relief-albedo-512.webp) for the arena floor; the procedural canvas texture stays as fallback.
+   *  v3.1: when the art slot loads, its luminance-derived normal / roughness / AO maps (maps = { normalMap, roughnessMap, aoMap }) are swapped in too. */
+  setFloorTexture(tex, maps = null) {
     if (!tex || !this._floorMat) return false;
-    this._floorMat.map = tex; this._floorMat.color.setHex(0xd8d2c8); this._floorMat.needsUpdate = true;
+    this._floorMat.map = tex; this._floorMat.color.setHex(0xd8d2c8);
+    if (maps) {
+      if (maps.normalMap) { this._floorMat.normalMap = maps.normalMap; this._floorMat.normalScale.set(1.35, 1.35); }
+      if (maps.roughnessMap) this._floorMat.roughnessMap = maps.roughnessMap;
+      if (maps.aoMap) { this._floorMat.aoMap = maps.aoMap; this._floorMat.aoMapIntensity = 0.95; }
+      this._floorPbrDerived = true;
+    }
+    this._floorMat.needsUpdate = true;
     return true;
   }
 
@@ -751,10 +793,25 @@ export class Arena {
     this.quality = q;
     const k = q === 'high' ? 1 : (q === 'mid' ? 0.6 : 0.25);
     const setPts = (cfg) => { if (cfg && cfg.pts && cfg.pts.geometry) cfg.pts.geometry.setDrawRange(0, Math.max(1, Math.floor(cfg.count * k))); };
-    setPts(this.emberPts); setPts(this.ashPts);
+    setPts(this.emberPts); setPts(this.ashPts); if (this.ashFall) setPts(this.ashFall);
     if (this.motes) this.motes.geometry.setDrawRange(0, Math.max(1, Math.floor(150 * k)));
     this._brazierLightCap = q === 'high' ? 4 : (q === 'mid' ? 2 : 0);
+    if (this.setAtmosphereTier) this.setAtmosphereTier(q);
     return this.quality;
+  }
+
+  /** v3.1 atmosphere tier: volumetric god-ray density, drifting ash volume, far-wall haze. */
+  setAtmosphereTier(q) {
+    this._atmoQ = q;
+    const rayK = q === 'high' ? 1.35 : (q === 'mid' ? 1.0 : 0.8);
+    for (const r of this.godRays || []) {
+      const isExtra = r.mesh.userData.extraRay === true;
+      r.mesh.visible = !isExtra || q !== 'low';
+      r.mat.opacity = r.base * rayK * (isExtra ? 0.85 : 1.0);
+    }
+    if (this.ashPts && this.ashPts.pts) this.ashPts.pts.material.opacity = q === 'high' ? 0.62 : (q === 'mid' ? 0.5 : 0.42);
+    if (this.motes) this.motes.material.opacity = q === 'high' ? 0.62 : 0.5;
+    this._atmoRayK = rayK;
   }
 
   /** v3: floor height (Phase 3 basin). 0 until the collapse. */
@@ -833,7 +890,7 @@ export class Arena {
   // ------------------------------------------------------------ v3 CARD 02: the floor gives way
   _buildBasin() {
     const grp = new THREE.Group(); grp.visible = false; this.scene.add(grp);
-    const darkMat = new THREE.MeshPhongMaterial({ color: 0x24201c, specular: 0x3a2a1a, shininess: 12 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x24201c, roughness: 0.82, metalness: 0.08, envMapIntensity: 0.25, ...this._sm(0.8) });
     // basin floor at y = -1.2
     const bottom = new THREE.Mesh(new THREE.CircleGeometry(4.72, 56), darkMat);
     bottom.rotation.x = -Math.PI / 2; bottom.position.y = -1.2; grp.add(bottom);
@@ -851,7 +908,7 @@ export class Arena {
       pos.setZ(i, h);
     }
     slopeGeo.computeVertexNormals();
-    const slope = new THREE.Mesh(slopeGeo, new THREE.MeshPhongMaterial({ color: 0x3a3530, specular: 0x5a4630, shininess: 18, side: THREE.DoubleSide }));
+    const slope = new THREE.Mesh(slopeGeo, new THREE.MeshStandardMaterial({ color: 0x3a3530, roughness: 0.85, metalness: 0.06, side: THREE.DoubleSide, envMapIntensity: 0.25, ...this._sm(0.85) }));
     slope.rotation.x = -Math.PI / 2; grp.add(slope);
     // broken rim ring
     const rim = new THREE.Mesh(new THREE.RingGeometry(6.2, 6.55, 56), this._mats.stoneDarker);
@@ -1367,8 +1424,9 @@ export class Arena {
     this._updateAmbient(dt, t);
     // ---- god rays sway
     for (const r of this.godRays) {
+      if (!r.mesh.visible) continue;
       r.mesh.rotation.z = Math.sin(t * 0.17 * r.sway + r.ph) * 0.1 + (r.ph % 2 ? 0.05 : -0.05);
-      r.mat.opacity = r.base * (0.78 + 0.22 * Math.sin(t * 0.5 + r.ph)) * (1 + pk * 0.35);
+      r.mat.opacity = r.base * (this._atmoRayK || 1) * (r.mesh.userData.extraRay ? 0.85 : 1) * (0.78 + 0.22 * Math.sin(t * 0.5 + r.ph)) * (1 + pk * 0.35);
       r.mat.color.copy(this._colRayCool).lerp(this._colRayP2, pk * 0.7);
     }
     // ---- seal rotating rune rings
@@ -1383,7 +1441,7 @@ export class Arena {
   }
 
   _updateAmbient(dt, t) {
-    const upd = (cfg, lift, wobble) => {
+    const upd = (cfg, lift, wobble, fall = false) => {
       if (!cfg) return;
       const { data, arr, count, maxY } = cfg;
       for (let i = 0; i < count; i++) {
@@ -1391,13 +1449,21 @@ export class Arena {
         p.y += p.vy * dt * (0.8 + 0.3 * Math.sin(t * 1.7 + p.ph));
         p.x += (p.vx + Math.sin(t * p.sp + p.ph) * wobble) * dt;
         p.z += (p.vz + Math.cos(t * p.sp * 0.8 + p.ph) * wobble) * dt;
-        if (p.y > maxY) { p.y = 0.15; const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 15.2; p.x = Math.cos(a) * r; p.z = Math.sin(a) * r; }
+        if (p.y > maxY) {
+          p.y = 0.15; const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 15.2; p.x = Math.cos(a) * r; p.z = Math.sin(a) * r;
+        } else if (p.y < 0.08) {
+          // v3.1 ash fall: sink to the flagstones, then respawn high inside the shaft light
+          p.y = fall ? maxY : 0.15; const a = rand(0, TAU), r = Math.sqrt(Math.random()) * 15.2; p.x = Math.cos(a) * r; p.z = Math.sin(a) * r;
+        }
         arr[i * 3] = p.x; arr[i * 3 + 1] = p.y; arr[i * 3 + 2] = p.z;
       }
       cfg.pts.geometry.attributes.position.needsUpdate = true;
+      if (cfg.noOpacity) return;
       cfg.pts.material.opacity = lift + 0.1 * Math.sin(t * 1.1);
     };
     upd(this.emberPts, 0.78 + this.phaseK * 0.2, 0.25);
     upd(this.ashPts, 0.42, 0.5);
+    this.ashFall.noOpacity = true;      // its opacity is owned by setAtmosphereTier
+    upd(this.ashFall, 0.46, 0.35, true);
   }
 }

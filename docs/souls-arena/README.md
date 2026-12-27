@@ -27,10 +27,10 @@ v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화
 | **Q** 강습 돌진 (Lance Dash, 36 · EMBER 35 · 무적) | `Q` | **LANCE** 버튼 |
 | E→Q / Q→K 체인 보너스 | `CHAIN ×1.35` | 동일 |
 | 강공 단독 (38, 기둥 1방 파괴) | `K` / 우클릭 | **HEAVY** |
-| 패링 (0.03–0.20s 판정) | `F` / `L` | **PARRY** |
+| 패링 (0.03–0.20s 판정) | `F` / `L` / **MMB** | **PARRY** |
 | 에스트 플라스크 ×3 (+45) | `R` | **ESTUS** |
 | 락온 토글 | `Tab` (기본 ON) | **LOCK** (기본 ON) |
-| 카메라 자유 회전 | 캔버스 클릭 → 포인터 락 + 마우스 | — (락온 카메라) |
+| 카메라 자유 회전 | 캔버스 클릭 → 포인터 락 + 마우스 / **락 없으면 RMB 드래그** | **열린 화면(캔버스) 드래그** (v3.1) |
 | 음소거 / 일시정지 / 도움말 | `M` / `P` / `H` | — |
 
 체간(자세) 게이지: 보스 체간 100. 패링 성공 시 +50, 강타·낙하 공격으로 누적. 가득 차면 **체간 붕괴 2.6초** — 받는 대미지 1.5배, 이때 `J`가 **RIPOSTE**로 이어진다.
@@ -276,3 +276,38 @@ Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL. `pause()` →
 ### v3 검증
 `python3 tools/verify.py` (로컬 / `--docs` / `--live`) — **188 단언**: Phase 1~3 전 기능 + 데스크톱·모바일(390×844) + 콘솔/페이지/요청 에러 0 + WebGL 컨텍스트 + `[가-힣]` 0 + 금지어 0 + 오디오 24회 오프라인 렌더. 증빙: `reports/evidence-2026-12-28/souls-v3-*.png`, `souls-arena-v3-verify-*.json`.
 
+
+## v3.1 — 검은사막급 모션·조작 개편 + Wukong식 PBR 패스 + Practice Beats (2026-12-28)
+
+사용자가 v3.0을 직접 플레이한 뒤 남긴 두 가지 평("좀 더 부드럽게 움직이고 사람처럼 — 검은사막 보면", "조작도 모바일 최적화인 게 좀 꼴받긴 하네")과 "검은신화 오공처럼 현실감 넘치게", "튜토리얼도 만들면 좋고"를 그대로 반영한 개편.
+
+### ① 절차적 모션 — 스프링 관절 연쇄 + 이동 관성
+- **포즈 블렌딩(하드 스냅 0)**: `rigs.js`를 `pelvis → spine → chest → head`, `armR → elbowR → handR(검)`, `armL → elbowL`, `legL/R → kneeL/R` 계층으로 재구성. `game.js`의 `_spring()`(반음함수 오일러 감쇠 스프링)으로 관절마다 다른 고유진동(골반 30 → 척추 24 → 어깨 20 → 팔꿈치 16 → 손목 12)을 주어 **골반 → 척추 비틀림 → 어깨 → 팔꿈치 → 손목** 순서로 위상차가 생긴다(예비동작 → 폭발 → 여운).
+- **이동 물리**: 입력 중 λ18(빠른 가속) / 놓으면 λ9.5(미끄러지듯 감속), 좌우 이동·선회 시 `gait·turnRate·lateral` 기반 **몸통 뱅킹(body roll)** + 카메라 미세 기울기, 정지 시 `settleT`로 무게가 무릎에 안착.
+- **보행 사이클(`gait` 0..1 블렌딩)**: 위아래 2회 바운스 + 골반 틸트 + 무릎 접힘 아크(`max(0,-sin(φ+0.55))`) + 반대팔 스윙(상관 −0.94) + 척추 역회전 + 전경 자세.
+- **대기**: 호흡(가슴·어깨·머리), 좌우 체중 이동, 검 손목 흔들림, 망토/장식(plume) 지연.
+- **보스(THE PILLAR WARDEN)**: 어깨 들썩임(`spine.position.y`), 예비동작 웅크림, 척추 감김→채찍, 대검 끌림(휘두른 뒤 0.6s간 블레이드가 남아 있다가 느리게 복귀), 스프링 ζ 0.62~0.66의 언더슈트 여운.
+- **카메라**: 위치(ω10.5, ζ0.9)·시선(ω13)·FOV(ω9) 모두 스프링. 달리면 FOV +1.6, 구르기/돌진 시 −1.4, 뱅킹 시 `camRollK` 미세 기울기. `phase_shift`의 FOV 48·후퇴는 그대로(0.85s 시점 ≤50.5).
+
+### ② PBR 실사 패스 (HIGH 우선 · MID 절충 · LOW 안전 폴백)
+- `textures.js`: `deriveSurfaceMaps()` — 알베도에서 **노멀(소벨)·러프니스·AO** 맵을 절차 생성. 바닥은 아트 슬롯(`stone-relief-albedo.webp`)에서 파생, 기둥·금속·석재는 디테일 맵.
+- `rigs.js`/`arena.js`: Phong/Lambert → **MeshStandardMaterial**(금속 metalness 0.92~1.0, 석재 0.06~0.32, roughness 0.2~0.94, envMapIntensity로 톤 조절).
+- `pbr.js`: 코드로 만든 라이트박스(달빛 샤프트·화로 앰버·창문 쿨 카드·바닥 반사)를 `PMREMGenerator.fromScene()` → `scene.environment`(IBL). **HIGH**: `PCFSoftShadowMap` 1024(달빛 키 라이트, ±17 ortho, normalBias 0.035) + UnrealBloom. **MID**: IBL+맵, 그림자 패스 없음. **LOW**: env 없음·그림자 없음(모바일 기본).
+- `ACESFilmicToneMapping`(노출 HIGH 1.0 / MID 1.03 / LOW 1.1) + `FogExp2`(0.0165 / 0.0175 / 0.011).
+- 빛줄기(god rays) 6 → 9(추가 3줄은 HIGH·MID만), 낙하하는 **재 입자(ashFall 72)**, 보스 뒤 **웜 림라이트(`arena.bossRim`)** — 카메라 반대편에 붙어 실루엣을 하늘에서 떼어 낸다.
+
+### ③ PC / 모바일 완전 분리 조작
+- 판별: `isTouchDevice()` = coarse 포인터이거나(fine & !coarse면 절대 PC) `?touch`/`?notouch` 오버라이드. PC에서는 `#touchUI`가 `display:none`.
+- **PC**: `LMB` = Light, `RMB` = Heavy(포인터 락 중) — 락이 없으면 **RMB 드래그 = 자유 카메라 회전**(8px 미만 짧은 클릭은 Heavy), `MMB` = Parry. 기존 키보드 `J/K/F/Space/Shift/E/Q/R/Tab` 완전 병행.
+- **모바일 — 플로팅 조이스틱**: 좌하단 `#joyZone`(48vw×56vh) 안 아무 곳이나 터치하면 **그 지점이 스틱 중심**(`joyPlace`, 존 좌표 변환)으로 순간 이동, 데드존 0.12·반경 56px 아날로그 곡선, `pointerId` 추적(둘째 손가락이 스틱을 빼앗지 않음), 놓으면 제자리로.
+- **모바일 — 엄지 부채꼴(ergonomic arc)**: 우측 하단 중심 부채꼴 배치 — `LIGHT` 84px, `ROLL/HEAVY/PARRY` 66~70px, 스킬 3종(CINDER/LANCE/ESTUS) 54~56px 2열, `LOCK` 50px. 버튼 간 최소 간격 ≥10px(실측), 원형 배치라 십자 그리드의 겹침 없음. `touch-action:none`, `user-select:none`, `pointerdown` 미세 스케일 + 진동(6ms), `safe-area-inset` 반영, `Pause`는 HUD와 분리(우상단 44px).
+- **모바일 카메라**: 캔버스(열린 플레이 영역) 터치 드래그로 회전(`camYaw/camPitch`, 락온 해제). 버튼 터치는 `stopPropagation`으로 카메라를 절대 건드리지 않음.
+
+### ④ Practice Beats — 4박자 다이제틱 튜토리얼
+- 첫 방문(인트로 종료 직후, `profile.seenTutorial` 저장 → 2회차 자동 생략 · `?tutorial=1` 강제 · `?tutorial=0` 끄기 · 타이틀 `TRAINING` 버튼).
+- `MOVE → ROLL → STRIKE → PARRY` 4칩. 입력을 막지 않고(어떤 버튼이든 즉시 동작) PC는 키캡(`WASD/SPACE/J/F`), 모바일은 **누를 버튼에 금빛 펄스**(`.tut-target`). `SKIP`은 언제나 한 번에.
+- PARRY 박자는 보스가 1.15s 느린 예비동작 스윕을 날림(8 대미지·환경 파괴 없음·패링 가능) — 성공 시 0.3s 슬로모(0.4×) 보상. 실패하면 다시 걸어온다.
+- 타이틀 상단 문구 `ONE ROOM · SIX OATHS · ZERO ASSETS` → **`ONE ROOM · SIX OATHS · BROKEN HALL`**.
+
+### v3.1 검증
+`python3 tools/verify.py` (로컬 / `--docs` / `--live`) — **255 단언(v3.0 188 + v3.1 67)**: 모션(가속·감속 글라이드, 바운스·무릎·반대팔 상관, idle 호흡, 뱅킹 부호, 프레임당 최대 각변화 ≤0.4rad, 어깨→팔꿈치→손목 시작 프레임 순서, 예비동작·여운·오버슈트), 보스(들썩임·웅크림·척추 채찍·대검 끌림), 카메라 FOV 스프링, PBR(env·그림자·tone mapping·FogExp2·파생 맵·godrays 9·ashFall 72·림라이트), PC(터치 UI 숨김·LMB/RMB/MMB·키보드 병행·RMB 드래그), 모바일(플로팅 스틱 좌표·멀티터치·데드존·버튼 크기/간격/겹침 0·`touch-action`·캔버스 드래그·버튼 터치 무회전·Practice Beats 4박자 E2E·SKIP), 압축 PNG 증빙 4장.

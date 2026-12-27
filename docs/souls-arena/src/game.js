@@ -185,7 +185,26 @@ export class Game {
       attackMult: 1, dashDir: { x: 0, z: -1 }, dashDist: 0,
       chainFrom: null, chainT: 0, ripStep: null, ghostN: 0,
       lastParryT: -9, parryWindow: 0.20, parrySpam: false, lastAttackT: -9,
+      // v3.1 motion physics: gait blend (0 idle … 1 sprint), stride phase, banking roll, settle timer
+      gait: 0, gaitPhase: 0, bank: 0, turnRate: 0, settleT: 0, prevGait: 0, sprintT: 0,
     };
+    // v3.1 pose-blending chains: each joint is a damped spring; omegas fall along the chain
+    // (hips → spine → shoulder → elbow → wrist) so every swing whips with real follow-through.
+    this.pPose = this._newPoseState(['bodyX', 'bodyY', 'bodyTwist', 'bodyRoll', 'spineX', 'spineY', 'spineZ', 'chestY', 'chestX', 'headX', 'headY',
+      'armRx', 'armRy', 'armRz', 'elbowRx', 'elbowRz', 'handRx', 'armLx', 'armLy', 'armLz', 'elbowLx', 'elbowLz',
+      'legLx', 'legLz', 'legRx', 'legRz', 'kneeLx', 'kneeRx']);
+    this.bPose = this._newPoseState(['bodyX', 'bodyY', 'bodyTwist', 'bodyRoll', 'spineX', 'spineY', 'spineZ', 'spineYpos', 'headX', 'headY',
+      'armRx', 'armRy', 'armRz', 'elbowRx', 'armLx', 'armLy', 'armLz', 'elbowLx', 'legLx', 'legRx', 'kneeLx', 'kneeRx']);
+    // v3.1 camera springs (position / look / fov / roll tilt)
+    this.camVel = new THREE.Vector3();
+    this.camLookVel = new THREE.Vector3();
+    this.camFov = 55; this.camFovVel = 0;
+    this.camRollK = 0; this.camRollVel = 0;
+    // v3.1 practice beats (tutorial)
+    this.tutorial = { active: false, step: 0, t: 0, stepT: 0, moveDist: 0, lastX: 0, lastZ: 0, baseRoll: 0, baseLight: 0,
+      parryDone: false, doneT: 0, finished: false, retryT: 0, targetName: '', reason: '' };
+    this.pendingTutorial = false;
+    this._tutEls = null;
     this.boss = {
       pos: new THREE.Vector3(0, 0, -4.6), yaw: 0,
       hp: BOSS_MAX_HP, maxHp: BOSS_MAX_HP, phase: 1,
@@ -215,6 +234,33 @@ export class Game {
       thrustCount: 0, sunderCount: 0, rollSlashCount: 0, riposteCount: 0,
       cinderCount: 0, lanceCount: 0, chainCount: 0, vaultCleaveCount: 0, lanceGhostCount: 0,
     };
+  }
+
+  // ================================================================ v3.1 pose blending (springs)
+  _newPoseState(keys) {
+    const s = {};
+    for (const k of keys) s[k] = { v: 0, vel: 0, init: false };
+    return s;
+  }
+
+  /** Critically-ish damped spring: semi-implicit Euler. zeta < 1 gives the follow-through overshoot. */
+  _spring(s, target, omega, zeta, dt) {
+    if (!s.init) { s.v = target; s.vel = 0; s.init = true; return s.v; }
+    const h = Math.min(dt, 1 / 30);
+    const a = (target - s.v) * omega * omega - s.vel * 2 * zeta * omega;
+    s.vel += a * h;
+    s.v += s.vel * h;
+    return s.v;
+  }
+
+  _resetPoseState(st) { for (const k in st) { st[k].init = false; st[k].v = 0; st[k].vel = 0; } }
+
+  /** Scalar damped spring: returns [value, velocity]. Used by the camera (pos / look / fov / tilt). */
+  _spring2(v, vel, target, omega, zeta, dt) {
+    const h = Math.min(dt, 1 / 30);
+    const a = (target - v) * omega * omega - vel * 2 * zeta * omega;
+    vel += a * h; v += vel * h;
+    return [v, vel];
   }
 
   // ================================================================ warnings
@@ -312,13 +358,13 @@ export class Game {
 
   // ================================================================ v3 profile / vow / oaths
   loadProfile() {
-    const def = { bestTime: 0, clears: 0, endings: 0, seenIntro: false, quality: '', volume: { master: 1, music: 1, sfx: 1 }, muted: false, inscriptions: [], telemetry: { deaths: 0, oathOrder: [], endings: [] } };
+    const def = { bestTime: 0, clears: 0, endings: 0, seenIntro: false, seenTutorial: false, quality: '', volume: { master: 1, music: 1, sfx: 1 }, muted: false, inscriptions: [], telemetry: { deaths: 0, oathOrder: [], endings: [] } };
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PROFILE_KEY) : null;
       if (!raw) return def;
       const p = JSON.parse(raw);
       def.bestTime = Number(p.bestTime) || 0; def.clears = Number(p.clears) || 0; def.endings = Number(p.endings) || 0;
-      def.seenIntro = !!p.seenIntro; def.quality = p.quality || ''; def.muted = !!p.muted;
+      def.seenIntro = !!p.seenIntro; def.seenTutorial = !!p.seenTutorial; def.quality = p.quality || ''; def.muted = !!p.muted;
       if (p.volume) { def.volume.master = p.volume.master ?? 1; def.volume.music = p.volume.music ?? 1; def.volume.sfx = p.volume.sfx ?? 1; }
       if (Array.isArray(p.inscriptions)) def.inscriptions = p.inscriptions.slice(0, 6);
       if (p.telemetry) { def.telemetry.deaths = p.telemetry.deaths || 0; def.telemetry.oathOrder = p.telemetry.oathOrder || []; def.telemetry.endings = p.telemetry.endings || []; }
@@ -397,7 +443,9 @@ export class Game {
     this.hud.banner('THE PILLAR WARDEN', 'KEEPER OF THE BROKEN HALL', 'bone', 2.4);
     this.bannerCd = 2.4;
     if (!this.profile.seenIntro) { this.profile.seenIntro = true; this.saveProfile(); }
-    this.hud.hintStrip('WASD · SPACE · J · K · F · R — H: HOW TO FIGHT', 6.0);
+    if (this.touchMode) this.hud.hideHintStrip();     // v3.1: no keyboard wall on touch — the practice beats guide by pulsing buttons
+    else this.hud.hintStrip('WASD · SPACE · J · K · F · R — H: HOW TO FIGHT', 6.0);
+    this._maybeStartTutorial();
   }
   _updateIntro(dt) {
     const cam = this.camera;
@@ -542,6 +590,7 @@ export class Game {
     this.hud.resetTransient();
     this.boss.cooldown = Math.max(this.boss.cooldown, 2.2);
     if (this.audio) this.audio.init();
+    if (this.tutorial.active) this._endTutorial('skipped');
   }
 
   start() {
@@ -560,6 +609,7 @@ export class Game {
       this.hud.banner('THE PILLAR WARDEN', 'KEEPER OF THE BROKEN HALL', 'bone', 2.4);
       this.boss.cooldown = 2.6;
       if (!this.profile.seenIntro) { this.profile.seenIntro = true; this.saveProfile(); }
+      this._maybeStartTutorial();
     } else {
       this._startIntro();
     }
@@ -600,6 +650,14 @@ export class Game {
     for (const k in this.input.keys) this.input.keys[k] = false;
     this.hud.setEnd(null);
     this.hud.resetTransient();
+    // v3.1: a reset always closes any running practice lesson (no stray overlays / pulses)
+    if (this.tutorial.active) { this.tutorial.active = false; this.tutorial.step = 0; this.tutorial.parryDone = false; }
+    this.tutorial.finished = false; this.tutorial.reason = '';
+    document.body.classList.remove('tutorial-on');
+    this._updateTutorialDom();
+    this._resetPoseState(this.pPose); this._resetPoseState(this.bPose);
+    this.camVel.set(0, 0, 0); this.camLookVel.set(0, 0, 0); this.camFovVel = 0; this.camRollK = 0; this.camRollVel = 0;
+    if (this.player) { this.player.gait = 0; this.player.bank = 0; this.player.turnRate = 0; this.player.settleT = 0; this.player.prevGait = 0; }
   }
 
   _resetPlayer() {
@@ -1757,6 +1815,13 @@ export class Game {
     // C-06 / C-01: parry hitstop 140 ms, 0.12 s slow-mo at 0.5x, 120 ms music duck, EMBER +24
     this.hitstop = Math.max(this.hitstop, 0.14);
     this.slowmoT = Math.max(this.slowmoT, 0.12); this.slowmoScale = 0.5;
+    // v3.1 Practice Beats: a tutorial parry pays out with a longer 0.3 s slow-motion beat
+    if (this.tutorial.active && this.tutorial.step === 3 && !this.tutorial.parryDone) {
+      this.tutorial.parryDone = true; this.tutorial.doneT = 0;
+      this.slowmoT = Math.max(this.slowmoT, 0.3); this.slowmoScale = 0.4;
+      this.hitstop = Math.max(this.hitstop, 0.16);
+      this._updateTutorialDom();
+    }
     this.effects.shake(0.28);
     p.state = 'parry_success'; p.stateT = 0; p.dur = 0.45; p.parryActive = false; p.parryDone = true; p.iframe = false;
     p.stamina = Math.min(p.maxStamina, p.stamina + 14);
@@ -1874,6 +1939,13 @@ export class Game {
     this.effects.dust(new THREE.Vector3(b.pos.x + Math.sin(b.yaw) * 3.4, 0.3, b.pos.z + Math.cos(b.yaw) * 3.4), { count: 10, spread: 1.4, up: 0.8, size: 1.6, life: 0.7, alpha: 0.3, speed: 3 });
     // player
     const dx = p.pos.x - b.pos.x, dz = p.pos.z - b.pos.z, d = Math.hypot(dx, dz);
+    // v3.1 Practice Beats: the PARRY lesson uses a slow, light training sweep (8 dmg, parryable, no hall damage)
+    if (this.tutorial.active && this.tutorial.step === 3) {
+      if (d < 5.6 && Math.abs(angleDelta(Math.atan2(dx, dz), b.yaw)) < 1.32) {
+        this.bossAttackPlayer(8, { x: dx / (d || 1), z: dz / (d || 1) }, 0.18, { parryable: true, source: 'tutorial' });
+      }
+      return;
+    }
     if (d < 5.4 && Math.abs(angleDelta(Math.atan2(dx, dz), b.yaw)) < 1.32) {
       // ---- sword damage (COUNT oath intact: x1.1 -> 22->24, 28->31, 32->35, 18->20)
       this.bossAttackPlayer(this._swordDmg(22), { x: dx / (d || 1), z: dz / (d || 1) }, 0.35, { parryable: true, source: 'sweep' });
@@ -2270,18 +2342,30 @@ export class Game {
       case 'run': {
         const mv = this._moveVector();
         const speed = PLAYER_SPEED * (this.lockOn ? 0.95 : 1.0) * (p.speedBoost > 0 ? 1.26 : 1);
-        p.velX = damp(p.velX, mv.x * speed, 14, dt);
-        p.velZ = damp(p.velZ, mv.z * speed, 14, dt);
+        const moving = Math.hypot(mv.x, mv.z) > 0.08;
+        // v3.1 weight physics: quick acceleration but never a teleport; releasing the stick glides to a stop
+        const lam = moving ? 18 : 9.5;
+        p.velX = damp(p.velX, mv.x * speed, lam, dt);
+        p.velZ = damp(p.velZ, mv.z * speed, lam, dt);
         p.pos.x += p.velX * dt; p.pos.z += p.velZ * dt;
-        if (Math.hypot(mv.x, mv.z) > 0.08) {
+        const prevYaw = p.yaw;
+        if (moving) {
           p.state = 'run';
-          p.yaw = dampAngle(p.yaw, Math.atan2(mv.x, mv.z), 13, dt);
-          p.stepT += dt * speed;
-          if (p.stepT > 2.0) { p.stepT = 0; this.audio.step(); }
+          p.yaw = dampAngle(p.yaw, Math.atan2(mv.x, mv.z), p.speedBoost > 0 ? 9 : 11.5, dt);
+          p.stepT += dt * Math.hypot(p.velX, p.velZ);
+          if (p.stepT > 2.05) { p.stepT = 0; this.audio.step(); }
         } else {
           p.state = 'idle';
           if (this.lockOn && b.state !== 'dead') p.yaw = dampAngle(p.yaw, Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z), 8, dt);
         }
+        // v3.1 banking: turn rate and lateral slip tilt the whole body into the move (roll / lean)
+        const dYaw = angleDelta(p.yaw, prevYaw);
+        p.turnRate = damp(p.turnRate, dYaw / Math.max(dt, 1e-4), 10, dt);
+        const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+        const lat = fx * p.velZ - fz * p.velX;
+        const spdNow = Math.hypot(p.velX, p.velZ);
+        const bk = clamp(spdNow / (PLAYER_SPEED * 0.9), 0, 1);
+        p.bank = damp(p.bank, clamp(lat * 0.055 - p.turnRate * 0.12, -0.42, 0.42) * bk, 7, dt);
         this._tryConsumeBuffer();
         break;
       }
@@ -2506,6 +2590,21 @@ export class Game {
       default: break;
     }
 
+    // ---- v3.1 locomotion blend: gait (0..1) drives the stride amplitude and the idle↔run pose blend
+    const spd = Math.hypot(p.velX, p.velZ);
+    const gTarget = (p.state === 'idle' || p.state === 'run') ? clamp(spd / (PLAYER_SPEED * 0.95), 0, 1) : 0;
+    p.prevGait = p.gait;
+    p.gait = damp(p.gait, gTarget, 12, dt);
+    p.gaitPhase += dt * (1.6 + 12.4 * p.gait);
+    if (p.state === 'idle' || p.state === 'run') {
+      if (p.prevGait > 0.55 && p.gait < 0.3) p.settleT = 0.3;      // coming to rest → the weight settles into the knees
+    }
+    if (p.settleT > 0) p.settleT = Math.max(0, p.settleT - dt);
+    // non-locomotion states bleed residual velocity so nothing keeps sliding after a dodge / hit
+    if (!(p.state === 'idle' || p.state === 'run' || p.state === 'hurt' || p.state === 'knock')) {
+      p.velX = damp(p.velX, 0, 8, dt); p.velZ = damp(p.velZ, 0, 8, dt);
+    }
+
     if (p.state !== 'dead') {
       this._collidePlayer();
       // standing in a fire zone burns the fallen too
@@ -2637,13 +2736,19 @@ export class Game {
     if (b.state === 'phase_shift') psK = Math.sin(Math.PI * clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1));
     const lowHpK = (!this.over && p.hp > 0 && p.hp < 30) ? 1 : 0;
     this._lowHpK = damp(this._lowHpK || 0, lowHpK, 3, dt);
-    const fovNow = wantFov - this.camZoom * 9 + this.camPunch * 3.5 - psK * 7 - this._lowHpK * 3;
-    if (Math.abs(cam.fov - fovNow) > 0.02) { cam.fov = fovNow; cam.updateProjectionMatrix(); }
+    // v3.1: sprint stretches the lens slightly, a dodge tucks it in — every change runs through a spring (no FOV snap)
+    const sprintK = portrait ? 0 : p.gait * 1.6;
+    const dodgeK = (p.state === 'roll' || p.state === 'lance' || p.state === 'thrust') ? 1 : 0;
+    const fovTarget = wantFov + sprintK - dodgeK * 1.4 - this.camZoom * 9 + this.camPunch * 3.5 - psK * 7 - this._lowHpK * 3;
+    if (this._camInit) {
+      [this.camFov, this.camFovVel] = this._spring2(this.camFov, this.camFovVel, fovTarget, 9, 0.85, dt);
+    }
+    if (Math.abs(cam.fov - this.camFov) > 0.01) { cam.fov = this.camFov; cam.updateProjectionMatrix(); }
 
     const locked = this.lockOn && b.state !== 'dead';
     if (locked) {
       const targetYaw = Math.atan2(p.pos.x - b.pos.x, p.pos.z - b.pos.z);
-      this.camYaw = dampAngle(this.camYaw, targetYaw, 6.0, dt);
+      this.camYaw = dampAngle(this.camYaw, targetYaw, 5.2, dt);
     }
     // camera orbits the player; the look target leans toward the warden while locked on
     const pgy = this._floorY(p.pos.x, p.pos.z);
@@ -2668,14 +2773,22 @@ export class Game {
 
     if (!this._camInit) {
       this.camPos.set(cx, cy, cz); this.camLook.set(lx, ly, lz); this._camInit = true;
+      this.camVel.set(0, 0, 0); this.camLookVel.set(0, 0, 0);
+      this.camFov = fovTarget; this.camFovVel = 0; this.camRollK = 0; this.camRollVel = 0;
     } else {
-      this.camPos.x = damp(this.camPos.x, cx, 7.5, dt);
-      this.camPos.y = damp(this.camPos.y, cy, 7.5, dt);
-      this.camPos.z = damp(this.camPos.z, cz, 7.5, dt);
-      this.camLook.x = damp(this.camLook.x, lx, 9, dt);
-      this.camLook.y = damp(this.camLook.y, ly, 9, dt);
-      this.camLook.z = damp(this.camLook.z, lz, 9, dt);
+      // v3.1 spring-damped camera: smooth follow with a hint of trailing weight, never a rigid lock
+      [this.camPos.x, this.camVel.x] = this._spring2(this.camPos.x, this.camVel.x, cx, 10.5, 0.9, dt);
+      [this.camPos.y, this.camVel.y] = this._spring2(this.camPos.y, this.camVel.y, cy, 10.5, 0.9, dt);
+      [this.camPos.z, this.camVel.z] = this._spring2(this.camPos.z, this.camVel.z, cz, 10.5, 0.9, dt);
+      [this.camLook.x, this.camLookVel.x] = this._spring2(this.camLook.x, this.camLookVel.x, lx, 13, 0.9, dt);
+      [this.camLook.y, this.camLookVel.y] = this._spring2(this.camLook.y, this.camLookVel.y, ly, 13, 0.9, dt);
+      [this.camLook.z, this.camLookVel.z] = this._spring2(this.camLook.z, this.camLookVel.z, lz, 13, 0.9, dt);
     }
+    // v3.1 micro tilt: lean with the body bank, kick the horizon on a dodge / lance dash (spring-settled)
+    const rollTarget = clamp(-p.bank * 0.24
+      + (p.state === 'roll' ? (p.rollDir.x * Math.cos(this.camYaw) - p.rollDir.z * Math.sin(this.camYaw)) * 0.05 : 0)
+      + ((p.state === 'lance' || p.state === 'thrust') ? 0.022 : 0), -0.08, 0.08);
+    [this.camRollK, this.camRollVel] = this._spring2(this.camRollK, this.camRollVel, rollTarget, 8, 0.8, dt);
     // camera punch/zoom: dolly toward the look point for close-up finishers
     const zk = clamp(this.camZoom * 0.48, 0, 0.55);
     const fx = this.camPos.x + (this.camLook.x - this.camPos.x) * zk;
@@ -2683,7 +2796,7 @@ export class Game {
     const fz = this.camPos.z + (this.camLook.z - this.camPos.z) * zk;
     cam.position.set(fx + this.effects.shakeX * 1.15, fy + this.effects.shakeY * 1.15, fz + this.effects.shakeX * 0.5);
     cam.lookAt(this.camLook.x, this.camLook.y, this.camLook.z);
-    cam.rotation.z += this.effects.shakeR;
+    cam.rotation.z += this.camRollK + this.effects.shakeR;
 
     // v2.1 camera occlusion: same camera, now with anything blocking the view of the Fallen handled
     if (this.cameraOcclusionEnabled) this._updateCameraOcclusion(dt);
@@ -2749,43 +2862,44 @@ export class Game {
     rig.shadow.scale.set(shScale, shScale, 1);
     rig.shadow.material.opacity = 0.62 * clamp(1 - p.y * 0.25, 0.2, 1);
 
-    // defaults (idle / run base)
-    let armRx = -0.42, armRy = 0, armRz = -0.1;
-    let armLx = -0.12, armLz = -0.16;
-    let bodyX = 0.02, bodyY = 0.92, bodyTwist = 0, bodyRoll = 0;
-    let legLx = 0, legRx = 0;
-    let headX = 0;
-    let lambda = 15;
+    // ---------------- pose targets (v3.1: knee / elbow / spine / wrist channels, gait-blended idle↔run)
+    const g = clamp(p.gait, 0, 1), ph = p.gaitPhase, s = Math.sin(ph), c = Math.cos(ph);
+    const br = Math.sin(t * 1.7);                    // breathing wave (idle)
+    // relaxed guard: sword low on the right, elbow softly bent, tip angled forward; breathing rocks the grip
+    let armRx = lerp(-0.34 + br * 0.025, -0.5 + s * 0.16, g), armRy = 0, armRz = lerp(-0.12, -0.2, g);
+    let elbowRx = lerp(-0.5 + br * 0.02, -0.62, g), elbowRz = 0, handRx = lerp(-0.34 + Math.sin(t * 1.3) * 0.04, -0.3, g);
+    let armLx = lerp(-0.14 - br * 0.025, -0.12 - s * 0.6, g), armLy = 0, armLz = -0.15;
+    let elbowLx = lerp(-0.26, -0.5 - Math.max(0, -s) * 0.55, g), elbowLz = 0;
+    let bodyX = lerp(0.02 + br * 0.006, 0.17, g), bodyY = 0.92, bodyTwist = lerp(0, s * 0.10, g), bodyRoll = p.bank;
+    let spineX = lerp(0.015 + br * 0.004, 0.06, g), spineY = lerp(Math.sin(t * 0.43) * 0.035, -s * 0.22, g), spineZ = 0;
+    let chestY = lerp(br * 0.011, 0, g), chestX = lerp(br * 0.008, 0.03, g);
+    let headX = lerp(0.02 + br * 0.012, 0.05, g), headY = lerp(Math.sin(t * 0.31) * 0.07, -s * 0.07, g);
+    // stride: hips swing the thighs, knees fold on the recovering leg → the foot lifts in an arc (never digs in)
+    let legLx = lerp(0.03, s * 0.78, g), legRx = lerp(-0.03, -s * 0.78, g), legLz = -0.03, legRz = 0.03;
+    let kneeLx = lerp(0.06 + br * 0.015, 0.08 + Math.max(0, -Math.sin(ph + 0.55)) * 1.02, g);
+    let kneeRx = lerp(0.06 + br * 0.015, 0.08 + Math.max(0, Math.sin(ph + 0.55)) * 1.02, g);
+    bodyRoll += lerp(Math.sin(t * 0.52) * 0.022, 0, g);                        // idle weight sways hip to hip
+    bodyY += lerp(br * 0.008, -0.012 + Math.abs(c) * 0.055, g);               // two bounces per stride
+    if (p.state === 'idle' && p.settleT > 0) {                                 // arriving from a run: weight sinks into the knees
+      const sk = Math.sin(clamp(1 - p.settleT / 0.3, 0, 1) * Math.PI);
+      bodyY -= 0.035 * sk; kneeLx += 0.16 * sk; kneeRx += 0.16 * sk; spineX += 0.05 * sk;
+    }
+    bodyX += g * clamp(Math.hypot(p.velX, p.velZ) / PLAYER_SPEED - 0.6, 0, 0.45) * 0.24;   // sprint leans harder
+
+    let lambda = 20;
     let directBody = false;
 
     switch (p.state) {
-      case 'idle': {
-        bodyY = 0.92 + Math.sin(t * 2.0) * 0.014;
-        armRx = -0.42 + Math.sin(t * 2.0) * 0.03;
-        legLx = 0.03; legRx = -0.03;
-        headX = 0.02;
-        break;
-      }
-      case 'run': {
-        const ph = p.stateT * 11.5;
-        const s = Math.sin(ph);
-        legLx = s * 0.82; legRx = -s * 0.82;
-        bodyY = 0.92 + Math.abs(Math.cos(ph)) * 0.05;
-        bodyX = 0.17;
-        armRx = -0.55 - s * 0.22;
-        armLx = -0.1 + s * 0.65;
-        armLz = -0.14;
-        lambda = 22;
-        break;
-      }
+      case 'idle':
+      case 'run': break;      // fully handled by the gait blend above
       case 'roll': {
         const k = clamp(p.stateT / p.dur, 0, 1);
         directBody = true;
         bodyX = k * TAU;
         bodyY = 0.92 - Math.sin(k * Math.PI) * 0.28;
-        legLx = 1.05; legRx = 1.05;
-        armRx = -1.35; armRz = -0.35; armLx = -1.25; armLz = 0.35;
-        headX = 0.35;
+        legLx = 1.05; legRx = 1.05; kneeLx = 1.5; kneeRx = 1.5;
+        armRx = -1.35; armRz = -0.35; elbowRx = -1.2; armLx = -1.25; armLz = 0.35; elbowLx = -1.2;
+        headX = 0.35; spineX = 0.35; spineY = 0;
         lambda = 30;
         break;
       }
@@ -2796,14 +2910,44 @@ export class Game {
         const rel = p.stateT < ht ? 0 : easeInOutQuad(clamp((p.stateT - ht) / (dur - ht), 0, 1));
         lambda = 40;
         if (idx === 1) {
-          if (p.stateT < ht) { armRx = lerp(-0.42, -2.35, wind); armRz = lerp(-0.1, 0.95, wind); bodyTwist = lerp(0, 0.45, wind); bodyX = -0.08; }
-          else { armRx = lerp(-2.35, -0.72, rel); armRz = lerp(0.95, -0.52, rel); bodyTwist = lerp(0.45, -0.5, rel); bodyX = lerp(-0.08, 0.22, rel); }
+          // right-to-left cut: the shoulder winds back, the elbow folds, then both whip out (elbow trails the shoulder)
+          if (p.stateT < ht) {
+            armRx = lerp(-0.34, -2.3, wind); armRz = lerp(-0.12, 0.98, wind); elbowRx = lerp(-0.5, -1.25, wind); elbowRz = 0.25 * wind;
+            handRx = lerp(-0.34, -0.1, wind);
+            bodyTwist = lerp(0, 0.42, wind); spineY = lerp(0, 0.4, wind); bodyX = -0.06; bodyRoll = lerp(-0.02, 0.05, wind);
+            legLx = lerp(0.03, -0.15, wind); legRx = lerp(-0.03, 0.2, wind); kneeLx = 0.18;
+          } else {
+            armRx = lerp(-2.3, -0.72, rel); armRz = lerp(0.98, -0.55, rel); elbowRx = lerp(-1.25, -0.12, rel); elbowRz = lerp(0.25, -0.2, rel);
+            handRx = lerp(-0.1, -0.6, rel);
+            bodyTwist = lerp(0.42, -0.5, rel); spineY = lerp(0.4, -0.55, rel); bodyX = lerp(-0.06, 0.24, rel); bodyRoll = lerp(0.05, -0.06, rel);
+            legLx = lerp(-0.15, 0.3, rel); legRx = lerp(0.2, -0.22, rel); kneeLx = 0.25; kneeRx = 0.2;
+          }
         } else if (idx === 2) {
-          if (p.stateT < ht) { armRx = lerp(-0.42, -1.55, wind); armRz = lerp(-0.1, -0.65, wind); armRy = lerp(0, 0.5, wind); bodyTwist = lerp(0, -0.45, wind); bodyX = -0.05; }
-          else { armRx = lerp(-1.55, -0.68, rel); armRz = lerp(-0.65, 0.62, rel); armRy = lerp(0.5, -0.2, rel); bodyTwist = lerp(-0.45, 0.5, rel); bodyX = lerp(-0.05, 0.2, rel); }
+          // left-to-right return cut
+          if (p.stateT < ht) {
+            armRx = lerp(-0.34, -1.5, wind); armRz = lerp(-0.12, -0.7, wind); armRy = lerp(0, 0.45, wind);
+            elbowRx = lerp(-0.5, -1.05, wind); elbowRz = -0.35 * wind; handRx = -0.2;
+            bodyTwist = lerp(0, -0.4, wind); spineY = lerp(0, -0.42, wind); bodyX = -0.04; bodyRoll = lerp(0.02, -0.05, wind);
+            legRx = 0.18;
+          } else {
+            armRx = lerp(-1.5, -0.68, rel); armRz = lerp(-0.7, 0.62, rel); armRy = lerp(0.45, -0.2, rel);
+            elbowRx = lerp(-1.05, -0.1, rel); elbowRz = lerp(-0.35, 0.25, rel); handRx = lerp(-0.2, -0.55, rel);
+            bodyTwist = lerp(-0.4, 0.5, rel); spineY = lerp(-0.42, 0.55, rel); bodyX = lerp(-0.04, 0.22, rel); bodyRoll = lerp(-0.05, 0.06, rel);
+            legRx = lerp(0.18, -0.25, rel); legLx = 0.25;
+          }
         } else {
-          if (p.stateT < ht) { armRx = lerp(-0.42, -2.85, wind); armRz = lerp(-0.1, 0.08, wind); armLx = lerp(-0.12, -2.5, wind); armLz = lerp(-0.16, 0.12, wind); bodyX = lerp(0.02, -0.22, wind); bodyY = 0.92 + 0.06 * wind; }
-          else { armRx = lerp(-2.85, -0.72, rel); armLx = lerp(-2.5, -0.68, rel); bodyX = lerp(-0.22, 0.34, rel); bodyY = 0.92 - 0.1 * rel; }
+          // third beat: both hands rise overhead and come down like a hammer
+          if (p.stateT < ht) {
+            armRx = lerp(-0.34, -2.85, wind); armRz = lerp(-0.12, 0.08, wind); elbowRx = lerp(-0.5, -0.85, wind);
+            armLx = lerp(-0.14, -2.5, wind); armLz = lerp(-0.15, 0.12, wind); elbowLx = lerp(-0.26, -0.8, wind);
+            bodyX = lerp(0.02, -0.24, wind); bodyY = 0.92 + 0.06 * wind; spineX = lerp(0.02, -0.16, wind);
+            kneeLx = 0.12 + 0.2 * wind; kneeRx = 0.12 + 0.2 * wind; legLx = -0.1 * wind; legRx = 0.12 * wind;
+          } else {
+            armRx = lerp(-2.85, -0.72, rel); armLx = lerp(-2.5, -0.68, rel);
+            elbowRx = lerp(-0.85, -0.08, rel); elbowLx = lerp(-0.8, -0.1, rel);
+            bodyX = lerp(-0.24, 0.36, rel); bodyY = 0.92 - 0.13 * rel; spineX = lerp(-0.16, 0.2, rel);
+            kneeLx = 0.32 + 0.3 * rel; kneeRx = 0.32 + 0.3 * rel; legLx = -0.1 + 0.35 * rel; legRx = 0.12 - 0.3 * rel;
+          }
         }
         break;
       }
@@ -2813,36 +2957,40 @@ export class Game {
         const rel = p.stateT < ht ? 0 : easeOutCubic(clamp((p.stateT - ht) / (dur - ht), 0, 1));
         lambda = 42;
         if (p.stateT < ht) {
-          armRx = lerp(-0.42, -2.95, wind); armRz = lerp(-0.1, 0.05, wind);
-          armLx = lerp(-0.12, -2.6, wind); armLz = lerp(-0.16, 0.12, wind);
-          bodyX = lerp(0.02, -0.24, wind); bodyY = 0.92 + 0.05 * wind;
+          armRx = lerp(-0.34, -2.95, wind); armRz = lerp(-0.12, 0.05, wind); elbowRx = lerp(-0.5, -0.95, wind);
+          armLx = lerp(-0.14, -2.6, wind); armLz = lerp(-0.15, 0.12, wind); elbowLx = lerp(-0.26, -0.85, wind);
+          bodyX = lerp(0.02, -0.24, wind); bodyY = 0.92 + 0.05 * wind; spineX = lerp(0.02, -0.17, wind);
+          kneeLx = 0.12 + 0.22 * wind; kneeRx = 0.12 + 0.22 * wind;
         } else {
-          armRx = lerp(-2.95, -0.6, rel); armRz = -0.05; armLx = lerp(-2.6, -0.55, rel); armLz = 0.05;
-          bodyX = lerp(-0.24, 0.42, rel); bodyY = 0.92 - 0.12 * rel;
+          armRx = lerp(-2.95, -0.6, rel); armRz = -0.05; elbowRx = lerp(-0.95, -0.06, rel);
+          armLx = lerp(-2.6, -0.55, rel); armLz = 0.05; elbowLx = lerp(-0.85, -0.08, rel);
+          bodyX = lerp(-0.24, 0.42, rel); bodyY = 0.92 - 0.12 * rel; spineX = lerp(-0.17, 0.26, rel);
+          kneeLx = 0.34 + 0.3 * rel; kneeRx = 0.34 + 0.3 * rel; legLx = 0.2 * rel; legRx = -0.2 * rel;
         }
         break;
       }
       case 'parry': {
-        armRx = -1.72; armRz = 0.32; armRy = 0.1;
-        armLx = -0.5; armLz = -0.42;
-        bodyX = -0.06; bodyTwist = 0.18;
+        armRx = -1.72; armRz = 0.32; armRy = 0.1; elbowRx = -0.95; elbowRz = 0.2; handRx = -0.15;
+        armLx = -0.5; armLz = -0.42; elbowLx = -0.7;
+        bodyX = -0.06; bodyTwist = 0.18; spineY = 0.2; legLx = 0.15; legRx = -0.15; kneeLx = 0.25; kneeRx = 0.25;
         lambda = 36;
         break;
       }
       case 'parry_success': {
         const k = clamp(p.stateT / p.dur, 0, 1);
-        armRx = -1.95; armRz = 0.55 + 0.12 * Math.sin(k * Math.PI);
-        armLx = -0.4; armLz = -0.5;
-        bodyX = -0.1; bodyTwist = -0.15 * Math.sin(k * Math.PI);
+        armRx = -1.95; armRz = 0.55 + 0.12 * Math.sin(k * Math.PI); elbowRx = -1.05; handRx = -0.25;
+        armLx = -0.4; armLz = -0.5; elbowLx = -0.6;
+        bodyX = -0.1; bodyTwist = -0.15 * Math.sin(k * Math.PI); spineY = -0.2 * Math.sin(k * Math.PI);
+        kneeLx = 0.3; kneeRx = 0.3;
         lambda = 36;
         break;
       }
       case 'hurt': {
         const k = clamp(p.stateT / p.dur, 0, 1);
-        bodyX = -0.38 * (1 - k * 0.5);
-        armRx = -0.9 * (1 - k * 0.4); armRz = 0.45;
-        armLx = -0.5; armLz = -0.6;
-        headX = -0.25 * (1 - k);
+        bodyX = -0.38 * (1 - k * 0.5); spineX = -0.2 * (1 - k * 0.5);
+        armRx = -0.9 * (1 - k * 0.4); armRz = 0.45; elbowRx = -0.6;
+        armLx = -0.5; armLz = -0.6; elbowLx = -0.5;
+        headX = -0.25 * (1 - k); kneeLx = 0.25; kneeRx = 0.25;
         lambda = 26;
         break;
       }
@@ -2850,35 +2998,33 @@ export class Game {
         const k = clamp(p.stateT / p.dur, 0, 1);
         bodyX = -1.1 * Math.sin(Math.min(1, k * 2.2) * Math.PI / 2) * (1 - Math.max(0, (k - 0.55) / 0.45) * 0.75);
         bodyY = 0.92 - 0.35 * Math.sin(Math.min(1, k * 2) * Math.PI) * (1 - k * 0.4);
-        armRx = -1.2; armRz = 0.8; armLx = -1.1; armLz = -0.8;
-        legLx = -0.4; legRx = 0.3;
+        armRx = -1.2; armRz = 0.8; armLx = -1.1; armLz = -0.8; elbowRx = -0.5; elbowLx = -0.5;
+        legLx = -0.4; legRx = 0.3; kneeLx = 0.5; kneeRx = 0.4; spineX = -0.25;
         lambda = 20;
         break;
       }
       case 'estus': {
         const k = clamp(p.stateT / p.dur, 0, 1);
         const lift = Math.sin(Math.min(1, k * 1.6) * Math.PI * 0.5) * (1 - Math.max(0, (k - 0.7) / 0.3));
-        armLx = lerp(-0.12, -2.15, lift); armLz = lerp(-0.16, 0.42, lift);
-        bodyX = -0.08 * lift; headX = -0.28 * lift;
-        armRx = -0.35; armRz = -0.2;
+        armLx = lerp(-0.14, -2.15, lift); armLz = lerp(-0.15, 0.42, lift); elbowLx = lerp(-0.26, -1.1, lift);
+        bodyX = -0.08 * lift; headX = -0.28 * lift; spineX = -0.05 * lift;
+        armRx = -0.35; armRz = -0.2; elbowRx = -0.55;
+        kneeLx = 0.15; kneeRx = 0.15;
         lambda = 26;
         break;
       }
       case 'leap': {
-        const k = clamp(p.stateT / 0.4, 0, 1);
-        bodyX = -0.18; bodyY = 0.98;
-        armRx = -2.5; armRz = 0.3; armLx = -1.05; armLz = -0.55;
-        legLx = 0.85; legRx = 0.45;
-        headX = -0.15;
+        bodyX = -0.18; bodyY = 0.98; spineX = -0.1;
+        armRx = -2.5; armRz = 0.3; elbowRx = -0.9; armLx = -1.05; armLz = -0.55; elbowLx = -0.8;
+        legLx = 0.85; legRx = 0.45; kneeLx = 1.1; kneeRx = 0.7; headX = -0.15;
         lambda = 20;
         break;
       }
       case 'plunge': {
-        bodyX = 0.5; bodyY = 0.98;
-        armRx = -0.28; armRz = 0.0; armRy = 0.05;
-        armLx = -0.62; armLz = -0.35;
-        legLx = 0.55; legRx = 0.25;
-        headX = 0.25;
+        bodyX = 0.5; bodyY = 0.98; spineX = 0.25;
+        armRx = -0.28; armRz = 0.0; armRy = 0.05; elbowRx = -0.12; handRx = -0.2;
+        armLx = -0.62; armLz = -0.35; elbowLx = -0.7;
+        legLx = 0.55; legRx = 0.25; kneeLx = 0.85; kneeRx = 0.55; headX = 0.25;
         lambda = 30;
         break;
       }
@@ -2887,15 +3033,17 @@ export class Game {
         directBody = true;
         bodyX = Math.sin(k * Math.PI) * 1.08;
         bodyY = 0.92 + Math.sin(k * Math.PI) * 0.12;
-        armLx = -1.15 * Math.sin(k * Math.PI); armLz = -0.2;
-        armRx = -0.7; armRz = 0.35;
+        armLx = -1.15 * Math.sin(k * Math.PI); armLz = -0.2; elbowLx = -0.9 * Math.sin(k * Math.PI);
+        armRx = -0.7; armRz = 0.35; elbowRx = -0.6;
         legLx = -0.95 * Math.sin(k * Math.PI); legRx = -0.55 * Math.sin(k * Math.PI);
+        kneeLx = 1.2 * Math.sin(k * Math.PI); kneeRx = 1.0 * Math.sin(k * Math.PI);
         headX = 0.2;
         lambda = 30;
         break;
       }
       case 'recover': {
-        armRx = -0.7; armRz = 0.1; armLx = -0.35; bodyX = 0.25; bodyY = 0.86;
+        armRx = -0.7; armRz = 0.1; elbowRx = -0.5; armLx = -0.35; elbowLx = -0.4; bodyX = 0.25; bodyY = 0.86;
+        kneeLx = 0.4; kneeRx = 0.4; spineX = 0.14;
         lambda = 22;
         break;
       }
@@ -2903,18 +3051,18 @@ export class Game {
         const k = clamp(p.stateT / 0.75, 0, 1);
         bodyX = -1.45 * easeOutCubic(k);
         bodyY = 0.92 - easeOutCubic(k) * 0.42;
-        armRx = -0.7; armRz = 0.7; armLx = -0.4; armLz = -0.75;
-        legLx = 0.25; legRx = -0.2;
+        armRx = -0.7; armRz = 0.7; armLx = -0.4; armLz = -0.75; elbowRx = -0.3; elbowLx = -0.4;
+        legLx = 0.25; legRx = -0.2; kneeLx = 0.25; kneeRx = 0.15;
         lambda = 18;
         break;
       }
-      // ---------------- v2 combo arts ----------------
+      // ---------------- v2 combo arts
       case 'thrust': {
         const lunge = p.stateT < 0.34;
-        bodyX = lunge ? 0.48 : 0.22; bodyY = lunge ? 0.86 : 0.9; bodyTwist = lunge ? 0.28 : 0.1;
-        armRx = lunge ? -1.52 : -0.9; armRz = 0.08; armRy = 0.1;
-        armLx = lunge ? 0.5 : -0.2; armLz = -0.42;
-        legLx = lunge ? 0.82 : 0.3; legRx = lunge ? -0.72 : -0.25;
+        bodyX = lunge ? 0.5 : 0.22; bodyY = lunge ? 0.86 : 0.9; bodyTwist = lunge ? 0.28 : 0.1; spineY = lunge ? 0.3 : 0.08;
+        armRx = lunge ? -1.52 : -0.9; armRz = 0.08; armRy = 0.1; elbowRx = lunge ? -0.06 : -0.6; handRx = -0.1;
+        armLx = lunge ? 0.5 : -0.2; armLz = -0.42; elbowLx = -0.4;
+        legLx = lunge ? 0.82 : 0.3; legRx = lunge ? -0.72 : -0.25; kneeLx = lunge ? 0.5 : 0.2; kneeRx = lunge ? 0.7 : 0.25;
         headX = lunge ? -0.3 : 0;
         lambda = 38;
         break;
@@ -2923,27 +3071,26 @@ export class Game {
         const ht = p.hitTime;
         if (p.stateT < ht) {
           const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          armRx = lerp(-0.42, -3.05, k); armRz = lerp(-0.1, 0.06, k);
-          armLx = lerp(-0.12, -2.72, k); armLz = 0.08;
-          bodyX = lerp(0.02, -0.3, k); bodyY = 0.92 + 0.1 * k;
-          headX = -0.2 * k;
+          armRx = lerp(-0.34, -3.05, k); armRz = lerp(-0.12, 0.06, k); elbowRx = lerp(-0.5, -0.8, k);
+          armLx = lerp(-0.14, -2.72, k); armLz = 0.08; elbowLx = lerp(-0.26, -0.75, k);
+          bodyX = lerp(0.02, -0.3, k); bodyY = 0.92 + 0.1 * k; spineX = lerp(0.02, -0.2, k);
+          headX = -0.2 * k; kneeLx = 0.12 + 0.25 * k; kneeRx = 0.12 + 0.25 * k;
         } else {
-          armRx = -0.45; armRz = -0.06; armLx = -0.42; armLz = 0.06;
-          bodyX = 0.54; bodyY = 0.82; headX = 0.3;
-          legLx = -0.32; legRx = 0.34;
+          armRx = -0.45; armRz = -0.06; elbowRx = -0.08; armLx = -0.42; armLz = 0.06; elbowLx = -0.1;
+          bodyX = 0.54; bodyY = 0.8; headX = 0.3; spineX = 0.3;
+          legLx = -0.32; legRx = 0.34; kneeLx = 0.65; kneeRx = 0.55;
         }
         lambda = 44;
         break;
       }
       case 'roll_slash': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
         const wind = p.stateT < p.hitTime ? easeOutCubic(clamp(p.stateT / p.hitTime, 0, 1)) : 1;
         const rel = p.stateT < p.hitTime ? 0 : easeOutCubic(clamp((p.stateT - p.hitTime) / 0.24, 0, 1));
         bodyX = 0.34; bodyY = 0.78 + 0.06 * rel;
-        bodyTwist = lerp(0.55 * wind, -0.85, rel);
-        armRx = -1.05; armRz = lerp(0.95, -0.85, rel); armRy = lerp(0.35, -0.25, rel);
-        armLx = -0.5; armLz = -0.4;
-        legLx = lerp(0.7, 0.3, rel); legRx = lerp(-0.6, -0.3, rel);
+        bodyTwist = lerp(0.55 * wind, -0.85, rel); spineY = lerp(0.5 * wind, -0.8, rel);
+        armRx = -1.05; armRz = lerp(0.95, -0.85, rel); armRy = lerp(0.35, -0.25, rel); elbowRx = lerp(-0.9, -0.1, rel);
+        armLx = -0.5; armLz = -0.4; elbowLx = -0.6;
+        legLx = lerp(0.7, 0.3, rel); legRx = lerp(-0.6, -0.3, rel); kneeLx = 0.75; kneeRx = 0.65;
         lambda = 36;
         break;
       }
@@ -2951,14 +3098,16 @@ export class Game {
         const ht = p.hitTime;
         if (p.stateT < ht) {
           const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          bodyX = lerp(0.1, -0.16, k); bodyY = lerp(0.9, 0.96, k); bodyTwist = lerp(0, 0.5, k);
-          armRx = lerp(-0.6, -2.7, k); armRz = lerp(-0.1, 0.55, k); armLx = lerp(-0.2, -2.3, k); armLz = 0.2;
-          legLx = 0.45 * k; legRx = -0.4 * k;
+          bodyX = lerp(0.1, -0.16, k); bodyY = lerp(0.9, 0.96, k); bodyTwist = lerp(0, 0.5, k); spineY = lerp(0, 0.5, k);
+          armRx = lerp(-0.6, -2.7, k); armRz = lerp(-0.1, 0.55, k); elbowRx = lerp(-0.6, -0.8, k);
+          armLx = lerp(-0.2, -2.3, k); armLz = 0.2; elbowLx = lerp(-0.3, -0.7, k);
+          legLx = 0.45 * k; legRx = -0.4 * k; kneeLx = 0.2 + 0.3 * k; kneeRx = 0.2 + 0.3 * k;
         } else {
           const rel = easeOutCubic(clamp((p.stateT - ht) / 0.26, 0, 1));
-          bodyX = lerp(-0.16, 0.5, rel); bodyY = lerp(0.96, 0.84, rel); bodyTwist = lerp(0.5, -0.7, rel);
-          armRx = lerp(-2.7, -0.55, rel); armRz = lerp(0.55, -0.55, rel); armLx = lerp(-2.3, -0.5, rel); armLz = 0.1;
-          legLx = lerp(0.45, -0.25, rel); legRx = lerp(-0.4, 0.45, rel);
+          bodyX = lerp(-0.16, 0.5, rel); bodyY = lerp(0.96, 0.84, rel); bodyTwist = lerp(0.5, -0.7, rel); spineY = lerp(0.5, -0.65, rel);
+          armRx = lerp(-2.7, -0.55, rel); armRz = lerp(0.55, -0.55, rel); elbowRx = lerp(-0.8, -0.08, rel);
+          armLx = lerp(-2.3, -0.5, rel); armLz = 0.1; elbowLx = lerp(-0.7, -0.1, rel);
+          legLx = lerp(0.45, -0.25, rel); legRx = lerp(-0.4, 0.45, rel); kneeLx = 0.5; kneeRx = 0.55;
         }
         lambda = 46;
         break;
@@ -2967,25 +3116,26 @@ export class Game {
         const ht = p.hitTime;
         if (p.stateT < ht) {
           const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          bodyTwist = 0.72 * k; bodyX = 0.06; bodyY = 0.92 - 0.04 * k;
-          armRx = lerp(-0.42, -1.35, k); armRz = lerp(-0.1, 1.15, k); armRy = 0.3 * k;
-          armLx = -0.45 * k; armLz = -0.4;
+          bodyTwist = 0.72 * k; spineY = 0.68 * k; bodyX = 0.06; bodyY = 0.92 - 0.04 * k;
+          armRx = lerp(-0.34, -1.35, k); armRz = lerp(-0.12, 1.15, k); armRy = 0.3 * k; elbowRx = lerp(-0.5, -0.75, k);
+          armLx = -0.45 * k; armLz = -0.4; elbowLx = -0.5;
+          kneeLx = 0.2; kneeRx = 0.2;
         } else {
           const rel = easeOutCubic(clamp((p.stateT - ht) / 0.3, 0, 1));
-          bodyTwist = lerp(0.72, -0.95, rel); bodyX = 0.22; bodyY = 0.88;
-          armRx = -1.2; armRz = lerp(1.15, -0.9, rel); armRy = lerp(0.3, -0.35, rel);
-          armLx = lerp(-0.45, -0.75, rel); armLz = -0.3;
-          legLx = 0.25; legRx = -0.2;
+          bodyTwist = lerp(0.72, -0.95, rel); spineY = lerp(0.68, -0.9, rel); bodyX = 0.22; bodyY = 0.88;
+          armRx = -1.2; armRz = lerp(1.15, -0.9, rel); armRy = lerp(0.3, -0.35, rel); elbowRx = lerp(-0.75, -0.08, rel);
+          armLx = lerp(-0.45, -0.75, rel); armLz = -0.3; elbowLx = -0.4;
+          legLx = 0.25; legRx = -0.2; kneeLx = 0.3; kneeRx = 0.28;
         }
         lambda = 38;
         break;
       }
       case 'lance': {
         const dash = p.stateT <= 0.3;
-        bodyX = dash ? 0.74 : 0.4; bodyY = dash ? 0.82 : 0.88; bodyTwist = 0.15;
-        armRx = -1.52; armRz = 0.04; armRy = 0.12;
-        armLx = dash ? 0.72 : 0.1; armLz = -0.3;
-        legLx = dash ? 0.9 : 0.4; legRx = dash ? -0.8 : -0.3;
+        bodyX = dash ? 0.74 : 0.4; bodyY = dash ? 0.82 : 0.88; bodyTwist = 0.15; spineY = 0.22;
+        armRx = -1.52; armRz = 0.04; armRy = 0.12; elbowRx = -0.04; handRx = -0.05;
+        armLx = dash ? 0.72 : 0.1; armLz = -0.3; elbowLx = -0.5;
+        legLx = dash ? 0.9 : 0.4; legRx = dash ? -0.8 : -0.3; kneeLx = dash ? 0.5 : 0.25; kneeRx = dash ? 0.75 : 0.3;
         headX = -0.34;
         lambda = 44;
         break;
@@ -2993,25 +3143,43 @@ export class Game {
       default: break;
     }
 
-    // apply
-    const L = lambda;
-    rig.armR.rotation.x = damp(rig.armR.rotation.x, armRx, L, dt);
-    rig.armR.rotation.y = damp(rig.armR.rotation.y, armRy, L, dt);
-    rig.armR.rotation.z = damp(rig.armR.rotation.z, armRz, L, dt);
-    rig.armL.rotation.x = damp(rig.armL.rotation.x, armLx, L, dt);
-    rig.armL.rotation.z = damp(rig.armL.rotation.z, armLz, L, dt);
-    rig.legL.rotation.x = damp(rig.legL.rotation.x, legLx, L, dt);
-    rig.legR.rotation.x = damp(rig.legR.rotation.x, legRx, L, dt);
-    rig.head.rotation.x = damp(rig.head.rotation.x, headX, L, dt);
+    // ---------------- spring chain (v3.1): hips lead → spine → shoulder → elbow → wrist, each slower & looser
+    const S = this.pPose, d = dt;
     if (directBody) {
-      rig.body.rotation.x = bodyX; rig.body.rotation.y = 0; rig.body.rotation.z = 0;
-      rig.body.position.y = bodyY;
+      // tumble / vault: the torso spins directly; the limbs still spring into their tuck
+      rig.body.rotation.x = bodyX; rig.body.rotation.y = 0; rig.body.rotation.z = 0; rig.body.position.y = bodyY;
+      S.bodyX.v = bodyX; S.bodyX.vel = 0; S.bodyY.v = bodyY; S.bodyY.vel = 0;
     } else {
-      rig.body.rotation.x = damp(rig.body.rotation.x, bodyX, L, dt);
-      rig.body.rotation.y = damp(rig.body.rotation.y, bodyTwist, L, dt);
-      rig.body.rotation.z = damp(rig.body.rotation.z, bodyRoll, L, dt);
-      rig.body.position.y = damp(rig.body.position.y, bodyY, L, dt);
+      rig.body.rotation.x = this._spring(S.bodyX, bodyX, 30, 0.9, d);
+      rig.body.rotation.y = this._spring(S.bodyTwist, bodyTwist, 26, 0.86, d);
+      rig.body.rotation.z = this._spring(S.bodyRoll, bodyRoll, 22, 0.82, d);
+      rig.body.position.y = this._spring(S.bodyY, bodyY, 30, 0.86, d);
     }
+    rig.spine.rotation.x = this._spring(S.spineX, spineX, 24, 0.86, d);
+    rig.spine.rotation.y = this._spring(S.spineY, spineY, 21, 0.8, d);
+    rig.spine.rotation.z = this._spring(S.spineZ, spineZ, 18, 0.8, d);
+    rig.chest.position.y = 1.44 + this._spring(S.chestY, chestY, 20, 0.9, d);
+    rig.chest.rotation.x = this._spring(S.chestX, chestX, 18, 0.86, d);
+    rig.head.rotation.x = this._spring(S.headX, headX, 16, 0.84, d);
+    rig.head.rotation.y = this._spring(S.headY, headY, 14, 0.8, d);
+    rig.armR.rotation.x = this._spring(S.armRx, armRx, 20, 0.72, d);
+    rig.armR.rotation.y = this._spring(S.armRy, armRy, 20, 0.72, d);
+    rig.armR.rotation.z = this._spring(S.armRz, armRz, 20, 0.72, d);
+    rig.elbowR.rotation.x = this._spring(S.elbowRx, elbowRx, 16, 0.66, d);
+    rig.elbowR.rotation.z = this._spring(S.elbowRz, elbowRz, 16, 0.66, d);
+    rig.handR.rotation.x = this._spring(S.handRx, handRx, 12, 0.62, d);
+    rig.armL.rotation.x = this._spring(S.armLx, armLx, 18, 0.78, d);
+    rig.armL.rotation.y = this._spring(S.armLy, armLy, 18, 0.78, d);
+    rig.armL.rotation.z = this._spring(S.armLz, armLz, 18, 0.78, d);
+    rig.elbowL.rotation.x = this._spring(S.elbowLx, elbowLx, 14, 0.7, d);
+    rig.elbowL.rotation.z = this._spring(S.elbowLz, elbowLz, 14, 0.7, d);
+    rig.legL.rotation.x = this._spring(S.legLx, legLx, 28, 0.86, d);
+    rig.legL.rotation.z = this._spring(S.legLz, legLz, 20, 0.86, d);
+    rig.legR.rotation.x = this._spring(S.legRx, legRx, 28, 0.86, d);
+    rig.legR.rotation.z = this._spring(S.legRz, legRz, 20, 0.86, d);
+    rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 24, 0.82, d);
+    rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 24, 0.82, d);
+
     // v2: physics cape, plume lag, glowing visor, blade ribbon trail
     rig.cape.update(rig, dt, t);
     const rush = (p.state === 'run' ? 0.9 : 0) + (p.state === 'roll' || p.state === 'lance' || p.state === 'thrust' || p.state === 'roll_slash' ? 1.5 : 0) + (p.state === 'leap' ? 1.2 : 0);
@@ -3058,173 +3226,209 @@ export class Game {
     rig.root.rotation.y = b.yaw;
     rig.shadow.position.set(b.pos.x, bgy + 0.03, b.pos.z);
 
-    // targets
-    let armRx = -1.0, armRy = 0, armRz = 0.22;
-    let armLx = -0.06, armLz = -0.26;
-    let bodyX = 0, bodyY = 2.15, bodyTwist = 0;
-    let legLx = 0, legRx = 0, headX = 0.06;
+    // v3.1 defaults: the Warden breathes — shoulders heave, weight rocks with each stride, the greatsword hangs
+    // heavy in the right hand and sways a beat behind the body.
+    const walk = b.moveAmt, ws = Math.sin(b.walkPhase), wc = Math.cos(b.walkPhase);
+    let armRx = -1.0 + Math.sin(t * 1.6) * 0.045, armRy = 0, armRz = 0.22 + Math.sin(t * 0.8) * 0.025;
+    let elbowRx = -0.22 + Math.sin(t * 1.6 + 0.6) * 0.03;
+    let armLx = -0.06 - ws * 0.2 * walk, armLy = 0, armLz = -0.26, elbowLx = -0.2;
+    let bodyX = 0.03 + 0.05 * walk + Math.sin(t * 1.6 + 0.5) * 0.012;
+    let bodyY = 2.15 + Math.sin(t * 1.6) * 0.05 + Math.abs(wc) * 0.14 * walk;
+    let bodyTwist = ws * 0.06 * walk, bodyRoll = ws * 0.03 * walk;
+    let spineX = Math.sin(t * 1.6 + 0.3) * 0.02, spineY = -ws * 0.12 * walk + Math.sin(t * 0.6) * 0.02, spineZ = ws * 0.05 * walk;
+    let spineYpos = 2.45 + Math.sin(t * 1.6 + 0.2) * 0.035;          // shoulder heave
+    let headX = 0.06 + Math.sin(t * 1.6 + 0.8) * 0.02, headY = -ws * 0.08 * walk;
+    let legLx = ws * 0.4 * walk, legRx = -ws * 0.4 * walk;
+    let kneeLx = 0.05 + Math.max(0, -ws) * 0.5 * walk, kneeRx = 0.05 + Math.max(0, ws) * 0.5 * walk;
     let lambda = 10;
     const deadK = b.state === 'dead' ? clamp(b.stateT / 1.8, 0, 1) : 0;
 
     switch (b.state) {
-      case 'idle': {
-        const walk = b.moveAmt;
-        const s = Math.sin(b.walkPhase);
-        bodyY = 2.15 + Math.sin(t * 1.6) * 0.05 + Math.abs(Math.cos(b.walkPhase)) * 0.14 * walk;
-        legLx = s * 0.4 * walk; legRx = -s * 0.4 * walk;
-        armRx = -1.0 + Math.sin(t * 1.6) * 0.04; armRz = 0.22;
-        armLx = -0.06 - s * 0.18 * walk; armLz = -0.26;
-        bodyX = 0.03 + 0.05 * walk;
-        break;
-      }
+      case 'idle': break;     // defaults above already carry the idle breathing + walk
       case 'sweep_tele': {
-        const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
+        // anticipation: the whole torso coils back, shoulders load, knees sink
+        const k = easeOutCubic(clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1));
         bodyTwist = 0.75 * k; bodyX = 0.05; bodyY = 2.15 - 0.12 * k;
-        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k);
-        armLx = -0.35 * k; armLz = -0.6 * k;
-        legRx = -0.12 * k;
+        spineY = 0.52 * k; spineZ = -0.06 * k; spineYpos = 2.45 - 0.06 * k;
+        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.95, k);
+        armLx = -0.35 * k; armLz = -0.6 * k; elbowLx = -0.4 * k;
+        legRx = -0.12 * k; kneeLx = 0.2 * k + 0.05; kneeRx = 0.34 * k + 0.05; headY = 0.16 * k;
         lambda = 14;
         break;
       }
       case 'sweep_hit': {
+        // explosive release — the hips fire first, the shoulder and elbow whip after (spring lag gives the trail)
         const k = easeOutCubic(clamp(b.stateT / 0.3, 0, 1));
-        bodyTwist = lerp(0.75, -0.9, k); bodyX = 0.12;
-        armRx = lerp(-0.3, -0.85, k); armRz = 1.38;
-        armLx = -0.35; armLz = -0.6;
+        bodyTwist = lerp(0.75, -0.9, k); bodyX = 0.12; bodyRoll = -0.04 * k;
+        spineY = lerp(0.52, -0.82, k); spineZ = 0.07 * k;
+        armRx = lerp(-0.3, -0.85, k); armRz = 1.38; elbowRx = lerp(-0.95, 0.14, k);
+        armLx = -0.35; armLz = -0.6; elbowLx = -0.35;
+        legRx = 0.16 * k; kneeRx = 0.3 * k + 0.05; kneeLx = 0.2 * k + 0.05;
         lambda = 34;
         break;
       }
       case 'slam_tele': {
         const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        armRx = lerp(-1.0, -2.95, k); armRz = lerp(0.22, 0.06, k);
-        armLx = lerp(-0.06, -2.55, k); armLz = lerp(-0.26, -0.05, k);
-        bodyX = lerp(0, -0.22, k); bodyY = 2.15 + 0.1 * k;
-        headX = -0.05 * k;
+        armRx = lerp(-1.0, -2.95, k); armRz = lerp(0.22, 0.06, k); elbowRx = lerp(-0.22, -0.7, k);
+        armLx = lerp(-0.06, -2.55, k); armLz = lerp(-0.26, -0.05, k); elbowLx = lerp(-0.2, -0.62, k);
+        bodyX = lerp(0, -0.22, k); bodyY = 2.15 + 0.1 * k; spineX = -0.16 * k; spineYpos = 2.45 + 0.15 * k;
+        headX = -0.05 * k; kneeLx = 0.05 + 0.24 * k; kneeRx = 0.05 + 0.24 * k;
         lambda = 12;
         break;
       }
       case 'slam_hit': {
-        armRx = -0.62; armRz = 0.04; armLx = -0.55; armLz = -0.05;
-        bodyX = 0.46; bodyY = 2.15 - 0.38; headX = 0.25;
-        legLx = -0.25; legRx = 0.22;
+        // the blade crashes down: the spine folds, shoulders drop, knees absorb the weight
+        armRx = -0.62; armRz = 0.04; elbowRx = -0.06; armLx = -0.55; armLz = -0.05; elbowLx = -0.06;
+        bodyX = 0.46; bodyY = 2.15 - 0.38; headX = 0.25; spineX = 0.3; spineYpos = 2.45 - 0.2;
+        legLx = -0.25; legRx = 0.22; kneeLx = 0.6; kneeRx = 0.48;
         lambda = 34;
         break;
       }
       case 'charge_tele': {
         const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        bodyX = 0.32 * k; bodyY = 2.15 - 0.45 * k;
-        armRx = lerp(-1.0, -1.32, k); armRz = lerp(0.22, 0.05, k);
-        armLx = -0.65 * k; armLz = -0.45 * k;
-        legLx = 0.35 * k; legRx = -0.3 * k;
+        bodyX = 0.32 * k; bodyY = 2.15 - 0.45 * k; spineX = 0.16 * k; spineYpos = 2.45 - 0.12 * k;
+        armRx = lerp(-1.0, -1.32, k); armRz = lerp(0.22, 0.05, k); elbowRx = lerp(-0.22, -0.6, k);
+        armLx = -0.65 * k; armLz = -0.45 * k; elbowLx = -0.5 * k;
+        legLx = 0.35 * k; legRx = -0.3 * k; kneeLx = 0.05 + 0.55 * k; kneeRx = 0.05 + 0.45 * k;
         headX = -0.12 * k;
         lambda = 14;
         break;
       }
       case 'charge_go': {
         const s = Math.sin(b.walkPhase);
-        bodyX = 0.36; bodyY = 2.15 - 0.42 + Math.abs(s) * 0.1;
-        armRx = -1.32; armRz = 0.05; armLx = -0.65; armLz = -0.45;
-        legLx = s * 0.75; legRx = -s * 0.75;
+        bodyX = 0.36; bodyY = 2.15 - 0.42 + Math.abs(s) * 0.1; spineX = 0.18;
+        armRx = -1.32; armRz = 0.05; elbowRx = -0.6; armLx = -0.65; armLz = -0.45; elbowLx = -0.5;
+        legLx = s * 0.75; legRx = -s * 0.75; kneeLx = 0.3 + Math.max(0, -s) * 0.6; kneeRx = 0.3 + Math.max(0, s) * 0.6;
         headX = -0.12; lambda = 30;
         break;
       }
       case 'whirl_tele': {
         const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        armRx = lerp(-1.0, 0, k); armRz = lerp(0.22, 1.45, k);
-        armLx = lerp(-0.06, 0, k); armLz = lerp(-0.26, -1.45, k);
-        bodyX = -0.08 * k; bodyY = 2.15 + 0.15 * k;
+        armRx = lerp(-1.0, 0, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.1, k);
+        armLx = lerp(-0.06, 0, k); armLz = lerp(-0.26, -1.45, k); elbowLx = lerp(-0.2, -0.1, k);
+        bodyX = -0.08 * k; bodyY = 2.15 + 0.15 * k; spineX = -0.06 * k; spineYpos = 2.45 + 0.12 * k;
+        kneeLx = 0.05 + 0.2 * k; kneeRx = 0.05 + 0.2 * k;
         lambda = 12;
         break;
       }
       case 'whirl_spin': {
-        armRx = 0; armRz = 1.45; armLx = 0; armLz = -1.45;
-        bodyX = 0.05; bodyY = 2.15 + 0.12;
-        legLx = 0.15; legRx = -0.15;
+        armRx = 0; armRz = 1.45; elbowRx = -0.1; armLx = 0; armLz = -1.45; elbowLx = -0.1;
+        bodyX = 0.05; bodyY = 2.15 + 0.12; spineYpos = 2.45 + 0.1; spineX = 0.04;
+        legLx = 0.15; legRx = -0.15; kneeLx = 0.25; kneeRx = 0.25;
         lambda = 26;
         break;
       }
       case 'sweep2_tele': {
         const k = easeOutCubic(clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1));
         bodyTwist = 0.75 * k; bodyX = 0.05; bodyY = 2.15 - 0.12 * k;
-        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k);
-        armLx = -0.35 * k; armLz = -0.6 * k;
-        legRx = -0.12 * k;
+        spineY = 0.52 * k; spineZ = -0.06 * k;
+        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.95, k);
+        armLx = -0.35 * k; armLz = -0.6 * k; elbowLx = -0.4 * k;
+        legRx = -0.12 * k; kneeLx = 0.2 * k + 0.05; kneeRx = 0.34 * k + 0.05;
         lambda = 20;
         break;
       }
       case 'slam_hold': {
         const shake = Math.sin(t * 42) * 0.02;
-        armRx = -2.95; armRz = 0.06; armLx = -2.55; armLz = -0.05;
-        bodyX = -0.26 + shake; bodyY = 2.15 + 0.12; headX = -0.08;
+        armRx = -2.95; armRz = 0.06; elbowRx = -0.7; armLx = -2.55; armLz = -0.05; elbowLx = -0.62;
+        bodyX = -0.26 + shake; bodyY = 2.15 + 0.12; headX = -0.08; spineX = -0.18; spineYpos = 2.45 + 0.16;
+        kneeLx = 0.28; kneeRx = 0.28;
         lambda = 16;
         break;
       }
       case 'phase_shift': {
         const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
         const kneel = Math.sin(Math.PI * clamp(k * 1.15, 0, 1));
-        bodyX = 0.18 + 0.44 * kneel; bodyY = 2.15 - 0.78 * kneel;
-        armRx = lerp(-1.0, -0.62, kneel); armRz = lerp(0.22, 0.04, kneel);
-        armLx = lerp(-0.06, -0.5, kneel); armLz = lerp(-0.26, -0.05, kneel);
-        legLx = 0.4 * kneel; legRx = -0.3 * kneel; headX = 0.3 * kneel;
+        bodyX = 0.18 + 0.44 * kneel; bodyY = 2.15 - 0.78 * kneel; spineX = 0.2 * kneel; spineYpos = 2.45 - 0.15 * kneel;
+        armRx = lerp(-1.0, -0.62, kneel); armRz = lerp(0.22, 0.04, kneel); elbowRx = lerp(-0.22, -0.05, kneel);
+        armLx = lerp(-0.06, -0.5, kneel); armLz = lerp(-0.26, -0.05, kneel); elbowLx = lerp(-0.2, -0.1, kneel);
+        legLx = 0.4 * kneel; legRx = -0.3 * kneel; kneeLx = 0.05 + 0.7 * kneel; kneeRx = 0.05 + 0.55 * kneel; headX = 0.3 * kneel;
         lambda = 14;
         break;
       }
       case 'last_stand': {
         const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
         const sway = Math.sin(t * 1.4) * 0.02;
-        bodyX = 0.66 + sway; bodyY = 2.15 - 1.05;
-        armRx = 0.5; armRz = -0.2; armLx = 0.45; armLz = 0.25;
-        headX = 0.55; legLx = 0.58 * (1 - k * 0.4); legRx = -0.4;
+        bodyX = 0.66 + sway; bodyY = 2.15 - 1.05; spineX = 0.3; spineYpos = 2.45 - 0.2;
+        armRx = 0.5; armRz = -0.2; elbowRx = 0.1; armLx = 0.45; armLz = 0.25; elbowLx = 0.1;
+        headX = 0.55; legLx = 0.58 * (1 - k * 0.4); legRx = -0.4; kneeLx = 0.9; kneeRx = 0.8;
         lambda = 10;
         break;
       }
       case 'stagger': {
         const sway = Math.sin(t * 2.4) * 0.03;
-        bodyX = 0.58 + sway; bodyY = 2.15 - 0.5;
-        armRx = 0.3; armRz = -0.12; armLx = 0.35; armLz = 0.18;
-        headX = 0.42; legLx = -0.2; legRx = 0.22;
+        bodyX = 0.58 + sway; bodyY = 2.15 - 0.5; spineX = 0.24; spineY = Math.sin(t * 1.9) * 0.06; spineYpos = 2.45 - 0.1;
+        armRx = 0.3; armRz = -0.12; elbowRx = 0.05; armLx = 0.35; armLz = 0.18; elbowLx = 0.05;
+        headX = 0.42; legLx = -0.2; legRx = 0.22; kneeLx = 0.5; kneeRx = 0.4;
         lambda = 16;
         break;
       }
       case 'stunned': {
         const sway = Math.sin(t * 1.7) * 0.04;
-        bodyX = 0.62 + sway; bodyY = 2.15 - 0.95;
-        armRx = 0.55; armRz = -0.2; armLx = 0.5; armLz = 0.25;
-        headX = 0.55; legLx = 0.55; legRx = -0.35;
+        bodyX = 0.62 + sway; bodyY = 2.15 - 0.95; spineX = 0.3; spineY = Math.sin(t * 1.3) * 0.07; spineYpos = 2.45 - 0.18;
+        armRx = 0.55; armRz = -0.2; elbowRx = 0.1; armLx = 0.5; armLz = 0.25; elbowLx = 0.1;
+        headX = 0.55; legLx = 0.55; legRx = -0.35; kneeLx = 0.85; kneeRx = 0.75;
         lambda = 14;
         break;
       }
       case 'recover': {
+        // v3.1: the swing carries through — the blade drags out wide and the body slowly straightens (weight returning)
         const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
-        bodyX = 0.28 * (1 - k); bodyY = 2.15 - 0.22 * (1 - k);
-        armRx = lerp(-0.7, -1.0, k); armRz = lerp(1.2, 0.22, k);
-        armLx = -0.2; armLz = -0.3;
+        const e = easeOutCubic(k);
+        bodyX = 0.28 * (1 - e); bodyY = 2.15 - 0.22 * (1 - e); bodyTwist = -0.25 * (1 - e);
+        spineX = 0.1 * (1 - e); spineY = -0.3 * (1 - e); spineYpos = 2.45 - 0.08 * (1 - e);
+        armRx = lerp(-0.7, -1.0, e); armRz = lerp(1.2, 0.22, e); elbowRx = lerp(0.1, -0.22, e);
+        armLx = -0.2; armLz = -0.3; elbowLx = -0.25;
+        kneeLx = 0.05 + 0.2 * (1 - e); kneeRx = 0.05 + 0.2 * (1 - e);
         lambda = 12;
         break;
       }
       case 'dead': {
         bodyX = easeOutCubic(deadK) * 1.2;
-        bodyY = 2.15 - easeOutCubic(deadK) * 1.55;
-        armRx = 0.35; armRz = 0.35; armLx = 0.3; armLz = -0.4;
-        headX = 0.55; legLx = 0.4; legRx = -0.3;
+        bodyY = 2.15 - easeOutCubic(deadK) * 1.55; spineX = 0.3 * deadK; spineYpos = 2.45 - 0.2 * deadK;
+        armRx = 0.35; armRz = 0.35; elbowRx = 0.05; armLx = 0.3; armLz = -0.4; elbowLx = 0.05;
+        headX = 0.55; legLx = 0.4; legRx = -0.3; kneeLx = 0.6; kneeRx = 0.5;
         lambda = 6;
         break;
       }
       default: break;
     }
 
-    const L = lambda;
-    rig.body.rotation.x = damp(rig.body.rotation.x, bodyX, L, dt);
-    rig.body.rotation.y = damp(rig.body.rotation.y, bodyTwist, L, dt);
-    rig.body.position.y = damp(rig.body.position.y, bodyY, L, dt);
-    rig.armR.rotation.x = damp(rig.armR.rotation.x, armRx, L, dt);
-    rig.armR.rotation.y = damp(rig.armR.rotation.y, armRy, L, dt);
-    rig.armR.rotation.z = damp(rig.armR.rotation.z, armRz, L, dt);
-    rig.armL.rotation.x = damp(rig.armL.rotation.x, armLx, L, dt);
-    rig.armL.rotation.z = damp(rig.armL.rotation.z, armLz, L, dt);
-    rig.legL.rotation.x = damp(rig.legL.rotation.x, legLx, L, dt);
-    rig.legR.rotation.x = damp(rig.legR.rotation.x, legRx, L, dt);
-    rig.head.rotation.x = damp(rig.head.rotation.x, headX, L, dt);
+    // ---------------- spring chain: heavy, slightly under-damped so the greatsword trails and settles on its own
+    const S = this.bPose, d = dt;
+    rig.body.rotation.x = this._spring(S.bodyX, bodyX, 14, 0.86, d);
+    rig.body.rotation.y = this._spring(S.bodyTwist, bodyTwist, 12, 0.8, d);
+    rig.body.rotation.z = this._spring(S.bodyRoll, bodyRoll, 10, 0.8, d);
+    rig.body.position.y = this._spring(S.bodyY, bodyY, 14, 0.8, d);
+    rig.spine.rotation.x = this._spring(S.spineX, spineX, 11, 0.82, d);
+    rig.spine.rotation.y = this._spring(S.spineY, spineY, 10, 0.72, d);
+    rig.spine.rotation.z = this._spring(S.spineZ, spineZ, 9, 0.72, d);
+    rig.spine.position.y = this._spring(S.spineYpos, spineYpos, 10, 0.78, d);
+    rig.head.rotation.x = this._spring(S.headX, headX, 8, 0.8, d);
+    rig.head.rotation.y = this._spring(S.headY, headY, 8, 0.78, d);
+    rig.armR.rotation.x = this._spring(S.armRx, armRx, 10, 0.66, d);
+    rig.armR.rotation.y = this._spring(S.armRy, armRy, 10, 0.66, d);
+    rig.armR.rotation.z = this._spring(S.armRz, armRz, 10, 0.66, d);
+    rig.elbowR.rotation.x = this._spring(S.elbowRx, elbowRx, 8.5, 0.62, d);
+    rig.armL.rotation.x = this._spring(S.armLx, armLx, 9, 0.7, d);
+    rig.armL.rotation.y = this._spring(S.armLy, armLy, 9, 0.7, d);
+    rig.armL.rotation.z = this._spring(S.armLz, armLz, 9, 0.7, d);
+    rig.elbowL.rotation.x = this._spring(S.elbowLx, elbowLx, 8, 0.64, d);
+    rig.legL.rotation.x = this._spring(S.legLx, legLx, 13, 0.86, d);
+    rig.legR.rotation.x = this._spring(S.legRx, legRx, 13, 0.86, d);
+    rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 12, 0.84, d);
+    rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 12, 0.84, d);
+
+    // v3.1 warm rim light hugging the Warden's back (camera-relative) — the silhouette pops out of the haze
+    const rim = this.arena ? this.arena.bossRim : null;
+    if (rim) {
+      const cam = this.camera;
+      const rx = b.pos.x - cam.position.x, rz = b.pos.z - cam.position.z;
+      const rl = Math.hypot(rx, rz) || 1;
+      rim.position.set(b.pos.x + (rx / rl) * 3.2, bgy + 4.4, b.pos.z + (rz / rl) * 3.2);
+      const rimBase = this.quality === 'low' ? 0 : (this.quality === 'high' ? 30 : 18);
+      rim.intensity = rimBase * (p2 ? 1.25 : 1) * (b.state === 'dead' ? 0.2 : 1);
+    }
 
     // ---- emissive states: eyes, blade, seams
     const mats = rig.mats;
@@ -3285,7 +3489,6 @@ export class Game {
       sh.mesh.position.copy(sh.glow.position);
       sh.mesh.rotation.y = t * 1.4 + sh.phase;
       sh.glow.material.color.setHex(p2 ? 0xff8a3a : 0xffc060);
-      sh.mesh.material === mats.core ? null : null;
     }
     // banners sway
     rig.bannerL.rotation.x = 0.12 + Math.sin(t * 1.8) * 0.06 + (b.state === 'charge_go' ? 0.5 : 0);
@@ -3302,6 +3505,192 @@ export class Game {
     if (b.state === 'stagger' && Math.random() < dt * 12) {
       this.effects.embers(new THREE.Vector3(b.pos.x, 1.5 + Math.random() * 2.5, b.pos.z), { count: 1, spread: 1.2, up: 1.6, size: 0.2, life: 0.8, color: 0xffc060 });
     }
+  }
+
+  // ================================================================ v3.1 Practice Beats (diegetic tutorial)
+  /** Called at the end of the intro / on a skipped intro: first visit (or ?tutorial=1 / TRAINING) enters Practice Beats. */
+  _maybeStartTutorial() {
+    let q = null; try { q = new URLSearchParams(location.search); } catch (e) { q = null; }
+    const off = !!q && q.get('tutorial') === '0';
+    const forced = this.pendingTutorial || (!!q && q.get('tutorial') === '1');
+    this.pendingTutorial = false;
+    if (off) return false;
+    if (!forced && this.profile.seenTutorial) return false;
+    return this.startTutorial(true);
+  }
+
+  _tutDom() {
+    if (!this._tutEls) {
+      const root = document.getElementById('tut');
+      this._tutEls = {
+        root, steps: root ? [...root.querySelectorAll('.tut-step')] : [],
+        skip: document.getElementById('tutSkip'), joy: document.getElementById('joystick'),
+      };
+    }
+    return this._tutEls;
+  }
+
+  _updateTutorialDom() {
+    const d = this._tutDom(), tu = this.tutorial;
+    if (d && d.root) {
+      d.root.hidden = !tu.active;
+      d.root.classList.toggle('done', tu.finished || (tu.active && tu.parryDone));
+      d.steps.forEach((el, i) => {
+        const done = tu.finished || i < tu.step || (i === 3 && tu.parryDone);
+        el.classList.toggle('on', tu.active && !tu.finished && i === tu.step && !(i === 3 && tu.parryDone));
+        el.classList.toggle('done', done);
+      });
+    }
+    // touch: pulse the exact button to press (never a text wall); PC keeps the keycap chips
+    document.querySelectorAll('.tbtn.tut-target').forEach((b) => b.classList.remove('tut-target'));
+    if (d && d.joy) d.joy.classList.remove('tut-target');
+    const acts = ['', 'context', 'light', 'parry'];
+    const live = tu.active && !tu.finished && tu.step < 4 && !(tu.step === 3 && tu.parryDone);
+    if (live && this.touchMode) {
+      if (tu.step === 0) { if (d && d.joy) d.joy.classList.add('tut-target'); }
+      else { const b = document.querySelector(`.tbtn[data-act="${acts[tu.step]}"]`); if (b) b.classList.add('tut-target'); }
+    }
+    tu.targetName = live ? (tu.step === 0 ? 'move' : acts[tu.step] || '') : '';
+  }
+
+  /** Start (or restart) the four-beat practice lesson. Never blocks input; SKIP is always one tap away. */
+  startTutorial(force = false) {
+    if (this.over || this.player.dead) return false;
+    if (!this.started) {
+      this.started = true; this.introActive = false; this.introT = 5.0;
+      document.body.classList.remove('intro');
+      this.hud.setStart(false); this.hud.resetTransient();
+      if (this.audio) { this.audio.init(); this.audio.setMusicState('p1'); }
+    }
+    if (!force && this.profile.seenTutorial && !this.pendingTutorial) return false;
+    this.pendingTutorial = false;
+    const p = this.player, b = this.boss, tu = this.tutorial;
+    this.introActive = false; document.body.classList.remove('intro');
+    tu.active = true; tu.finished = false; tu.step = 0; tu.stepT = 0; tu.t = 0;
+    tu.moveDist = 0; tu.parryDone = false; tu.doneT = 0; tu.retryT = 0; tu.reason = '';
+    tu.baseRoll = this.counters.rollCount; tu.baseLight = this.counters.lightCount; tu.baseStrike = 0;
+    // clean practice stage: the Fallen at the south gate, the Warden waiting just out of reach
+    p.pos.set(0, 0, 9.6); p.yaw = Math.PI; p.state = 'idle'; p.stateT = 0; p.velX = 0; p.velZ = 0; p.y = 0; p.vy = 0;
+    p.stamina = p.maxStamina; p.buffer = null; p.bufferT = 0; p.hp = Math.max(p.hp, p.maxHp * 0.6);
+    tu.lastX = p.pos.x; tu.lastZ = p.pos.z;
+    b.pos.set(0, 0, 4.4); b.yaw = 0; b.state = 'idle'; b.stateT = 0; b.stateDur = 0; b.cooldown = 99; b.hitApplied = false;
+    b.hp = b.maxHp; b.phase = 1; b.posture = 0; b.postureTimer = 0; b.attackPhase = 0;
+    this.lockOn = true; this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.24; this._camInit = false;
+    this.profile.seenTutorial = true; this.saveProfile();
+    document.body.classList.add('tutorial-on');
+    this._updateTutorialDom();
+    return true;
+  }
+
+  skipTutorial() {
+    if (!this.tutorial.active) return false;
+    this._endTutorial('skipped');
+    return true;
+  }
+
+  _endTutorial(reason) {
+    const tu = this.tutorial, b = this.boss;
+    if (!tu.active) return;
+    tu.active = false; tu.finished = reason === 'done'; tu.reason = reason; tu.targetName = '';
+    document.body.classList.remove('tutorial-on');
+    if (b.state === 'sweep_tele' || b.state === 'sweep_hit') { b.hitApplied = true; this.setBossState('idle', 0); }
+    b.cooldown = reason === 'done' ? 2.2 : 2.6;
+    this.lastAction = reason === 'done' ? 'tutorial_complete' : 'tutorial_skipped';
+    if (reason === 'done') {
+      if (this.audio && this.audio.playBell) this.audio.playBell(392, 0.14);
+      this.hud.hintStrip(this.touchMode ? 'MOVE · ROLL · LIGHT · PARRY — THE HALL IS YOURS' : 'WASD · SPACE · J · K · F · R — H: HOW TO FIGHT', 5.0);
+    }
+    this._updateTutorialDom();
+  }
+
+  _tutAdvance(step) {
+    const tu = this.tutorial;
+    tu.step = step; tu.stepT = 0; tu.retryT = 0;
+    if (step === 2) tu.baseStrike = this._tutStrikes();     // any swing counts from here (light, heavy, roll slash, thrust…)
+    if (step === 3) tu.retryT = 0.45;      // a short breath, then the Warden winds up the first slow sweep
+    this.lastAction = 'tutorial_step_' + step;
+    this._updateTutorialDom();
+  }
+
+  _tutStrikes() {
+    const c = this.counters;
+    return c.lightCount + c.heavyCount + c.rollSlashCount + c.thrustCount + c.sunderCount;
+  }
+
+  /** Four hand-pressed beats: MOVE → ROLL → STRIKE → PARRY. Watches the existing counters; never blocks a button. */
+  _updateTutorial(dt) {
+    const tu = this.tutorial, p = this.player, b = this.boss;
+    if (!tu.active) return;
+    tu.t += dt; tu.stepT += dt;
+    b.cooldown = 99;                                  // the Warden only attacks when the lesson asks him to
+    tu.moveDist += Math.hypot(p.pos.x - tu.lastX, p.pos.z - tu.lastZ);
+    tu.lastX = p.pos.x; tu.lastZ = p.pos.z;
+    if (p.hp <= 0 || p.state === 'dead') { this._endTutorial('skipped'); return; }
+    if (tu.step === 0) {
+      if (tu.moveDist >= 1.8) this._tutAdvance(1);
+    } else if (tu.step === 1) {
+      if (this.counters.rollCount > tu.baseRoll) this._tutAdvance(2);
+    } else if (tu.step === 2) {
+      if (this._tutStrikes() > (tu.baseStrike || 0)) this._tutAdvance(3);
+    } else if (tu.step === 3) {
+      if (tu.retryT > 0) tu.retryT -= dt;
+      if (!tu.parryDone) {
+        // keep the Warden squared up and at arm's length
+        const ddx = p.pos.x - b.pos.x, ddz = p.pos.z - b.pos.z; const dd = Math.hypot(ddx, ddz) || 1;
+        if (b.state === 'idle' || b.state === 'recover') {
+          b.yaw = Math.atan2(ddx, ddz);
+          if (dd > 4.6) { const k = Math.min(dd - 4.3, 2.2 * dt); b.pos.x += ddx / dd * k; b.pos.z += ddz / dd * k; }
+        } else if (b.state === 'sweep_tele' || b.state === 'sweep_hit') {
+          b.yaw = Math.atan2(ddx, ddz);              // the lesson sweep always faces the learner (never whiffs off-arc)
+        }
+        if (b.state === 'idle' && tu.retryT <= 0) {
+          b.lastAttack = 'tutorial';
+          b.yaw = Math.atan2(ddx, ddz);
+          this.setBossState('sweep_tele', 1.15);     // slow, unmistakable telegraph
+          if (this.audio && this.audio.telegraph) this.audio.telegraph('sweep');
+          tu.retryT = 0.5;
+        }
+      } else {
+        tu.doneT += dt;
+        if (tu.doneT >= 0.9) this._endTutorial('done');
+      }
+    }
+  }
+
+  getTutorialState() {
+    const tu = this.tutorial, d = this._tutDom();
+    let targetBtn = '';
+    const tb = document.querySelector('.tbtn.tut-target');
+    if (tb) targetBtn = tb.dataset.act || '';
+    else if (d && d.joy && d.joy.classList.contains('tut-target')) targetBtn = 'joystick';
+    return {
+      active: !!tu.active, step: tu.step, stepT: +tu.stepT.toFixed(2), t: +tu.t.toFixed(2), moveDist: +tu.moveDist.toFixed(2),
+      parryDone: !!tu.parryDone, finished: !!tu.finished, doneT: +tu.doneT.toFixed(2), retryT: +(tu.retryT || 0).toFixed(2),
+      reason: tu.reason || '', layout: this.touchMode ? 'touch' : 'pc',
+      panelVisible: !!(d && d.root && !d.root.hidden),
+      onStep: d && d.steps ? d.steps.map((e) => e.classList.contains('on')) : [],
+      doneStep: d && d.steps ? d.steps.map((e) => e.classList.contains('done')) : [],
+      targetBtn, targetName: tu.targetName || '', seen: !!this.profile.seenTutorial, bossState: this.boss.state,
+    };
+  }
+
+  /** v3.1 motion diagnostics for verification: joint angles + spring-chain state. */
+  getPoseDebug() {
+    const r = this.playerRig, br = this.bossRig, p = this.player, b = this.boss;
+    return {
+      bodyX: r.body.rotation.x, bodyY: r.body.position.y, bodyTwist: r.body.rotation.y, bodyRoll: r.body.rotation.z,
+      spineX: r.spine.rotation.x, spineY: r.spine.rotation.y, spineZ: r.spine.rotation.z,
+      chestY: r.chest.position.y, chestX: r.chest.rotation.x, headX: r.head.rotation.x, headY: r.head.rotation.y,
+      armRx: r.armR.rotation.x, armRz: r.armR.rotation.z, elbowRx: r.elbowR.rotation.x, handRx: r.handR.rotation.x,
+      armLx: r.armL.rotation.x, elbowLx: r.elbowL.rotation.x, legLx: r.legL.rotation.x, legRx: r.legR.rotation.x,
+      kneeLx: r.kneeL.rotation.x, kneeRx: r.kneeR.rotation.x,
+      gait: p.gait, gaitPhase: p.gaitPhase, bank: p.bank, turnRate: p.turnRate, settleT: p.settleT,
+      velX: p.velX, velZ: p.velZ, speed: Math.hypot(p.velX, p.velZ),
+      boss: { bodyX: br.body.rotation.x, bodyY: br.body.position.y, bodyTwist: br.body.rotation.y, spineY: br.spine.rotation.y, spineX: br.spine.rotation.x,
+        spineYpos: br.spine.position.y, armRx: br.armR.rotation.x, armRz: br.armR.rotation.z, elbowRx: br.elbowR.rotation.x,
+        legLx: br.legL.rotation.x, kneeLx: br.kneeL.rotation.x, kneeRx: br.kneeR.rotation.x, state: b.state, stateT: b.stateT },
+      cam: { fov: this.camera.fov, roll: this.camRollK, px: this.camera.position.x, py: this.camera.position.y, pz: this.camera.position.z, fovVel: this.camFovVel },
+    };
   }
 
   // ================================================================ main update
@@ -3334,6 +3723,7 @@ export class Game {
 
     this.updatePlayer(sdt);
     this.updateBoss(sdt);
+    if (this.tutorial.active) this._updateTutorial(sdt);
     if (this.boss.wave) this.updateWave(sdt);
     this.arena.update(sdt);
     this._drainArenaEvents();
@@ -3470,7 +3860,7 @@ export class Game {
     let prompt = null;
     if (this.choiceActive) {
       prompt = 'F — KNEEL · TAKE THE OATH   ·   J — SUNDER THE LAST OATH';
-    } else if (this.started && !this.over && !this.overview) {
+    } else if (this.started && !this.over && !this.overview && !this.tutorial.active) {
       if (p.state === 'leap') prompt = (this.touchMode ? 'LIGHT — ' : 'J — ') + 'PLUNGE';
       else if (p.state === 'vault') prompt = (this.touchMode ? 'LIGHT — ' : 'J — ') + 'AIRBORNE CLEAVE';
       else if (p.state === 'roll') prompt = p.stateT >= 0.1 ? 'J — ROLL SLASH' : null;
@@ -3591,6 +3981,11 @@ export class Game {
       epilogueT: +(this.epilogueT || 0).toFixed(2), epilogueActive: !!this.epilogueActive, choiceActive: !!this.choiceActive, choiceT: +(this.choiceT || 0).toFixed(2),
       rubbleCount: this.arena.rubble ? this.arena.rubble.length : 0, lowObstacles: this.arena.lowObstacles ? this.arena.lowObstacles().length : 0,
       gamepads: this.gamepadConnected || 0,
+      // ---- v3.1 motion / tutorial
+      gait: +p.gait.toFixed(3), bank: +p.bank.toFixed(3), turnRate: +p.turnRate.toFixed(3), speed: +Math.hypot(p.velX, p.velZ).toFixed(3),
+      settleT: +(p.settleT || 0).toFixed(2), parryAttempts: c.parryAttempts,
+      tutorialActive: !!this.tutorial.active, tutorialStep: this.tutorial.step, tutorialFinished: !!this.tutorial.finished,
+      tutorialParryDone: !!this.tutorial.parryDone, tutorialSeen: !!this.profile.seenTutorial, tutorialReason: this.tutorial.reason || '',
     };
   }
 

@@ -1,15 +1,30 @@
 // Procedural character rigs built from primitives only — no model files, no external assets.
-// v2 gothic rework:
-//   Player ("The Fallen")  — layered cuirass, sharp layered pauldrons, knight helm with glowing visor
-//                            slit + plume, verlet-simulated multi-segment cape, rune-etched longsword.
-//   Boss ("The Pillar Warden") — towering gothic plate silhouette: tiered cuirass, spired pauldrons,
-//                            horned crown helm, rotating ember core rings, tattered back cloak,
-//                            double-edged rune greatsword.
+// v3.1 — articulated skeleton + PBR skins:
+//   Player ("The Fallen"): body(waist) → spine → chest → shoulder → elbow → hand(sword); hip → knee → sabaton.
+//     Every joint is its own group so the pose code can run a lagging chain (hips lead, spine follows, shoulder,
+//     elbow and wrist trail) and blend poses with springs instead of hard snaps.
+//     Skins are MeshStandardMaterial: steel / gold carry the PMREM environment reflections plus hammered-metal
+//     normal + roughness maps; the blade is polished steel with glowing edges.
+//   Boss ("The Pillar Warden"): body(waist) → spine → (torso, pauldrons, head, shoulders → elbows → hand →
+//     greatsword); hip → knee → sabaton. Stone grained by the procedural masonry normal map.
 import * as THREE from '../vendor/three.module.min.js';
 
-const lambert = (color, opts = {}) => new THREE.MeshLambertMaterial({ color, ...opts });
-const phong = (color, opts = {}) => new THREE.MeshPhongMaterial({ color, shininess: opts.shininess ?? 26, specular: opts.specular ?? 0x6f7d96, ...opts });
 const basic = (color, opts = {}) => new THREE.MeshBasicMaterial({ color, ...opts });
+const _pbr = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, ...opts });
+/** Micro-detail attachment: hammered metal normal + roughness maps when the texture pack provides them. */
+function metalSkin(tex, normalScale = 0.5, extra = {}) {
+  const o = { ...extra };
+  if (tex && tex.metalN) { o.normalMap = tex.metalN; o.normalScale = new THREE.Vector2(normalScale, normalScale); }
+  if (tex && tex.metalR) o.roughnessMap = tex.metalR;
+  return o;
+}
+function stoneSkin(tex, normalScale = 0.8, extra = {}) {
+  const o = { ...extra };
+  if (tex && tex.stoneN) { o.normalMap = tex.stoneN; o.normalScale = new THREE.Vector2(normalScale, normalScale); }
+  if (tex && tex.stoneR) o.roughnessMap = tex.stoneR;
+  return o;
+}
+const lambert = (color, opts = {}) => _pbr(color, { roughness: 0.86, metalness: 0.0, envMapIntensity: 0.32, ...opts });
 
 function box(w, h, d, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -77,7 +92,8 @@ export class VerletCape {
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(idx);
     this.geometry = geo;
-    this.material = new THREE.MeshLambertMaterial({ map: tex.cape, side: THREE.DoubleSide, emissive: 0x0a0506 });
+    // v3.1: Standard material so the cloth catches the environment light like everything else
+    this.material = new THREE.MeshStandardMaterial({ map: tex.cape, side: THREE.DoubleSide, emissive: 0x0a0506, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.3 });
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
     scene.add(this.mesh);
@@ -90,7 +106,8 @@ export class VerletCape {
 
   update(rig, dt, time) {
     rig.root.updateMatrixWorld(true);
-    const m = rig.root.matrixWorld;
+    // v3.1: anchors ride the chest (spineInner), so torso twist/lean drags the cloth with real inertia
+    const m = (rig.capeFrame || rig.root).matrixWorld;
     const pos = this.pos, prev = this.prev;
     const anchors = this._anchors;
     for (let c = 0; c < this.cols; c++) {
@@ -166,28 +183,37 @@ export class VerletCape {
 // ================================================================== PLAYER — THE FALLEN
 export function createPlayerRig(tex, scene) {
   const root = new THREE.Group();
-  const body = new THREE.Group(); body.position.set(0, 0.92, 0);
+  const body = new THREE.Group(); body.position.set(0, 0.92, 0);       // waist / weight pivot
   const inner = new THREE.Group(); inner.position.set(0, -0.92, 0);
   root.add(body); body.add(inner);
 
+  // ---- articulated joints (v3.1) ----
+  // spine pivots at the waist (1.04), chest at the shoulder girdle (1.44); each keeps the original
+  // rig-space coordinates via an offset child, so every mesh keeps its authored position.
+  const spine = new THREE.Group(); spine.position.set(0, 1.04, 0); inner.add(spine);
+  const spineInner = new THREE.Group(); spineInner.position.set(0, -1.04, 0); spine.add(spineInner);
+  const chest = new THREE.Group(); chest.position.set(0, 1.44, 0); spineInner.add(chest);
+  const chestInner = new THREE.Group(); chestInner.position.set(0, -1.44, 0); chest.add(chestInner);
+
   const mats = {
-    steel: phong(0x4f5a74, { specular: 0x8b9ab8, shininess: 34 }),
-    steelDark: phong(0x323949, { specular: 0x5d6a82, shininess: 18 }),
-    steelLight: phong(0x8996b2, { specular: 0xb8c6e2, shininess: 48 }),
-    leather: lambert(0x2a1f1a),
-    ivory: lambert(0xe4dbc4),
-    gold: phong(0xc9a04c, { emissive: 0x3a2a08, specular: 0xffe6a8, shininess: 55 }),
-    crimson: lambert(0x7c2121),
-    crimsonDark: lambert(0x4a1216),
+    steel: _pbr(0x617091, metalSkin(tex, 0.55, { roughness: 0.34, metalness: 0.92, envMapIntensity: 1.0 })),
+    steelDark: _pbr(0x394054, metalSkin(tex, 0.5, { roughness: 0.5, metalness: 0.86, envMapIntensity: 0.8 })),
+    steelLight: _pbr(0xa2b0d0, metalSkin(tex, 0.4, { roughness: 0.22, metalness: 0.97, envMapIntensity: 1.25 })),
+    leather: lambert(0x2e221c, { roughness: 0.82 }),
+    ivory: lambert(0xe4dbc4, { roughness: 0.6 }),
+    gold: _pbr(0xd8a94e, metalSkin(tex, 0.3, { roughness: 0.2, metalness: 1.0, emissive: 0x3a2a08, envMapIntensity: 1.35 })),
+    crimson: lambert(0x7c2121, { roughness: 0.8 }),
+    crimsonDark: lambert(0x4a1216, { roughness: 0.85 }),
     black: basic(0x07080b),
     visor: basic(0xffc46a),
-    blade: basic(0xffe9b8),
+    // v3.1: the longsword blade is polished steel that mirrors the hall; the edges + runes stay glowing
+    blade: _pbr(0xcdbf9a, metalSkin(tex, 0.22, { roughness: 0.15, metalness: 1.0, emissive: 0x3a2a12, envMapIntensity: 1.4 })),
     bladeEdge: basic(0xfff6dc),
     rune: basic(0xffc86a),
-    plume: lambert(0x8e2222),
+    plume: lambert(0x9a2626, { roughness: 0.72 }),
   };
 
-  // ---- pelvis / belt / tassets
+  // ---- pelvis / belt / tassets (attached to the hips — stay level while the spine twists above them)
   inner.add(cyl(0.19, 0.17, 0.2, 8, mats.steelDark, 0, 0.92, 0));
   inner.add(box(0.42, 0.06, 0.29, mats.leather, 0, 0.985, 0));
   inner.add(box(0.3, 0.07, 0.31, mats.steelDark, 0, 0.985, 0));
@@ -198,66 +224,58 @@ export function createPlayerRig(tex, scene) {
     t.rotation.z = s * 0.16; inner.add(t);
     const trim = box(0.16, 0.035, 0.23, mats.gold, s * 0.225, 0.7, 0); trim.rotation.z = s * 0.16; inner.add(trim);
   }
-  // tabard
-  inner.add(box(0.24, 0.62, 0.03, mats.ivory, 0, 0.82, 0.155));
-  inner.add(box(0.028, 0.62, 0.04, mats.gold, -0.12, 0.82, 0.155));
-  inner.add(box(0.028, 0.62, 0.04, mats.gold, 0.12, 0.82, 0.155));
-  inner.add(box(0.16, 0.03, 0.04, mats.gold, 0, 1.09, 0.158));
 
-  // ---- layered abdomen lames + cuirass
+  // ---- spine block: abdomen lames + tabard swing with the torso
+  spineInner.add(box(0.24, 0.62, 0.03, mats.ivory, 0, 0.82, 0.155));
+  spineInner.add(box(0.028, 0.62, 0.04, mats.gold, -0.12, 0.82, 0.155));
+  spineInner.add(box(0.028, 0.62, 0.04, mats.gold, 0.12, 0.82, 0.155));
+  spineInner.add(box(0.16, 0.03, 0.04, mats.gold, 0, 1.09, 0.158));
   for (let i = 0; i < 3; i++) {
     const y = 1.05 + i * 0.065;
     const w = 0.36 + i * 0.022;
     const lame = cyl(w, w * 0.96, 0.06, 8, i % 2 ? mats.steelDark : mats.steel, 0, y, 0);
-    lame.scale.z = 0.7; inner.add(lame);
+    lame.scale.z = 0.7; spineInner.add(lame);
   }
+
+  // ---- chest block (breathing / hunch layer): cuirass, keel, gorget, pauldrons
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.19, 0.36, 6), mats.steelLight);
   torso.rotation.y = Math.PI / 6; torso.scale.z = 0.74; torso.position.set(0, 1.31, 0);
-  inner.add(torso);
-  // chest keel + gorget
-  inner.add(box(0.03, 0.32, 0.035, mats.gold, 0, 1.31, 0.185));
-  inner.add(box(0.34, 0.035, 0.21, mats.gold, 0, 1.45, 0.02));
-  const gorget = cyl(0.115, 0.165, 0.13, 8, mats.steelLight, 0, 1.55, 0); inner.add(gorget);
-  inner.add(torusFlat(0.14, 0.02, mats.gold, 0, 1.6, 0));
+  chestInner.add(torso);
+  chestInner.add(box(0.03, 0.32, 0.035, mats.gold, 0, 1.31, 0.185));
+  chestInner.add(box(0.34, 0.035, 0.21, mats.gold, 0, 1.45, 0.02));
+  const gorget = cyl(0.115, 0.165, 0.13, 8, mats.steelLight, 0, 1.55, 0); chestInner.add(gorget);
+  chestInner.add(torusFlat(0.14, 0.02, mats.gold, 0, 1.6, 0));
 
   // ---- sharp layered pauldrons
   for (const s of [-1, 1]) {
-    const g = new THREE.Group(); g.position.set(s * 0.34, 1.47, 0); inner.add(g);
-    // upper spiked shell
+    const g = new THREE.Group(); g.position.set(s * 0.34, 1.47, 0); chestInner.add(g);
     const top = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.34, 4), mats.steelLight);
     top.position.set(s * 0.07, 0.07, 0); top.rotation.z = -s * 0.95; top.rotation.y = Math.PI / 4; g.add(top);
-    // two lower lames (sharp plates)
     for (let k = 0; k < 2; k++) {
       const p = box(0.2 - k * 0.03, 0.07, 0.24 - k * 0.02, k ? mats.steelDark : mats.steel, s * (0.05 + k * 0.03), -0.04 - k * 0.075, 0);
       p.rotation.z = -s * (0.34 + k * 0.12); g.add(p);
     }
-    // gold trim bead
     const trim = octa(0.04, mats.gold, s * 0.16, 0.05, 0); g.add(trim);
   }
 
   // ---- knight helm with glowing visor slit + plume
-  const head = new THREE.Group(); head.position.set(0, 1.63, 0); inner.add(head);
+  const head = new THREE.Group(); head.position.set(0, 1.63, 0); chestInner.add(head);
   const helm = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mats.steelLight);
   helm.scale.set(1, 1.14, 1.08); helm.position.y = 0.02; head.add(helm);
-  // pointed crown
   const spire = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.19, 6), mats.steelLight);
   spire.position.set(0, 0.25, -0.02); spire.rotation.x = -0.22; head.add(spire);
-  // face plate + visor slit (glowing) + breathing slit
   const face = box(0.21, 0.19, 0.1, mats.steel, 0, -0.005, 0.125); face.rotation.x = 0.08; head.add(face);
   const jaw = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.16, 4), mats.steel);
   jaw.position.set(0, -0.15, 0.11); jaw.rotation.set(Math.PI, Math.PI / 4, 0); head.add(jaw);
   head.add(box(0.2, 0.026, 0.03, mats.black, 0, 0.035, 0.172));
   const visorSlit = box(0.175, 0.016, 0.035, mats.visor, 0, 0.018, 0.178); head.add(visorSlit);
   head.add(box(0.1, 0.012, 0.03, mats.black, 0, -0.07, 0.172));
-  // brow band + cheek guards
   head.add(box(0.28, 0.03, 0.06, mats.gold, 0, 0.085, 0.13));
   for (const s of [-1, 1]) {
     const cheek = box(0.035, 0.19, 0.17, mats.steelLight, s * 0.13, -0.04, 0.06);
     cheek.rotation.y = -s * 0.25; head.add(cheek);
   }
-  // crest ridge
   head.add(box(0.035, 0.045, 0.32, mats.ivory, 0, 0.15, -0.02));
-  // visor glow
   const visorGlowMat = new THREE.SpriteMaterial({ map: tex.glow, color: 0xffb055, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
   const visorGlow = new THREE.Sprite(visorGlowMat); visorGlow.scale.set(0.5, 0.3, 1); visorGlow.position.set(0, 0.02, 0.22); head.add(visorGlow);
   // plume — 5 chained feather segments streaming off the crown, lagging behind motion
@@ -270,37 +288,36 @@ export function createPlayerRig(tex, scene) {
     const f = new THREE.Mesh(new THREE.ConeGeometry(0.055 - i * 0.007, 0.19, 5), mats.plume);
     f.position.set(0, 0.02, -0.09); f.rotation.x = -Math.PI / 2 - 0.35;
     seg.add(f);
-    // thin gold quill accent
     seg.add(box(0.012, 0.012, 0.16, mats.gold, 0, 0.035, -0.08));
     prev.add(seg); prev = seg;
     seg.userData.base = 0.52 + i * 0.06;
     plumeSegs.push(seg);
   }
 
-  // ---- arms
-  const armL = new THREE.Group(); armL.position.set(-0.35, 1.42, 0); inner.add(armL);
-  armL.add(box(0.115, 0.3, 0.125, mats.steel, 0, -0.16, 0));
-  armL.add(torusFlat(0.075, 0.018, mats.gold, 0, -0.31, 0));
-  const elbowL = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 5), mats.steelDark);
-  elbowL.position.set(-0.02, -0.36, -0.05); elbowL.rotation.x = -Math.PI / 2; armL.add(elbowL);
-  armL.add(box(0.10, 0.28, 0.11, mats.steelDark, 0, -0.47, 0));
-  const handL = ico(0.062, mats.steelLight, 0, -0.65, 0); armL.add(handL);
-
-  const armR = new THREE.Group(); armR.position.set(0.35, 1.42, 0); inner.add(armR);
-  armR.add(box(0.115, 0.3, 0.125, mats.steel, 0, -0.16, 0));
-  armR.add(torusFlat(0.075, 0.018, mats.gold, 0, -0.31, 0));
-  const elbowR = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 5), mats.steelDark);
-  elbowR.position.set(0.02, -0.36, -0.05); elbowR.rotation.x = -Math.PI / 2; armR.add(elbowR);
-  armR.add(box(0.10, 0.28, 0.11, mats.steelDark, 0, -0.47, 0));
-  armR.add(box(0.105, 0.03, 0.115, mats.gold, 0, -0.58, 0));
-  const handR = new THREE.Group(); handR.position.set(0, -0.65, 0); armR.add(handR);
-  handR.add(ico(0.065, mats.steelLight, 0, 0, 0));
+  // ---- arms: shoulder group → elbow group → hand (v3.1 adds the forearm joint)
+  function buildArm(side) {
+    const arm = new THREE.Group(); arm.position.set(side * 0.35, 1.42, 0); chestInner.add(arm);
+    // upper arm
+    arm.add(box(0.115, 0.3, 0.125, mats.steel, 0, -0.16, 0));
+    arm.add(torusFlat(0.075, 0.018, mats.gold, 0, -0.31, 0));
+    const elbowCone = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.12, 5), mats.steelDark);
+    elbowCone.position.set(side * 0.02, -0.36, -0.05); elbowCone.rotation.x = -Math.PI / 2; arm.add(elbowCone);
+    // elbow joint (pivot at the elbow)
+    const elbow = new THREE.Group(); elbow.position.set(0, -0.36, 0); arm.add(elbow);
+    elbow.add(box(0.10, 0.28, 0.11, mats.steelDark, 0, -0.11, 0));
+    if (side > 0) elbow.add(box(0.105, 0.03, 0.115, mats.gold, 0, -0.22, 0));
+    const hand = new THREE.Group(); hand.position.set(0, -0.29, 0); elbow.add(hand);
+    hand.add(ico(side > 0 ? 0.065 : 0.062, mats.steelLight, 0, 0, 0));
+    return { arm, elbow, hand };
+  }
+  const armLb = buildArm(-1), armRb = buildArm(1);
+  const armL = armLb.arm, elbowL = armLb.elbow;
+  const armR = armRb.arm, elbowR = armRb.elbow, handR = armRb.hand;
 
   // ---- rune-etched longsword (blade extends along local -Y)
   const sword = new THREE.Group(); handR.add(sword);
   sword.add(cyl(0.03, 0.035, 0.3, 6, mats.leather, 0, 0.03, 0));
   sword.add(octa(0.055, mats.gold, 0, 0.2, 0));
-  // guard: block + angled quillons + forward spike
   sword.add(box(0.13, 0.055, 0.085, mats.gold, 0, -0.095, 0));
   for (const s of [-1, 1]) {
     const q = box(0.2, 0.034, 0.05, mats.gold, s * 0.145, -0.115, 0); q.rotation.z = -s * 0.28; sword.add(q);
@@ -308,15 +325,12 @@ export function createPlayerRig(tex, scene) {
     qtip.position.set(s * 0.25, -0.145, 0); qtip.rotation.z = -s * (Math.PI / 2 + 0.28); sword.add(qtip);
   }
   sword.add(box(0.04, 0.07, 0.06, mats.gold, 0, -0.13, 0.05));
-  // blade
+  // blade (polished steel) + glowing cutting edges + rune fuller
   sword.add(box(0.078, 1.06, 0.022, mats.blade, 0, -0.66, 0));
-  // tapered tip
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.24, 4), mats.blade);
   tip.position.set(0, -1.3, 0); tip.rotation.set(Math.PI, Math.PI / 4, 0); tip.scale.set(1, 1, 0.3); sword.add(tip);
-  // glowing cutting edges
   sword.add(box(0.012, 1.07, 0.028, mats.bladeEdge, -0.041, -0.66, 0));
   sword.add(box(0.012, 1.07, 0.028, mats.bladeEdge, 0.041, -0.66, 0));
-  // rune fuller (emissive glyph dashes)
   sword.add(box(0.018, 0.86, 0.026, mats.rune, 0, -0.64, 0.004));
   for (let i = 0; i < 5; i++) {
     const g = box(0.045, 0.012, 0.03, mats.bladeEdge, 0, -0.32 - i * 0.15, 0.004);
@@ -325,25 +339,28 @@ export function createPlayerRig(tex, scene) {
   const bladeGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: 0xffd590, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
   bladeGlow.scale.set(0.4, 1.6, 1); bladeGlow.position.set(0, -0.7, 0); sword.add(bladeGlow);
 
-  // ---- legs (cuisse / knee cop / greave / pointed sabaton)
+  // ---- legs: hip group → knee group → greave / sabaton (v3.1 adds the knee joint)
   function makeLeg(side) {
-    const g = new THREE.Group(); g.position.set(side * 0.125, 0.88, 0);
+    const g = new THREE.Group(); g.position.set(side * 0.125, 0.88, 0); inner.add(g);
+    // thigh
     g.add(cyl(0.085, 0.075, 0.36, 6, mats.steel, 0, -0.19, 0));
-    const knee = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 5), mats.steelLight);
-    knee.position.set(0, -0.4, 0.075); knee.rotation.x = Math.PI / 2; g.add(knee);
+    const kneeCop = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 5), mats.steelLight);
+    kneeCop.position.set(0, -0.4, 0.075); kneeCop.rotation.x = Math.PI / 2; g.add(kneeCop);
     g.add(torusFlat(0.08, 0.016, mats.gold, 0, -0.4, 0));
-    g.add(cyl(0.07, 0.058, 0.34, 6, mats.steelDark, 0, -0.58, 0));
-    g.add(box(0.02, 0.3, 0.025, mats.gold, 0, -0.58, 0.063));
-    g.add(box(0.13, 0.09, 0.24, mats.steelDark, 0, -0.795, 0.05));
+    // knee joint
+    const knee = new THREE.Group(); knee.position.set(0, -0.4, 0); g.add(knee);
+    knee.add(cyl(0.07, 0.058, 0.34, 6, mats.steelDark, 0, -0.18, 0));
+    knee.add(box(0.02, 0.3, 0.025, mats.gold, 0, -0.18, 0.063));
+    knee.add(box(0.13, 0.09, 0.24, mats.steelDark, 0, -0.395, 0.05));
     const toe = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 4), mats.steelLight);
-    toe.position.set(0, -0.8, 0.19); toe.rotation.x = Math.PI / 2; toe.rotation.y = Math.PI / 4; toe.scale.set(1.2, 1, 0.7); g.add(toe);
-    return g;
+    toe.position.set(0, -0.4, 0.19); toe.rotation.x = Math.PI / 2; toe.rotation.y = Math.PI / 4; toe.scale.set(1.2, 1, 0.7); knee.add(toe);
+    return { g, knee };
   }
-  const legL = makeLeg(-1), legR = makeLeg(1);
-  inner.add(legL, legR);
+  const legLb = makeLeg(-1), legRb = makeLeg(1);
+  const legL = legLb.g, legR = legRb.g, kneeL = legLb.knee, kneeR = legRb.knee;
 
   // ---- cape (verlet panel in world space) + shoulder clasps
-  for (const s of [-1, 1]) inner.add(octa(0.045, mats.gold, s * 0.27, 1.485, -0.15));
+  for (const s of [-1, 1]) chestInner.add(octa(0.045, mats.gold, s * 0.27, 1.485, -0.15));
   const cape = new VerletCape(scene, tex, { cols: 6, rows: 8, topWidth: 0.56, segLen: 0.16 });
 
   // soft blob shadow
@@ -353,8 +370,14 @@ export function createPlayerRig(tex, scene) {
   );
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.026; shadow.renderOrder = 1;
 
+  // v3.1: every rigid plate is a shadow caster for the HIGH-tier PCF soft shadow pass
+  root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  shadow.castShadow = false;
+
   return {
-    root, body, inner, head, torso, armL, armR, handR, sword, bladeGlow, legL, legR,
+    root, body, inner, spine, spineInner, chest, chestInner, head, torso,
+    armL, armR, elbowL, elbowR, handR, sword, bladeGlow, legL, legR, kneeL, kneeR,
+    capeFrame: spineInner,
     cloak: null, plume, plumeSegs, visorSlit, visorGlow, cape, capeMesh: cape.mesh, shadow, mats,
   };
 }
@@ -366,12 +389,17 @@ export function createBossRig(tex) {
   const inner = new THREE.Group(); inner.position.set(0, -2.15, 0);
   root.add(body); body.add(inner);
 
+  // v3.1 articulated spine: pivots at 2.45 so torso, pauldrons, head and arms sway around the waist
+  // (offset child keeps the original rig-space coordinates of every mesh).
+  const spine = new THREE.Group(); spine.position.set(0, 2.45, 0); inner.add(spine);
+  const spineInner = new THREE.Group(); spineInner.position.set(0, -2.45, 0); spine.add(spineInner);
+
   const mats = {
-    stone: phong(0x525b72, { emissive: 0x000000, specular: 0x8090b0, shininess: 26 }),
-    stoneDark: phong(0x373e50, { emissive: 0x000000, specular: 0x5e6a84, shininess: 18 }),
-    stoneLight: phong(0x77839d, { emissive: 0x000000, specular: 0xa9b9d8, shininess: 40 }),
-    gold: phong(0xc49a4a, { emissive: 0x5a3f0c, specular: 0xffe2a0, shininess: 50 }),
-    goldDim: phong(0x8f7238, { emissive: 0x221806, specular: 0xc8a868, shininess: 30 }),
+    stone: _pbr(0x5a6580, stoneSkin(tex, 0.85, { roughness: 0.74, metalness: 0.06, envMapIntensity: 0.36 })),
+    stoneDark: _pbr(0x394154, stoneSkin(tex, 0.9, { roughness: 0.86, metalness: 0.05, envMapIntensity: 0.28 })),
+    stoneLight: _pbr(0x8b98b4, stoneSkin(tex, 0.7, { roughness: 0.6, metalness: 0.08, envMapIntensity: 0.48 })),
+    gold: _pbr(0xd6a850, metalSkin(tex, 0.35, { roughness: 0.22, metalness: 1.0, emissive: 0x5a3f0c, envMapIntensity: 1.3 })),
+    goldDim: _pbr(0xa5843f, metalSkin(tex, 0.4, { roughness: 0.36, metalness: 0.95, emissive: 0x221806, envMapIntensity: 1.0 })),
     black: basic(0x07080b),
     eye: basic(0xff3a1e),
     eyeGlow: new THREE.SpriteMaterial({ map: tex.glow, color: 0xff4422, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -379,50 +407,46 @@ export function createBossRig(tex) {
     coreRune: basic(0xffc27a),
     swordEdge: basic(0xffc27a),
     runeGlow: basic(0xffc27a),
-    swordStone: phong(0x464e63, { emissive: 0x000000, specular: 0x7c8aa8, shininess: 22 }),
-    cloth: lambert(0x5e1c1c, { side: THREE.DoubleSide, map: tex.cloth }),
-    clothDark: lambert(0x33100f, { side: THREE.DoubleSide, map: tex.cloth }),
+    swordStone: _pbr(0x4b546c, stoneSkin(tex, 0.65, { roughness: 0.42, metalness: 0.32, envMapIntensity: 0.55 })),
+    cloth: lambert(0x5e1c1c, { side: THREE.DoubleSide, map: tex.cloth, envMapIntensity: 0.3 }),
+    clothDark: lambert(0x33100f, { side: THREE.DoubleSide, map: tex.cloth, envMapIntensity: 0.3 }),
     gapGlow: basic(0xff7a2a, { transparent: true, opacity: 0 }),
   };
 
-  // ---- legs: tiered gothic greaves, pointed knee cops, wedge sabatons
+  // ---- legs: hip group → knee group → tiered gothic greaves / sabatons
   function makeLeg(side) {
-    const g = new THREE.Group(); g.position.set(side * 0.72, 2.0, 0);
-    // cuisse (thigh) — hexagonal taper
+    const g = new THREE.Group(); g.position.set(side * 0.72, 2.0, 0); inner.add(g);
+    // thigh
     g.add(cyl(0.42, 0.36, 1.0, 6, mats.stoneDark, 0, -0.52, 0));
-    // rerebrace over thigh with gold edge
     g.add(cyl(0.46, 0.4, 0.34, 6, mats.stone, 0, -0.36, 0.04));
     g.add(box(0.06, 0.9, 0.03, mats.gold, side * 0.14, -0.55, 0.41));
-    // knee cop — pointed cone + ring
-    const knee = new THREE.Mesh(new THREE.ConeGeometry(0.33, 0.5, 6), mats.stoneLight);
-    knee.position.set(0, -1.06, 0.3); knee.rotation.x = Math.PI / 2; g.add(knee);
-    const kneeRing = torus(0.4, 0.05, mats.gold, 0, -1.06, 0.03); kneeRing.rotation.x = 0; g.add(kneeRing);
-    // greave
-    g.add(cyl(0.4, 0.33, 1.0, 6, mats.stone, 0, -1.55, 0));
-    g.add(box(0.1, 0.92, 0.12, mats.stoneLight, 0, -1.55, 0.33));    // shin keel
-    g.add(box(0.055, 0.86, 0.05, mats.gold, 0, -1.55, 0.395));
-    // sabaton: heel block + wedge + pointed toe + spur
-    g.add(box(0.6, 0.24, 0.8, mats.stoneDark, 0, -1.93, 0.12));
-    const wedge = box(0.56, 0.17, 0.62, mats.stone, 0, -1.9, 0.56); wedge.rotation.x = 0.22; g.add(wedge);
+    const kneeCop = new THREE.Mesh(new THREE.ConeGeometry(0.33, 0.5, 6), mats.stoneLight);
+    kneeCop.position.set(0, -1.06, 0.3); kneeCop.rotation.x = Math.PI / 2; g.add(kneeCop);
+    const kneeRing = torus(0.4, 0.05, mats.gold, 0, -1.06, 0.03); g.add(kneeRing);
+    // knee joint at y = -1.06
+    const knee = new THREE.Group(); knee.position.set(0, -1.06, 0); g.add(knee);
+    knee.add(cyl(0.4, 0.33, 1.0, 6, mats.stone, 0, -0.49, 0));
+    knee.add(box(0.1, 0.92, 0.12, mats.stoneLight, 0, -0.49, 0.33));
+    knee.add(box(0.055, 0.86, 0.05, mats.gold, 0, -0.49, 0.395));
+    knee.add(box(0.6, 0.24, 0.8, mats.stoneDark, 0, -0.87, 0.12));
+    const wedge = box(0.56, 0.17, 0.62, mats.stone, 0, -0.84, 0.56); wedge.rotation.x = 0.22; knee.add(wedge);
     const toe = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.55, 4), mats.stoneLight);
-    toe.position.set(0, -1.9, 0.98); toe.rotation.x = Math.PI / 2; toe.rotation.z = Math.PI / 4; toe.scale.set(1, 1, 0.6); g.add(toe);
-    g.add(box(0.3, 0.05, 0.03, mats.gold, 0, -1.8, 0.86));
+    toe.position.set(0, -0.84, 0.98); toe.rotation.x = Math.PI / 2; toe.rotation.z = Math.PI / 4; toe.scale.set(1, 1, 0.6); knee.add(toe);
+    knee.add(box(0.3, 0.05, 0.03, mats.gold, 0, -0.74, 0.86));
     const spur = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.4, 4), mats.goldDim);
-    spur.position.set(0, -1.85, -0.42); spur.rotation.x = -Math.PI / 2 - 0.3; g.add(spur);
-    return g;
+    spur.position.set(0, -0.79, -0.42); spur.rotation.x = -Math.PI / 2 - 0.3; knee.add(spur);
+    return { g, knee };
   }
-  const legL = makeLeg(-1), legR = makeLeg(1);
-  inner.add(legL, legR);
+  const legLb = makeLeg(-1), legRb = makeLeg(1);
+  const legL = legLb.g, legR = legRb.g, kneeL = legLb.knee, kneeR = legRb.knee;
 
-  // ---- pelvis + pointed tassets + loincloth
+  // ---- pelvis + pointed tassets + loincloth (hips — fixed to the waist)
   inner.add(cyl(1.02, 0.88, 0.62, 6, mats.stoneDark, 0, 2.18, 0, Math.PI / 6));
   const belt = torus(1.08, 0.075, mats.gold, 0, 2.44, 0); belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.86, 1); inner.add(belt);
-  // central pointed tasset (fauld)
   const fauld = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.5, 4), mats.stone);
   fauld.position.set(0, 1.55, 0.62); fauld.rotation.set(Math.PI, Math.PI / 4, 0); fauld.scale.set(1.1, 1, 0.32); inner.add(fauld);
   inner.add(box(0.07, 1.1, 0.05, mats.gold, 0, 1.62, 0.72));
   inner.add(octa(0.16, mats.gold, 0, 2.16, 0.78));
-  // side tassets
   for (const s of [-1, 1]) {
     const t = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.35, 4), mats.stoneDark);
     t.position.set(s * 0.92, 1.72, 0.1); t.rotation.set(Math.PI, Math.PI / 4, 0); t.rotation.z = -s * 0.2; t.scale.set(0.9, 1, 0.55); inner.add(t);
@@ -431,15 +455,13 @@ export function createBossRig(tex) {
   const loin = box(0.66, 1.2, 0.05, mats.cloth, 0, 1.42, 0.6);
   inner.add(loin);
 
-  // ---- torso: tiered gothic cuirass (waist → flared chest → high collar)
-  const waistPlate = cyl(0.95, 0.86, 0.6, 6, mats.stoneDark, 0, 2.82, 0, Math.PI / 6); inner.add(waistPlate);
+  // ---- torso: tiered gothic cuirass (waist → flared chest → high collar) — hangs off the spine
+  const waistPlate = cyl(0.95, 0.86, 0.6, 6, mats.stoneDark, 0, 2.82, 0, Math.PI / 6); spineInner.add(waistPlate);
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 0.94, 1.36, 6), mats.stone);
-  torso.rotation.y = Math.PI / 6; torso.position.set(0, 3.62, 0); inner.add(torso);
-  // upper chest plate: broad angular slab + keel
-  const chest = box(1.62, 0.52, 0.42, mats.stoneLight, 0, 4.02, 0.86); inner.add(chest);
+  torso.rotation.y = Math.PI / 6; torso.position.set(0, 3.62, 0); spineInner.add(torso);
+  const chest = box(1.62, 0.52, 0.42, mats.stoneLight, 0, 4.02, 0.86); spineInner.add(chest);
   const keel = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.5, 4), mats.stoneLight);
-  keel.position.set(0, 3.72, 1.02); keel.rotation.set(Math.PI, Math.PI / 4, 0); keel.scale.set(1.15, 1, 0.46); inner.add(keel);
-  // gold kintsugi seams across torso
+  keel.position.set(0, 3.72, 1.02); keel.rotation.set(Math.PI, Math.PI / 4, 0); keel.scale.set(1.15, 1, 0.46); spineInner.add(keel);
   const seamSpecs = [
     [0.07, 1.35, 0.04, -0.6, 3.95, 1.0], [0.06, 1.05, 0.04, 0.66, 3.15, 1.02],
     [0.06, 0.9, 0.04, -0.82, 2.95, 0.86], [0.05, 0.85, 0.04, 0.4, 4.14, 0.86],
@@ -447,22 +469,20 @@ export function createBossRig(tex) {
   ];
   for (const [w, h, d, x, y, z] of seamSpecs) {
     const s = box(w, h, d, mats.gold, x, y, z);
-    s.rotation.z = (x < 0 ? -1 : 1) * 0.42; inner.add(s);
+    s.rotation.z = (x < 0 ? -1 : 1) * 0.42; spineInner.add(s);
   }
-  // gorget / high spiked collar
-  inner.add(cyl(0.58, 0.92, 0.42, 6, mats.stoneDark, 0, 4.5, 0, Math.PI / 6));
+  spineInner.add(cyl(0.58, 0.92, 0.42, 6, mats.stoneDark, 0, 4.5, 0, Math.PI / 6));
   for (const s of [-1, 1]) {
     const c = box(0.34, 0.85, 0.16, mats.stone, s * 0.66, 4.98, -0.12);
-    c.rotation.z = s * 0.3; c.rotation.x = -0.16; inner.add(c);
-    const colEdge = box(0.04, 0.8, 0.05, mats.gold, s * 0.72, 4.98, -0.04); colEdge.rotation.z = s * 0.3; inner.add(colEdge);
+    c.rotation.z = s * 0.3; c.rotation.x = -0.16; spineInner.add(c);
+    const colEdge = box(0.04, 0.8, 0.05, mats.gold, s * 0.72, 4.98, -0.04); colEdge.rotation.z = s * 0.3; spineInner.add(colEdge);
   }
 
   // ---- ember core: glowing octahedron + rotating rune rings
-  const sigil = new THREE.Group(); sigil.position.set(0, 3.44, 1.28); inner.add(sigil);
+  const sigil = new THREE.Group(); sigil.position.set(0, 3.44, 1.28); spineInner.add(sigil);
   const coreRingA = torus(0.46, 0.06, mats.gold, 0, 0, 0); sigil.add(coreRingA);
   const coreRingB = torus(0.58, 0.028, mats.coreRune, 0, 0, 0); sigil.add(coreRingB);
   const coreRingC = torus(0.34, 0.022, mats.coreRune, 0, 0, 0); sigil.add(coreRingC);
-  // rune ticks on outer ring
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     const tick = box(0.045, 0.16, 0.04, mats.gold, Math.cos(a) * 0.58, Math.sin(a) * 0.58, 0);
@@ -480,45 +500,38 @@ export function createBossRig(tex) {
   for (const s of [-1, 1]) {
     const sh = new THREE.Mesh(shoulderGeo, mats.stoneLight);
     sh.position.set(s * 1.82, 4.42, 0); sh.scale.set(1.16, 0.92, 1.06);
-    sh.rotation.set(0.3 * s, 0.5, 0.2 * s); inner.add(sh);
-    // layered spiked plates on top (two tiers)
+    sh.rotation.set(0.3 * s, 0.5, 0.2 * s); spineInner.add(sh);
     const p1 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.25, 4), mats.stone);
-    p1.position.set(s * 2.08, 5.06, 0); p1.rotation.z = -s * 0.62; p1.rotation.y = Math.PI / 4; p1.scale.set(1, 1, 0.8); inner.add(p1);
+    p1.position.set(s * 2.08, 5.06, 0); p1.rotation.z = -s * 0.62; p1.rotation.y = Math.PI / 4; p1.scale.set(1, 1, 0.8); spineInner.add(p1);
     const p2 = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.9, 4), mats.stoneLight);
-    p2.position.set(s * 1.66, 5.18, 0.06); p2.rotation.z = -s * 0.24; p2.rotation.y = Math.PI / 4; p2.scale.set(1, 1, 0.72); inner.add(p2);
-    const plate = box(1.0, 0.2, 1.2, mats.stoneDark, s * 2.05, 4.3, 0); plate.rotation.z = s * 0.32; inner.add(plate);
-    const plateTrim = box(1.02, 0.05, 1.22, mats.gold, s * 2.05, 4.41, 0); plateTrim.rotation.z = s * 0.32; inner.add(plateTrim);
-    // gold trim ring
+    p2.position.set(s * 1.66, 5.18, 0.06); p2.rotation.z = -s * 0.24; p2.rotation.y = Math.PI / 4; p2.scale.set(1, 1, 0.72); spineInner.add(p2);
+    const plate = box(1.0, 0.2, 1.2, mats.stoneDark, s * 2.05, 4.3, 0); plate.rotation.z = s * 0.32; spineInner.add(plate);
+    const plateTrim = box(1.02, 0.05, 1.22, mats.gold, s * 2.05, 4.41, 0); plateTrim.rotation.z = s * 0.32; spineInner.add(plateTrim);
     const trim = torus(0.5, 0.06, mats.gold, s * 1.78, 4.42, 0);
-    trim.rotation.y = Math.PI / 2; trim.scale.set(1.05, 0.95, 1); inner.add(trim);
-    // ember vent gap between pauldron and chest (lights up in phase 2)
+    trim.rotation.y = Math.PI / 2; trim.scale.set(1.05, 0.95, 1); spineInner.add(trim);
     const gap = box(0.16, 0.56, 0.5, mats.gapGlow, s * 1.44, 4.3, 0.18);
-    gap.rotation.z = s * 0.2; inner.add(gap); gaps.push(gap);
-    // floating shard + glow
+    gap.rotation.z = s * 0.2; spineInner.add(gap); gaps.push(gap);
     for (let k = 0; k < 2; k++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: 0xffc060, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
       sp.scale.set(1.3, 1.3, 1);
-      inner.add(sp);
+      spineInner.add(sp);
       const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.14 + k * 0.05, 0), k === 0 ? mats.gold : mats.core);
-      inner.add(shard);
+      spineInner.add(shard);
       shards.push({ mesh: shard, glow: sp, side: s, k, phase: Math.random() * 6 });
     }
   }
 
   // ---- head: horned crown helm
-  const head = new THREE.Group(); head.position.set(0, 4.82, 0.12);
+  const head = new THREE.Group(); head.position.set(0, 4.82, 0.12); spineInner.add(head);
   const helm = cyl(0.34, 0.48, 0.72, 6, mats.stoneDark, 0, 0, 0);
   head.add(helm);
-  // pointed face mask + chin
   const mask = box(0.56, 0.5, 0.22, mats.stone, 0, -0.02, 0.34); mask.rotation.x = 0.06; head.add(mask);
   const chin = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.55, 4), mats.stoneLight);
   chin.position.set(0, -0.44, 0.3); chin.rotation.set(Math.PI, Math.PI / 4, 0); chin.scale.set(1, 1, 0.7); head.add(chin);
-  // angered brow plates
   const brow = box(0.9, 0.13, 0.52, mats.stoneLight, 0, 0.3, 0.12); head.add(brow);
   for (const s of [-1, 1]) {
     const b = box(0.42, 0.11, 0.2, mats.stoneLight, s * 0.26, 0.2, 0.46); b.rotation.z = s * 0.3; head.add(b);
   }
-  // crown of spikes
   for (let i = 0; i < 7; i++) {
     const a = -1.05 + i * 0.35;
     const tall = i === 3 ? 1.0 : 0.5 + (i % 2) * 0.16;
@@ -527,7 +540,6 @@ export function createBossRig(tex) {
     spike.rotation.set(Math.cos(a) * 0.28, 0, -Math.sin(a) * 0.28);
     head.add(spike);
   }
-  // two great curved horns (3 segments each)
   for (const s of [-1, 1]) {
     const h1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.55, 6), mats.stoneLight);
     h1.position.set(s * 0.5, 0.42, -0.02); h1.rotation.z = -s * 1.02; head.add(h1);
@@ -536,9 +548,7 @@ export function createBossRig(tex) {
     const h3 = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.55, 6), mats.goldDim);
     h3.position.set(s * 1.12, 1.04, -0.06); h3.rotation.z = -s * 0.26; head.add(h3);
   }
-  // forehead gem
   head.add(octa(0.12, mats.gold, 0, 0.42, 0.42));
-  // eyes: dark sockets + burning slits + glows
   head.add(box(0.74, 0.17, 0.08, mats.black, 0, 0.06, 0.47));
   const eyeL = box(0.2, 0.055, 0.08, mats.eye, -0.2, 0.06, 0.5);
   const eyeR = box(0.2, 0.055, 0.08, mats.eye, 0.2, 0.06, 0.5);
@@ -546,24 +556,25 @@ export function createBossRig(tex) {
   head.add(eyeL, eyeR);
   const eyeGlowL = new THREE.Sprite(mats.eyeGlow); eyeGlowL.scale.set(0.78, 0.78, 1); eyeGlowL.position.set(-0.2, 0.06, 0.58); head.add(eyeGlowL);
   const eyeGlowR = new THREE.Sprite(mats.eyeGlow); eyeGlowR.scale.set(0.78, 0.78, 1); eyeGlowR.position.set(0.2, 0.06, 0.58); head.add(eyeGlowR);
-  inner.add(head);
 
-  // ---- arms: layered plates + elbow couter + finned vambrace
+  // ---- arms: shoulder group → elbow group → hand / greatsword
   function buildArm(side, withHand) {
-    const arm = new THREE.Group(); arm.position.set(side * 1.95, 4.3, 0);
+    const arm = new THREE.Group(); arm.position.set(side * 1.95, 4.3, 0); spineInner.add(arm);
     arm.add(cyl(0.36, 0.3, 1.05, 6, mats.stone, 0, -0.56, 0));
     arm.add(cyl(0.4, 0.36, 0.3, 6, mats.stoneLight, 0, -0.36, 0));
-    const elbow = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.56, 6), mats.stoneDark);
-    elbow.position.set(0, -1.16, -0.26); elbow.rotation.x = -Math.PI / 2; arm.add(elbow);
+    const elbowCone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.56, 6), mats.stoneDark);
+    elbowCone.position.set(0, -1.16, -0.26); elbowCone.rotation.x = -Math.PI / 2; arm.add(elbowCone);
     arm.add(torusFlat(0.34, 0.055, mats.gold, 0, -1.16, 0));
-    arm.add(cyl(0.33, 0.25, 1.05, 6, mats.stoneDark, 0, -1.72, 0));
-    // gothic fin on outer forearm
+    // elbow joint at y = -1.16
+    const elbow = new THREE.Group(); elbow.position.set(0, -1.16, 0); arm.add(elbow);
+    elbow.add(cyl(0.33, 0.25, 1.05, 6, mats.stoneDark, 0, -0.56, 0));
     const fin = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.85, 4), mats.stoneLight);
-    fin.position.set(side * 0.34, -1.72, 0); fin.rotation.z = -side * (Math.PI / 2 - 0.25); fin.scale.set(1, 1, 0.55); arm.add(fin);
-    arm.add(box(0.07, 0.86, 0.06, mats.gold, 0, -1.7, 0.3));
-    arm.add(box(0.34, 0.16, 0.36, mats.goldDim, 0, -2.25, 0));
+    fin.position.set(side * 0.34, -0.56, 0); fin.rotation.z = -side * (Math.PI / 2 - 0.25); fin.scale.set(1, 1, 0.55); elbow.add(fin);
+    elbow.add(box(0.07, 0.86, 0.06, mats.gold, 0, -0.54, 0.3));
+    elbow.add(box(0.34, 0.16, 0.36, mats.goldDim, 0, -1.09, 0));
+    let handR = null;
     if (withHand) {
-      const handR = new THREE.Group(); handR.position.set(0, -2.5, 0); arm.add(handR);
+      handR = new THREE.Group(); handR.position.set(0, -1.34, 0); elbow.add(handR);
       handR.add(ico(0.44, mats.stone, 0, 0, 0));
       for (let k = 0; k < 3; k++) {
         const kn = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.3, 4), mats.goldDim);
@@ -571,40 +582,35 @@ export function createBossRig(tex) {
       }
       arm.userData.hand = handR;
     } else {
-      const fist = ico(0.47, mats.stone, 0, -2.5, 0); arm.add(fist);
+      const fist = ico(0.47, mats.stone, 0, -1.34, 0); elbow.add(fist);
     }
-    return arm;
+    return { arm, elbow, handR };
   }
-  const armL = buildArm(-1, false);
-  const armR = buildArm(1, true);
-  const handR = armR.userData.hand;
-  inner.add(armL, armR);
+  const armLb = buildArm(-1, false), armRb = buildArm(1, true);
+  const armL = armLb.arm, armR = armRb.arm, elbowL = armLb.elbow, elbowR = armRb.elbow, handR = armRb.handR;
 
   // ---- double-edged rune greatsword
   const sword = new THREE.Group(); handR.add(sword);
   sword.add(cyl(0.14, 0.16, 1.0, 6, mats.stoneDark, 0, 0.22, 0));
   for (const gy of [0.0, 0.16, 0.32]) sword.add(torusFlat(0.17, 0.04, mats.gold, 0, gy, 0));
-  // guard: block + long tapered quillons
   sword.add(box(0.66, 0.34, 0.44, mats.goldDim, 0, -0.3, 0));
   for (const s of [-1, 1]) {
     const q = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.95, 4), mats.goldDim);
     q.position.set(s * 0.74, -0.42, 0); q.rotation.z = -s * (Math.PI / 2 + 0.2); sword.add(q);
   }
   sword.add(octa(0.17, mats.core, 0, -0.3, 0.28));
-  // blade slab + twin glowing edges + rune fuller
   sword.add(box(0.62, 3.55, 0.15, mats.swordStone, 0, -2.12, 0));
   sword.add(box(0.2, 3.45, 0.17, mats.swordStone, -0.38, -2.12, 0));
   sword.add(box(0.2, 3.45, 0.17, mats.swordStone, 0.38, -2.12, 0));
-  sword.add(box(0.075, 3.5, 0.185, mats.swordEdge, -0.52, -2.12, 0));   // edge L
-  sword.add(box(0.075, 3.5, 0.185, mats.swordEdge, 0.52, -2.12, 0));    // edge R
-  sword.add(box(0.05, 3.3, 0.18, mats.goldDim, -0.26, -2.12, 0));       // bevel L
-  sword.add(box(0.05, 3.3, 0.18, mats.goldDim, 0.26, -2.12, 0));        // bevel R
-  sword.add(box(0.12, 3.0, 0.185, mats.runeGlow, 0, -2.14, 0));         // rune fuller
+  sword.add(box(0.075, 3.5, 0.185, mats.swordEdge, -0.52, -2.12, 0));
+  sword.add(box(0.075, 3.5, 0.185, mats.swordEdge, 0.52, -2.12, 0));
+  sword.add(box(0.05, 3.3, 0.18, mats.goldDim, -0.26, -2.12, 0));
+  sword.add(box(0.05, 3.3, 0.18, mats.goldDim, 0.26, -2.12, 0));
+  sword.add(box(0.12, 3.0, 0.185, mats.runeGlow, 0, -2.14, 0));
   for (let i = 0; i < 6; i++) {
     const g = box(0.34, 0.07, 0.19, mats.runeGlow, 0, -0.72 - i * 0.48, 0);
     g.rotation.z = i % 2 ? 0.6 : -0.6; sword.add(g);
   }
-  // tip: tapered spike with glowing edges
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.52, 1.1, 4), mats.swordStone);
   tip.rotation.set(Math.PI, Math.PI / 4, 0); tip.scale.set(1, 1, 0.22); tip.position.set(0, -4.42, 0); sword.add(tip);
   const tipEdgeL = box(0.07, 0.95, 0.16, mats.swordEdge, -0.2, -4.42, 0); sword.add(tipEdgeL);
@@ -613,7 +619,7 @@ export function createBossRig(tex) {
   const swordGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: 0xffb060, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending }));
   swordGlow.scale.set(2.2, 5.2, 1); swordGlow.position.set(0, -2.3, 0); sword.add(swordGlow);
 
-  // ---- tattered back cloak: two swaying groups of layered strips
+  // ---- tattered back cloak: two swaying groups of layered strips (hung from the shoulders → spine)
   function cloakGroup(side, topY, strips) {
     const g = new THREE.Group(); g.position.set(side * 0.5, topY, -0.8);
     for (const [ox, w, h, dz, mat, tilt] of strips) {
@@ -622,7 +628,7 @@ export function createBossRig(tex) {
       g.add(strip);
       const hem = box(w * 0.92, 0.05, 0.03, mats.goldDim, ox, -h + 0.06, dz + 0.02); g.add(hem);
     }
-    inner.add(g);
+    spineInner.add(g);
     return g;
   }
   const bannerL = cloakGroup(-1, 4.6, [
@@ -642,8 +648,13 @@ export function createBossRig(tex) {
   );
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.03; shadow.renderOrder = 1;
 
+  // v3.1: the Warden's plates cast the HIGH-tier soft shadow
+  root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  shadow.castShadow = false;
+
   return {
-    root, body, inner, torso, head, armL, armR, handR, sword, swordGlow, legL, legR, headBase: 4.82,
+    root, body, inner, spine, spineInner, torso, head, armL, armR, elbowL, elbowR, handR, sword, swordGlow,
+    legL, legR, kneeL, kneeR, headBase: 4.82,
     eyeL, eyeR, eyeGlowL, eyeGlowR, sigil, sigilRing, coreRingA, coreRingB, coreRingC, coreRings: [coreRingA, coreRingB, coreRingC],
     core, coreGlow, shards, gaps, bannerL, bannerR, shadow, mats,
   };
@@ -684,7 +695,6 @@ export function createPlayerSilhouette(rig) {
     r.renderOrder = 18; r.visible = false; r.frustumCulled = false;
     src.parent.add(r); rim.push(r);
   }
-  // world-space verlet cape panel: shares the simulated geometry, fill layer only
   if (rig.capeMesh) {
     const c = new THREE.Mesh(rig.capeMesh.geometry, fillMat);
     c.renderOrder = 19; c.visible = false; c.frustumCulled = false;

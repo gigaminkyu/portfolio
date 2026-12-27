@@ -28,7 +28,12 @@ PORT = 8877
 BASE = 'https://gigaminkyu.github.io/portfolio/souls-arena/'
 URL = BASE if MODE == 'live' else f'http://127.0.0.1:{PORT}/index.html'
 ARGS = ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-        "--disable-gpu-sandbox", "--disable-gpu-watchdog", "--autoplay-policy=no-user-gesture-required"]
+        "--disable-gpu-sandbox", "--disable-gpu-watchdog", "--autoplay-policy=no-user-gesture-required",
+        "--disable-dev-shm-usage"]
+# container /dev/shm is tiny (64 MB): park Chromium's shared-memory files on the workspace disk instead
+_CHROME_TMP = '/workspace/.chrome-tmp'
+os.makedirs(_CHROME_TMP, exist_ok=True)
+CHROME_ENV = dict(os.environ); CHROME_ENV['TMPDIR'] = _CHROME_TMP
 
 HANGUL = re.compile(r'[\uac00-\ud7a3\u3131-\u318e]')
 SRC_FILES = ['index.html', 'style.css', 'favicon.svg'] + ['src/' + n for n in [
@@ -106,6 +111,12 @@ def main():
 
     def adv(page, seconds, until=None):
         n = max(1, int(round(seconds * 60)))
+        if until is None:
+            # v3.1: one round-trip per adv() instead of one per frame (state stays identical)
+            try:
+                return page.evaluate('(n) => window.__SOULS_DEBUG__.advanceN ? window.__SOULS_DEBUG__.advanceN(n) : (() => { let s = null; for (let i = 0; i < n; i++) s = window.__SOULS_DEBUG__.advance(1/60); return s; })()', n)
+            except Exception:
+                pass
         st = None
         for _ in range(n):
             st = page.evaluate('window.__SOULS_DEBUG__.advance(1/60)')
@@ -194,7 +205,7 @@ def main():
         }""", [px, pz, bx, bz, ember, freeze_boss])
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=ARGS)
+        browser = p.chromium.launch(headless=True, args=ARGS, env=CHROME_ENV)
 
         # ================================================================ DESKTOP 1280x720 (fresh profile)
         ctx = browser.new_context(viewport={'width': 1280, 'height': 720}, device_scale_factor=1)
@@ -276,7 +287,7 @@ def main():
             artBg: getComputedStyle(document.querySelector('.start-art')).backgroundImage.slice(0, 200),
         })""")
         report['states']['start'] = s0
-        check('v3_start_copy_eyebrow', s0['eyebrow'] == 'ONE ROOM · SIX OATHS · ZERO ASSETS', s0['eyebrow'])
+        check('v3_start_copy_eyebrow', s0['eyebrow'] == 'ONE ROOM · SIX OATHS · BROKEN HALL', s0['eyebrow'])
         check('v3_start_copy_title_sub', s0['title'] == 'THE PILLAR WARDEN' and s0['sub'] == 'KEEPER OF THE BROKEN HALL', s0['title'])
         check('v3_start_tagline', s0['tagline'] == 'Six oaths keep him standing.', s0['tagline'])
         check('v3_start_button_enter_the_hall', s0['btn'] == 'ENTER THE HALL', s0['btn'])
@@ -298,6 +309,11 @@ def main():
         report['copy']['start_visible_hits'] = ch[:8]
         check('v3_copy_start_visible_banned_zero', len(ch) == 0, ch[:6])
         check('souls-v3-01b-start.png saved', shot(page, 'souls-v3-01b-start.png'))
+        check('souls-v31-01-start.png saved', shot(page, 'souls-v31-01-start.png', settle_ms=420))
+        # v3.1: the title offers TRAINING (Practice Beats); on a desktop the touch UI is fully hidden and the steps read as keycaps
+        tr = page.evaluate("""() => ({ train: (document.getElementById('trainBtn') || {}).textContent || '', touchUI: getComputedStyle(document.getElementById('touchUI')).display, bodyTouch: document.body.classList.contains('touch'), stepKbd: [...document.querySelectorAll('#tutSteps kbd')].map(k => k.textContent), stepLabels: [...document.querySelectorAll('#tutSteps .tut-step span')].map(k => k.textContent), touchBtn: [...document.querySelectorAll('.tbtn')].every(b => b.getBoundingClientRect().width === 0) })""")
+        check('v31_title_training_button', tr['train'].strip() == 'TRAINING' and tr['stepKbd'] == ['WASD', 'SPACE', 'J', 'F'] and tr['stepLabels'] == ['MOVE', 'ROLL', 'STRIKE', 'PARRY'], tr)
+        check('v31_pc_touch_ui_hidden', tr['touchUI'] == 'none' and tr['bodyTouch'] is False and tr['touchBtn'] is True, tr)
 
         # ---- v3 P1-0: title keys M / H / P must not start the game
         page.keyboard.press('KeyM'); page.keyboard.press('KeyH'); page.keyboard.press('KeyP')
@@ -322,6 +338,11 @@ def main():
         check('v3_intro_end_hint_strip', page.evaluate("() => [document.getElementById('hintStrip').classList.contains('show'), document.getElementById('hintStrip').textContent]")[0] is True, page.evaluate("() => document.getElementById('hintStrip').textContent"))
         check('v3_intro_end_music_p1', st(page)['musicState'] == 'p1', st(page)['musicState'])
         check('v3_seen_intro_saved', page.evaluate("() => JSON.parse(localStorage.getItem('pillarwarden.v3.profile')).seenIntro") is True)
+        tut0 = page.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        report['states']['tutorial_after_intro'] = tut0
+        check('v31_tutorial_auto_first_visit', tut0['active'] is True and tut0['step'] == 0 and tut0['panelVisible'] is True and tut0['layout'] == 'pc' and tut0['onStep'] == [True, False, False, False], tut0)
+        check('v31_tutorial_seen_saved', page.evaluate("() => JSON.parse(localStorage.getItem('pillarwarden.v3.profile')).seenTutorial") is True)
+        check('v31_tutorial_does_not_block_input', page.evaluate("() => { const g = window.__SOULS_DEBUG__.game; const n = g.counters.lightCount; const ok = g.tryLight(); return ok === true && g.counters.lightCount === n + 1; }") is True)
         # reload → second visit auto-skips the intro
         page.reload(wait_until='load')
         page.wait_for_function('() => window.__SOULS_DEBUG__ && window.__SOULS_DEBUG__.getState().ready', timeout=30000)
@@ -923,6 +944,260 @@ def main():
         ha, hah = hangul_state(page)
         check('v3_zero_hangul_dom_active', len(hah) == 0, hah[:6])
 
+        # ================================================================ v3.1 — PBR REALISM PASS (Wukong-style)
+        reset_game(page)
+        page.evaluate("() => window.__SOULS_DEBUG__.setQuality('high')")
+        pbr_h = page.evaluate("() => window.__SOULS_DEBUG__.pbr()")
+        pbr_m = page.evaluate("() => { window.__SOULS_DEBUG__.setQuality('mid'); return window.__SOULS_DEBUG__.pbr(); }")
+        pbr_l = page.evaluate("() => { window.__SOULS_DEBUG__.setQuality('low'); return window.__SOULS_DEBUG__.pbr(); }")
+        report['states']['pbr'] = {'high': pbr_h, 'mid': pbr_m, 'low': pbr_l}
+        check('v31_pbr_high_env_and_shadows', pbr_h['env'] is True and pbr_h['envMap'] is True and pbr_h['castShadow'] is True and pbr_h['shadowMapSize'] == 1024 and pbr_h['shadows'] is True, pbr_h)
+        check('v31_pbr_mid_env_no_shadow', pbr_m['env'] is True and pbr_m['castShadow'] is False and pbr_m['quality'] == 'mid', pbr_m)
+        check('v31_pbr_low_safe_fallback', pbr_l['env'] is False and pbr_l['castShadow'] is False and pbr_l['quality'] == 'low', pbr_l)
+        check('v31_pbr_aces_tone_exposure', pbr_h['toneMapping'] == 4 and pbr_h['exposure'] == 1.0 and pbr_m['exposure'] == 1.03 and pbr_l['exposure'] == 1.1, (pbr_h['toneMapping'], pbr_h['exposure'], pbr_m['exposure'], pbr_l['exposure']))
+        check('v31_pbr_fog_exp2_tiers', pbr_h['fogExp2'] is True and pbr_m['fogExp2'] is True and pbr_l['fogExp2'] is True and pbr_h['fogDensity'] == 0.0165 and pbr_l['fogDensity'] == 0.011, (pbr_h['fogDensity'], pbr_m['fogDensity'], pbr_l['fogDensity']))
+        page.evaluate("() => window.__SOULS_DEBUG__.setQuality('high')")
+        page.evaluate("() => window.__SOULS_DEBUG__.advance(0.05)")
+        mats = page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const g = d.game, pr = g.playerRig, br = g.bossRig, a = g.arena; const std = (m) => !!m && m.isMeshStandardMaterial === true;
+            return {
+              steel: std(pr.mats.steel) && !!pr.mats.steel.normalMap && !!pr.mats.steel.roughnessMap && pr.mats.steel.metalness >= 0.9 && pr.mats.steel.roughness <= 0.4,
+              goldP: std(pr.mats.gold) && pr.mats.gold.metalness >= 0.95 && !!pr.mats.gold.normalMap && !!pr.mats.gold.roughnessMap,
+              blade: std(pr.mats.blade) && pr.mats.blade.metalness >= 0.95 && pr.mats.blade.roughness <= 0.25,
+              stone: std(br.mats.stone) && !!br.mats.stone.normalMap && !!br.mats.stone.roughnessMap,
+              goldB: std(br.mats.gold) && br.mats.gold.metalness >= 0.95,
+              sword: std(br.mats.swordStone) && !!br.mats.swordStone.normalMap,
+              floor: std(a._floorMat) && !!a._floorMat.normalMap && !!a._floorMat.roughnessMap && !!a._floorMat.aoMap && a._floorMat.roughness === 1.0,
+              floorDerived: a._floorPbrDerived === true,
+              floorMapW: a._floorMat.normalMap && a._floorMat.normalMap.image ? a._floorMat.normalMap.image.width : 0,
+              shaft: std(a.pillars[0].shaftMat) && !!a.pillars[0].shaftMat.normalMap && !!a.pillars[0].shaftMat.roughnessMap && !!a.pillars[0].shaftMat.aoMap,
+              stoneMat: std(a._mats.stone) && !!a._mats.stone.normalMap, iron: std(a._mats.iron) && a._mats.iron.metalness >= 0.85,
+              godRays: a.godRays.length, extraRays: a.godRays.filter(r => r.mesh.userData.extraRay === true).length,
+              ashFall: a.ashFall ? a.ashFall.count : 0, rim: a.bossRim ? a.bossRim.intensity : -1, env: !!g.scene.environment,
+            }; }""")
+        report['states']['pbr_materials'] = mats
+        check('v31_pbr_player_armor_standard_maps', mats['steel'] and mats['goldP'] and mats['blade'], mats)
+        check('v31_pbr_boss_armor_standard_maps', mats['stone'] and mats['goldB'] and mats['sword'], mats)
+        check('v31_pbr_floor_and_pillar_derived_maps', mats['floor'] and mats['shaft'] and mats['stoneMat'] and mats['iron'] and mats['floorMapW'] >= 256, mats)
+        check('v31_pbr_floor_art_slot_derives_maps', mats['floorDerived'] is True, mats['floorDerived'])
+        check('v31_pbr_atmosphere_godrays_ash_rim', mats['godRays'] == 9 and mats['extraRays'] == 3 and mats['ashFall'] == 72 and mats['rim'] > 0 and mats['env'] is True, (mats['godRays'], mats['extraRays'], mats['ashFall'], mats['rim']))
+        shad = page.evaluate("""() => { const g = window.__SOULS_DEBUG__.game; let pc = 0, bc = 0; g.playerRig.root.traverse(o => { if (o.isMesh && o.castShadow) pc++; }); g.bossRig.root.traverse(o => { if (o.isMesh && o.castShadow) bc++; });
+            const a = g.arena; return { pc, bc, receive: a.floorCap.receiveShadow === true, moonShadow: a.moonLight.castShadow === true, rimDist: +Math.hypot(a.bossRim.position.x - g.boss.pos.x, a.bossRim.position.z - g.boss.pos.z).toFixed(2) }; }""")
+        check('v31_pbr_shadow_casters', shad['pc'] >= 30 and shad['bc'] >= 60 and shad['receive'] is True and shad['moonShadow'] is True, shad)
+        check('v31_pbr_boss_rim_follows_warden', 2.0 <= shad['rimDist'] <= 4.0, shad['rimDist'])
+
+        # ================================================================ v3.1 — MOTION PHYSICS / POSE CHAIN
+        motion = page.evaluate("""() => {
+            const d = window.__SOULS_DEBUG__, g = d.game;
+            const reset = () => { d.reset(); g.tutorial.active = false; document.getElementById('tut').hidden = true; g.bannerCd = 99; g.boss.cooldown = 99; g.boss.pos.set(0, 0, -13); g.boss.yaw = 0; };
+            // A) acceleration (snappy but not a teleport) + release glide + stop
+            reset(); g.lockOn = false; g.camYaw = 0; g.player.pos.set(0, 0, 13); g.player.velX = 0; g.player.velZ = 0; g._camInit = false;
+            for (let i = 0; i < 6; i++) d.advance(1/60);
+            g.input.x = 1; g.input.y = 0;
+            d.advance(1/60); d.advance(1/60); const s2 = Math.hypot(g.player.velX, g.player.velZ);
+            for (let i = 0; i < 3; i++) d.advance(1/60); const s5 = Math.hypot(g.player.velX, g.player.velZ);
+            for (let i = 0; i < 15; i++) d.advance(1/60); const s20 = Math.hypot(g.player.velX, g.player.velZ);
+            g.input.x = 0; g.input.y = 0;
+            for (let i = 0; i < 3; i++) d.advance(1/60); const r3 = Math.hypot(g.player.velX, g.player.velZ);
+            for (let i = 0; i < 12; i++) d.advance(1/60); const r15 = Math.hypot(g.player.velX, g.player.velZ);
+            for (let i = 0; i < 30; i++) d.advance(1/60); const r45 = Math.hypot(g.player.velX, g.player.velZ);
+            const accel = { s2: +s2.toFixed(3), s5: +s5.toFixed(3), s20: +s20.toFixed(3), r3: +r3.toFixed(3), r15: +r15.toFixed(3), r45: +r45.toFixed(4) };
+            // B) run cycle: vertical bounce, knee fold, opposite arm swing, spine counter-twist, forward lean
+            reset(); g.lockOn = false; g.camYaw = 0; g.player.pos.set(0, 0, 12); g.player.velX = 0; g.player.velZ = 0; g._camInit = false;
+            g.input.x = 0; g.input.y = 1;
+            for (let i = 0; i < 50; i++) d.advance(1/60);
+            const rs = []; for (let i = 0; i < 70; i++) { d.advance(1/60); rs.push(g.getPoseDebug()); }
+            g.input.x = 0; g.input.y = 0;
+            const col = (a, b) => { const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length; let n = 0, da = 0, db = 0; for (let i = 0; i < a.length; i++) { n += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; } return n / Math.sqrt((da * db) || 1); };
+            const span = (arr, k) => Math.max(...arr.map(s => s[k])) - Math.min(...arr.map(s => s[k]));
+            const run = { bodyYspan: +span(rs, 'bodyY').toFixed(4), kneeLmax: +Math.max(...rs.map(s => s.kneeLx)).toFixed(3), legLspan: +span(rs, 'legLx').toFixed(3),
+                          armLspan: +span(rs, 'armLx').toFixed(3), spineYspan: +span(rs, 'spineY').toFixed(3), bodyTwistSpan: +span(rs, 'bodyTwist').toFixed(3), bodyLean: +rs[rs.length - 1].bodyX.toFixed(3),
+                          corrLegArm: +col(rs.map(s => s.legLx), rs.map(s => s.armLx)).toFixed(3), gait: +rs[rs.length - 1].gait.toFixed(3), phaseAdv: +(rs[rs.length - 1].gaitPhase - rs[0].gaitPhase).toFixed(2) };
+            // C) idle: breathing (chest/shoulders), weight sway, sword-hand drift
+            reset(); g.lockOn = false; g.camYaw = 0; g.player.pos.set(0, 0, 12); g.player.velX = 0; g.player.velZ = 0; g._camInit = false;
+            for (let i = 0; i < 30; i++) d.advance(1/60);
+            const is = []; for (let i = 0; i < 90; i++) { d.advance(1/60); is.push(g.getPoseDebug()); }
+            const idle = { bodyYspan: +span(is, 'bodyY').toFixed(4), chestYspan: +span(is, 'chestY').toFixed(4), headYspan: +span(is, 'headY').toFixed(4), handSpan: +span(is, 'handRx').toFixed(4), rollSpan: +span(is, 'bodyRoll').toFixed(4), kneeSpan: +span(is, 'kneeLx').toFixed(4) };
+            // D) banking on a strafe: body roll + camera micro tilt, sign follows lateral velocity
+            reset(); g.boss.pos.set(0, 0, -3); g.player.pos.set(0, 0, 3); g.player.yaw = Math.PI; g.lockOn = true; g.camYaw = 0; g._camInit = false;
+            for (let i = 0; i < 20; i++) d.advance(1/60);
+            g.input.x = 1; g.input.y = 0;
+            let bankPeak = 0, rollPeak = 0, camRollPeak = 0, latFirst = null, signOk = null;
+            for (let i = 0; i < 45; i++) { d.advance(1/60); const q = g.getPoseDebug(); const p = g.player; const lat = Math.sin(p.yaw) * p.velZ - Math.cos(p.yaw) * p.velX;
+              bankPeak = Math.max(bankPeak, Math.abs(q.bank)); rollPeak = Math.max(rollPeak, Math.abs(q.bodyRoll)); camRollPeak = Math.max(camRollPeak, Math.abs(q.cam.roll));
+              if (signOk === null && Math.abs(lat) > 0.8) { signOk = (q.bank * lat) > 0; latFirst = +lat.toFixed(2); } }
+            g.input.x = 0; g.input.y = 0;
+            const bank = { bankPeak: +bankPeak.toFixed(3), rollPeak: +rollPeak.toFixed(3), camRollPeak: +camRollPeak.toFixed(4), signOk, latFirst };
+            // E) light attack: spring blend (no hard snap) + chain lag shoulder → elbow → wrist + follow-through
+            reset(); g.boss.pos.set(0, 0, -3); g.player.pos.set(0, 0, 3); g.player.yaw = Math.PI; g.lockOn = true; g.camYaw = 0; g._camInit = false;
+            for (let i = 0; i < 30; i++) d.advance(1/60);
+            g.tryLight();
+            const as = [g.getPoseDebug()]; for (let i = 0; i < 34; i++) { d.advance(1/60); as.push(g.getPoseDebug()); }
+            const dmax = (k) => { let m = 0; for (let i = 1; i < as.length; i++) m = Math.max(m, Math.abs(as[i][k] - as[i-1][k])); return +m.toFixed(3); };
+            const firstOver = (k, th) => { for (let i = 1; i < as.length; i++) if (Math.abs(as[i][k] - as[0][k]) > th) return i; return -1; };
+            const mn = (k) => +Math.min(...as.map(s => s[k])).toFixed(3), mx = (k) => +Math.max(...as.map(s => s[k])).toFixed(3);
+            const afterHit = as.slice(8);
+            const attack = { dArm: dmax('armRx'), dElbow: dmax('elbowRx'), dHand: dmax('handRx'), dSpineY: dmax('spineY'), dBodyTwist: dmax('bodyTwist'), dBodyX: dmax('bodyX'), dKnee: dmax('kneeLx'),
+              armStart: firstOver('armRx', 0.06), elbowStart: firstOver('elbowRx', 0.06), handStart: firstOver('handRx', 0.03), spineStart: firstOver('spineY', 0.03),
+              armMin: mn('armRx'), armMaxAfter: +Math.max(...afterHit.map(s => s.armRx)).toFixed(3), twistMax: mx('bodyTwist'), twistMin: mn('bodyTwist'), spineMax: mx('spineY'), spineMin: mn('spineY'),
+              elbowMin: mn('elbowRx'), handMin: mn('handRx') };
+            // F) boss weight: breathing heave, anticipation crouch, spine wind/whip, blade drag after the hit, slow return
+            reset(); g.boss.pos.set(0, 0, -3); g.boss.yaw = 0; g.player.pos.set(0, 0, 12); g.lockOn = false;
+            for (let i = 0; i < 40; i++) d.advance(1/60);
+            const bs0 = []; for (let i = 0; i < 60; i++) { d.advance(1/60); bs0.push(g.getPoseDebug().boss); }
+            g.setBossState('sweep_tele', 0.72);
+            const bs = [g.getPoseDebug().boss]; for (let i = 0; i < 90; i++) { d.advance(1/60); bs.push(g.getPoseDebug().boss); }
+            const bmn = (k) => +Math.min(...bs.map(s => s[k])).toFixed(3), bmx = (k) => +Math.max(...bs.map(s => s[k])).toFixed(3);
+            const boss = { idleHeave: +(Math.max(...bs0.map(s => s.spineYpos)) - Math.min(...bs0.map(s => s.spineYpos))).toFixed(4), idleArmSpan: +(Math.max(...bs0.map(s => s.armRx)) - Math.min(...bs0.map(s => s.armRx))).toFixed(4),
+              bodyYmin: bmn('bodyY'), spineYmax: bmx('spineY'), spineYmin: bmn('spineY'), kneeRmax: bmx('kneeRx'), armRzMax: bmx('armRz'), armRzMin: bmn('armRz'), armRzAt60: +bs[60].armRz.toFixed(3), armRzAt88: +bs[88].armRz.toFixed(3),
+              twistMax: bmx('bodyTwist'), twistMin: bmn('bodyTwist'), elbowMin: bmn('elbowRx'), states: [...new Set(bs.map(s => s.state))] };
+            // G) camera spring: FOV glides through phase_shift (no snap) and is still <= 50.5 by stateT 0.85
+            reset(); g.player.pos.set(0, 0, 1.0); g.boss.pos.set(0, 0, -4.6); g.boss.cooldown = 99;
+            for (let i = 0; i < 20; i++) d.advance(1/60);
+            d.triggerPhaseShift();
+            let prev = g.camera.fov, maxD = 0, fovAt085 = null, fovMin = 999;
+            for (let i = 0; i < 220; i++) { d.advance(1/60); const f = g.camera.fov; maxD = Math.max(maxD, Math.abs(f - prev)); prev = f; fovMin = Math.min(fovMin, f);
+              if (fovAt085 === null && g.boss.state === 'phase_shift' && g.boss.stateT >= 0.85) fovAt085 = +f.toFixed(2); }
+            const cam = { maxDelta: +maxD.toFixed(3), fovAt085, fovMin: +fovMin.toFixed(2) };
+            return { accel, run, idle, bank, attack, boss, cam };
+        }""")
+        report['states']['motion'] = motion
+        acc, run, idle, bank, attack, boss, cam = motion['accel'], motion['run'], motion['idle'], motion['bank'], motion['attack'], motion['boss'], motion['cam']
+        check('v31_motion_accel_snappy_not_instant', 1.4 <= acc['s2'] <= 3.6 and 3.6 <= acc['s5'] <= 5.3 and acc['s20'] >= 5.8, acc)
+        check('v31_motion_release_glide_then_stop', acc['r3'] >= 2.5 and acc['r15'] <= 1.1 and acc['r45'] <= 0.1, acc)
+        check('v31_motion_run_bounce_knee_arc', run['bodyYspan'] >= 0.02 and run['kneeLmax'] >= 0.6 and run['legLspan'] >= 1.0 and run['phaseAdv'] >= 10 and run['gait'] >= 0.95, run)
+        check('v31_motion_run_opposite_arm_swing', run['armLspan'] >= 0.6 and run['corrLegArm'] <= -0.5 and run['spineYspan'] >= 0.25 and run['bodyTwistSpan'] >= 0.1, run)
+        check('v31_motion_run_forward_lean', 0.2 <= run['bodyLean'] <= 0.45, run['bodyLean'])
+        check('v31_motion_idle_breathing_sway', idle['bodyYspan'] >= 0.005 and idle['chestYspan'] >= 0.008 and idle['headYspan'] >= 0.02 and idle['handSpan'] >= 0.01 and idle['rollSpan'] >= 0.008 and idle['kneeSpan'] >= 0.01, idle)
+        check('v31_motion_strafe_banking_sign', bank['signOk'] is True and bank['bankPeak'] >= 0.15 and bank['rollPeak'] >= 0.15 and bank['camRollPeak'] >= 0.015, bank)
+        check('v31_motion_pose_blend_no_hard_snap', max(attack['dArm'], attack['dElbow'], attack['dHand'], attack['dSpineY'], attack['dBodyTwist'], attack['dBodyX']) <= 0.4 and attack['dArm'] >= 0.08, attack)
+        check('v31_motion_chain_lag_shoulder_elbow_wrist', attack['armStart'] >= 1 and attack['armStart'] <= attack['elbowStart'] <= attack['handStart'] and attack['handStart'] > attack['armStart'], (attack['armStart'], attack['elbowStart'], attack['handStart']))
+        check('v31_motion_anticipation_followthrough', attack['armMin'] <= -1.6 and attack['twistMax'] >= 0.25 and attack['spineMax'] >= 0.25 and attack['spineMin'] <= -0.2 and attack['twistMin'] <= -0.2 and attack['armMaxAfter'] > -0.34 and attack['elbowMin'] <= -0.9, attack)
+        check('v31_boss_breathing_heave', boss['idleHeave'] >= 0.012 and boss['idleArmSpan'] >= 0.012, boss)
+        check('v31_boss_anticipation_crouch_wind', boss['bodyYmin'] <= 2.08 and boss['spineYmax'] >= 0.4 and boss['kneeRmax'] >= 0.3 and boss['twistMax'] >= 0.6, boss)
+        check('v31_boss_whip_and_blade_drag', boss['spineYmin'] <= -0.45 and boss['twistMin'] <= -0.5 and boss['armRzMax'] >= 1.42 and boss['armRzAt60'] >= 1.2 and boss['armRzAt88'] <= 0.6 and boss['armRzMin'] <= 0.35, boss)
+        check('v31_camera_fov_spring_no_snap', 0.02 <= cam['maxDelta'] <= 0.8 and cam['fovAt085'] is not None and cam['fovAt085'] <= 50.5 and cam['fovMin'] >= 47.5, cam)
+
+        # ================================================================ v3.1 — PC CONTROLS (mouse + keyboard in parallel)
+        reset_game(page)
+        page.evaluate("() => { const d = window.__SOULS_DEBUG__; const g = d.game; g.lockOn = false; g.camYaw = 0; g.player.pos.set(0, 0, 3); g.boss.pos.set(0, 0, -6); g._camInit = false; g.player.stamina = 100; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {} }")
+        c0 = page.evaluate("() => { const s = window.__SOULS_DEBUG__.getState(); return { light: s.lightCount, heavy: s.heavyCount, parry: s.parryAttempts }; }")
+        page.mouse.click(640, 300, button='left')
+        s = page.evaluate("() => { const d = window.__SOULS_DEBUG__; const q = d.advance(1/60); return { light: q.lightCount, ps: q.playerState }; }")
+        check('v31_pc_mouse_lmb_light', s['light'] == c0['light'] + 1 and s['ps'] == 'attack', s)
+        page.evaluate("() => window.__SOULS_DEBUG__.advanceN(42)")
+        page.mouse.click(640, 300, button='right')
+        s = page.evaluate("() => { const d = window.__SOULS_DEBUG__; const q = d.advance(1/60); return { heavy: q.heavyCount, ps: q.playerState }; }")
+        check('v31_pc_mouse_rmb_heavy', s['heavy'] == c0['heavy'] + 1 and s['ps'] == 'heavy', s)
+        page.evaluate("() => window.__SOULS_DEBUG__.advanceN(66)")
+        page.mouse.click(640, 300, button='middle')
+        s = page.evaluate("() => { const d = window.__SOULS_DEBUG__; const q = d.advance(1/60); return { parry: q.parryAttempts, ps: q.playerState }; }")
+        check('v31_pc_mouse_mmb_parry', s['parry'] == c0['parry'] + 1 and s['ps'] == 'parry', s)
+        page.evaluate("() => window.__SOULS_DEBUG__.advanceN(42)")
+        page.keyboard.press('KeyJ')
+        s = page.evaluate("() => { const d = window.__SOULS_DEBUG__; const q = d.advance(1/60); return { light: q.lightCount, ps: q.playerState }; }")
+        check('v31_pc_keyboard_parallel_with_mouse', s['light'] == c0['light'] + 2 and s['ps'] == 'attack', s)
+        # RMB-drag orbits the free camera when pointer lock is not held; a short RMB click stays a heavy attack
+        page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.advanceN(48); d.game.paused = false; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {} }")
+        page.wait_for_timeout(80)
+        cam0 = page.evaluate("() => { const g = window.__SOULS_DEBUG__.game; return { yaw: g.camYaw, lock: g.lockOn, heavy: g.counters.heavyCount }; }")
+        page.mouse.move(640, 360)
+        page.mouse.down(button='right')
+        page.mouse.move(760, 384, steps=6)
+        page.mouse.up(button='right')
+        cam1 = page.evaluate("() => { const g = window.__SOULS_DEBUG__.game; g.paused = true; return { yaw: g.camYaw, lock: g.lockOn, heavy: g.counters.heavyCount }; }")
+        check('v31_pc_rmb_drag_orbit_camera', abs(cam1['yaw'] - cam0['yaw']) > 0.2 and cam1['heavy'] == cam0['heavy'] and cam1['lock'] is False, (cam0, cam1))
+
+        # ================================================================ v3.1 — PRACTICE BEATS (desktop E2E)
+        reset_game(page)
+        tut_on = page.evaluate("() => window.__SOULS_DEBUG__.startTutorial(true)")
+        tstate = page.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        report['states']['tutorial_start'] = tstate
+        check('v31_tutorial_force_start', tut_on is True and tstate['active'] is True and tstate['step'] == 0 and tstate['panelVisible'] is True and tstate['onStep'] == [True, False, False, False], tstate)
+        kbds = page.evaluate("() => [...document.querySelectorAll('#tutSteps .tut-step')].map(el => ({ kbd: el.querySelector('kbd').textContent, label: el.querySelector('span').textContent, vis: getComputedStyle(el.querySelector('kbd')).display }))")
+        check('v31_tutorial_pc_key_icons', [k['kbd'] for k in kbds] == ['WASD', 'SPACE', 'J', 'F'] and [k['label'] for k in kbds] == ['MOVE', 'ROLL', 'STRIKE', 'PARRY'] and all(k['vis'] != 'none' for k in kbds), kbds)
+        _dgc = page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const g = d.game; const a = g.arena; return { pbr: d.pbr(), hemi: a.hemi.intensity, moon: a.moonLight.intensity, rimCool: a.rimCool.intensity, rim: a.rimLight.intensity, pts: a.brazierLights.map(l => +l.intensity.toFixed(2)), phaseK: +a.phaseK.toFixed(2), fog: g.scene.fog && g.scene.fog.density, envTex: !!(g.scene.environment && g.scene.environment.isTexture), exp: d.renderer.toneMappingExposure, qu: d.pbr().quality, shadowPos: a.moonLight.position.toArray().map(v => Math.round(v)), bossVis: g.bossRig.root.visible, phase: g.boss.phase }; }""")
+        report['states']['ev04_diag'] = _dgc
+        _ov = page.evaluate("""() => { const out = []; const vw = innerWidth, vh = innerHeight;
+            document.querySelectorAll('body *').forEach(el => { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return; const op = parseFloat(cs.opacity); if (!(op > 0.05)) return; const r = el.getBoundingClientRect(); if (r.width * r.height < 0.5 * vw * vh) return; const bg = cs.backgroundColor; const hasBg = bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent'; const isCv = el.tagName === 'CANVAS'; if (!hasBg && !isCv && cs.backgroundImage === 'none') return; out.push({ id: el.id || el.className || el.tagName, z: cs.zIndex, op, bg: bg.slice(0, 30), pos: cs.position, w: Math.round(r.width), h: Math.round(r.height), pe: cs.pointerEvents }); });
+            return { body: document.body.className, overlays: out.slice(0, 14), canvases: [...document.querySelectorAll('canvas')].map(c => [c.id || c.className, Math.round(c.getBoundingClientRect().width), Math.round(c.getBoundingClientRect().height), c.style.opacity, getComputedStyle(c).opacity, getComputedStyle(c).filter]) }; }""")
+        report['states']['ev04_overlays'] = _ov
+        print('EV04 OVERLAYS', json.dumps(_ov))
+
+        print('EV04 DIAG', json.dumps(_dgc))
+        page.evaluate("() => window.__SOULS_DEBUG__.advance(0.1)")
+        # beat 1 — MOVE
+        page.keyboard.down('KeyW')
+        page.evaluate('window.__SOULS_DEBUG__.advanceN(36)')
+        page.keyboard.up('KeyW')
+        t1 = page.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        check('v31_tutorial_beat_move', t1['step'] == 1 and t1['moveDist'] >= 1.8 and t1['onStep'] == [False, True, False, False] and t1['doneStep'][0] is True, (t1['step'], t1['moveDist'], t1['onStep']))
+        # beat 2 — ROLL (Space)
+        page.keyboard.press('Space')
+        page.evaluate('window.__SOULS_DEBUG__.advanceN(34)')
+        t2 = page.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        check('v31_tutorial_beat_roll', t2['step'] == 2 and t2['doneStep'][1] is True and t2['onStep'][2] is True, (t2['step'], t2['onStep']))
+        # beat 3 — STRIKE (J)
+        page.evaluate('window.__SOULS_DEBUG__.advanceN(22)')
+        page.keyboard.press('KeyJ')
+        page.evaluate('window.__SOULS_DEBUG__.advanceN(12)')
+        t3 = page.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        check('v31_tutorial_beat_strike', t3['step'] == 3 and t3['parryDone'] is False and t3['onStep'][3] is True and t3['doneStep'][2] is True, (t3['step'], t3['onStep']))
+        # beat 4 — PARRY: wait for the slow telegraphed sweep, press F inside the window
+        waitp = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            for (let i = 0; i < 420; i++) { const b = g.boss;
+              if (b.state === 'sweep_tele' && b.stateT >= b.stateDur - 0.12) return { pressed: true, frames: i, bt: +b.stateT.toFixed(2), hp: g.player.hp };
+              d.advance(1/60); }
+            return { pressed: false }; }""")
+        page.keyboard.press('KeyF')
+        parry = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game; let reward = null;
+            for (let i = 0; i < 40; i++) { d.advance(1/60); if (g.tutorial.parryDone && reward === null) reward = { frame: i, slowmo: +g.slowmoT.toFixed(2), scale: +g.slowmoScale.toFixed(2), parries: g.counters.parryCount, ps: g.player.state, hp: g.player.hp }; }
+            return reward; }""")
+        check('v31_tutorial_beat_parry_slowmo_reward', waitp['pressed'] is True and parry is not None and parry['parries'] >= 1 and parry['slowmo'] >= 0.2 and abs(parry['scale'] - 0.4) < 1e-6 and parry['hp'] == waitp['hp'], (waitp, parry))
+        page.evaluate('window.__SOULS_DEBUG__.advanceN(84)')
+        tdone = page.evaluate("() => { const s = window.__SOULS_DEBUG__.getState(); const t = window.__SOULS_DEBUG__.tutorialState(); return { active: t.active, finished: t.finished, reason: t.reason, panel: t.panelVisible, last: s.lastAction, cd: window.__SOULS_DEBUG__.game.boss.cooldown, target: t.targetBtn }; }")
+        check('v31_tutorial_complete_and_closes', tdone['active'] is False and tdone['finished'] is True and tdone['reason'] == 'done' and tdone['panel'] is False and tdone['last'] == 'tutorial_complete' and tdone['cd'] <= 2.5 and tdone['target'] == '', tdone)
+        # SKIP is always one click away
+        r_on = page.evaluate("() => window.__SOULS_DEBUG__.startTutorial(true)")
+        skip_cls = page.evaluate("() => { const b = document.getElementById('tutSkip'); return { vis: !!(b && b.offsetWidth > 24 && b.offsetHeight > 14), text: b ? b.textContent.trim() : '' }; }")
+        page.locator('#tutSkip').click()
+        tskip = page.evaluate("() => { const s = window.__SOULS_DEBUG__.getState(); const t = window.__SOULS_DEBUG__.tutorialState(); return { active: t.active, finished: t.finished, reason: t.reason, panel: t.panelVisible, last: s.lastAction, cd: window.__SOULS_DEBUG__.game.boss.cooldown }; }")
+        check('v31_tutorial_skip_button_always_visible', r_on is True and skip_cls['vis'] is True and skip_cls['text'] == 'SKIP', skip_cls)
+        check('v31_tutorial_skip_ends_immediately', tskip['active'] is False and tskip['reason'] == 'skipped' and tskip['panel'] is False and tskip['last'] == 'tutorial_skipped' and tskip['cd'] <= 2.6, tskip)
+
+        # ================================================================ v3.1 evidence — fresh document, HIGH-tier PBR frames
+        # (the profile survives in localStorage; a clean document guarantees an un-dimmed render state for the evidence)
+        page.reload(wait_until='load', timeout=60000)
+        page.wait_for_function('() => window.__SOULS_DEBUG__ && window.__SOULS_DEBUG__.getState().ready', timeout=30000)
+        page.wait_for_timeout(350)
+        page.locator('#startBtn').click()
+        page.wait_for_function('() => window.__SOULS_DEBUG__.getState().started', timeout=15000)
+        page.evaluate("() => window.__SOULS_DEBUG__.pause()")
+        rs = page.evaluate("() => window.__SOULS_DEBUG__.getState()")
+        check('v31_reload_skips_intro_and_tutorial', rs['introActive'] is False and rs['tutorialActive'] is False and rs['started'] is True, (rs.get('introActive'), rs.get('tutorialActive'), rs.get('started')))
+        # evidence 04 — Practice Beats panel on the first-run screen (desktop keycaps)
+        page.evaluate("() => window.__SOULS_DEBUG__.setQuality('high')")
+        reset_game(page)
+        page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.startTutorial(true); d.advanceN(14); }")
+        page.evaluate("() => { const b = document.getElementById('banner'); b.style.transition = 'none'; b.style.opacity = '0'; }")
+        check('souls-v31-04-tutorial.png saved', shot(page, 'souls-v31-04-tutorial.png', settle_ms=340))
+        page.evaluate("() => window.__SOULS_DEBUG__.skipTutorial()")
+        # evidence 02 — HIGH-tier PBR combo frame (side 3/4, zoomed)
+        page.evaluate("() => window.__SOULS_DEBUG__.setQuality('high')")
+        reset_game(page)
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const g = d.game; g.tutorial.active = false; document.getElementById('tut').hidden = true;
+            g.boss.pos.set(-4.5, 0, -8.5); g.boss.yaw = 0.4; g.player.pos.set(0, 0, 1.0); g.player.yaw = Math.PI; g.player.stamina = 100;
+            g.lockOn = false; g.camYaw = -0.95; g.camPitch = 0.1; g._camInit = false; g.camZoom = 0; d.resume();
+            for (let i = 0; i < 45; i++) d.advance(1/60);
+            g.camZoom = 1.0; g.startLight(1, true);
+            for (let i = 0; i < 12; i++) d.advance(1/60); d.pause(); g.camZoom = 1.0; }""")
+        page.evaluate("() => { const b = document.getElementById('banner'); b.style.transition = 'none'; b.style.opacity = '0'; const p = document.getElementById('prompt'); p.hidden = true; }")
+        page.wait_for_timeout(260)
+        _dgc = page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const g = d.game; const a = g.arena; return { pbr: d.pbr(), hemi: a.hemi.intensity, moon: a.moonLight.intensity, rimCool: a.rimCool.intensity, rim: a.rimLight.intensity, pts: a.brazierLights.map(l => +l.intensity.toFixed(2)), phaseK: +a.phaseK.toFixed(2), fog: g.scene.fog && g.scene.fog.density, envTex: !!(g.scene.environment && g.scene.environment.isTexture), exp: d.renderer.toneMappingExposure, qu: d.pbr().quality, shadowPos: a.moonLight.position.toArray().map(v => Math.round(v)), bossVis: g.bossRig.root.visible, phase: g.boss.phase }; }""")
+        report['states']['ev02_diag'] = _dgc
+        print('EV02 DIAG', json.dumps(_dgc))
+        check('souls-v31-02-motion-combo.png saved', shot(page, 'souls-v31-02-motion-combo.png', settle_ms=380))
+        page.evaluate("() => window.__SOULS_DEBUG__.setQuality('mid')")
+
         report['states']['ctx_events'] = ctx_events
         report['console'] = logs
         check('no_console_errors', len(logs['console_error']) == 0, logs['console_error'][:4])
@@ -959,6 +1234,91 @@ def main():
         check('v3_zero_hangul_dom_mobile', len(mhits) == 0, mhits[:6])
         mlabels = mp.evaluate("() => [...document.querySelectorAll('.tbtn')].map(b => b.innerText.replace(/\\s+/g, ' ').trim() + '|' + b.getAttribute('aria-label'))")
         check('v3_mobile_touch_labels_english', len(mlabels) == 8 and all(not HANGUL.search(x) for x in mlabels), mlabels)
+        # ================================================================ v3.1 MOBILE — practice beats + floating stick + thumb arc
+        mt = mp.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        report['states']['mobile_tutorial'] = mt
+        check('v31_mobile_tutorial_auto_starts_after_intro', mt['active'] is True and mt['step'] == 0 and mt['panelVisible'] is True and mt['layout'] == 'touch' and mt['targetBtn'] == 'joystick', mt)
+        mhint = mp.evaluate("() => ({ show: document.getElementById('hintStrip').classList.contains('show'), text: document.getElementById('hintStrip').textContent })")
+        check('v31_mobile_no_keyboard_hint_strip', mhint['show'] is False, mhint)
+        mkbd = mp.evaluate("() => [...document.querySelectorAll('#tutSteps kbd')].map(k => getComputedStyle(k).display)")
+        check('v31_mobile_tutorial_hides_keycaps', len(mkbd) == 4 and all(d == 'none' for d in mkbd), mkbd)
+        mskip = mp.evaluate("() => { const b = document.getElementById('tutSkip'); const r = b.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), y: Math.round(r.top) }; }")
+        check('v31_mobile_skip_button_tappable', mskip['w'] >= 40 and mskip['h'] >= 26 and mskip['x'] >= 0 and mskip['x'] + mskip['w'] <= 390, mskip)
+        # floating joystick: touch anywhere in the lower-left zone → that point becomes the centre; pointer-id safe
+        stick = mp.evaluate("""() => {
+            const z = document.getElementById('joyZone'); const j = document.getElementById('joystick'); const k = document.getElementById('joyKnob');
+            const ev = (type, id, x, y) => z.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 41, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+            const out = {};
+            ev('pointerdown', 41, 118, 610);
+            const r = j.getBoundingClientRect(); out.active = j.classList.contains('active'); out.cx = Math.round(r.left + r.width / 2); out.cy = Math.round(r.top + r.height / 2);
+            ev('pointerdown', 42, 220, 700);
+            const r2 = j.getBoundingClientRect(); out.cx2 = Math.round(r2.left + r2.width / 2); out.cy2 = Math.round(r2.top + r2.height / 2);
+            ev('pointermove', 41, 150, 610);
+            out.inX = +window.__SOULS_DEBUG__.game.input.x.toFixed(3); out.inY = +window.__SOULS_DEBUG__.game.input.y.toFixed(3);
+            out.knob = k.style.transform;
+            ev('pointermove', 42, 300, 720);
+            out.inXafterOther = +window.__SOULS_DEBUG__.game.input.x.toFixed(3);
+            ev('pointermove', 41, 122, 610);
+            out.inDead = +window.__SOULS_DEBUG__.game.input.x.toFixed(3);
+            ev('pointermove', 41, 118, 566);
+            out.inUp = +window.__SOULS_DEBUG__.game.input.y.toFixed(3);
+            ev('pointerup', 41, 118, 566);
+            out.afterRelease = Math.abs(window.__SOULS_DEBUG__.game.input.x) + Math.abs(window.__SOULS_DEBUG__.game.input.y) + (j.classList.contains('active') ? 1 : 0);
+            ev('pointerdown', 43, 150, 610); ev('pointermove', 43, 150, 560);
+            return out; }""")
+        report['states']['mobile_joystick'] = stick
+        check('v31_mobile_joystick_floats_to_touch', stick['active'] is True and abs(stick['cx'] - 118) <= 2 and abs(stick['cy'] - 610) <= 2, stick)
+        check('v31_mobile_joystick_multitouch_id_safe', stick['cx2'] == stick['cx'] and stick['cy2'] == stick['cy'] and abs(stick['inXafterOther'] - stick['inX']) < 0.01, (stick['cx2'], stick['cy2'], stick['inX'], stick['inXafterOther']))
+        check('v31_mobile_joystick_analog_deadzone', 0.35 < stick['inX'] < 0.65 and stick['inDead'] == 0 and stick['inUp'] > 0.45 and len(stick['knob']) > 0 and stick['afterRelease'] == 0, stick)
+        mp.evaluate('window.__SOULS_DEBUG__.advanceN(34)')
+        mt1 = mp.evaluate("() => window.__SOULS_DEBUG__.tutorialState()")
+        check('v31_mobile_stick_moves_beat_done', mt1['step'] == 1 and mt1['targetBtn'] == 'context' and mt1['moveDist'] >= 1.8, (mt1['step'], mt1['moveDist'], mt1['targetBtn']))
+        mp.evaluate("() => { const z = document.getElementById('joyZone'); z.dispatchEvent(new PointerEvent('pointerup', { pointerId: 43, pointerType: 'touch', clientX: 150, clientY: 560, bubbles: true })); }")
+        mp.locator('.tbtn[data-act="context"]').tap()
+        mt2 = mp.evaluate("() => { const d = window.__SOULS_DEBUG__; d.advance(0.55); return d.tutorialState(); }")
+        check('v31_mobile_roll_beat_pulses_light', mt2['step'] == 2 and mt2['targetBtn'] == 'light' and mt2['onStep'] == [False, False, True, False], (mt2['step'], mt2['targetBtn'], mt2['onStep']))
+        mp.evaluate("() => window.__SOULS_DEBUG__.advance(0.4)")
+        mp.locator('.tbtn[data-act="light"]').tap()
+        mt3 = mp.evaluate("() => { const d = window.__SOULS_DEBUG__; d.advance(0.05); return d.tutorialState(); }")
+        check('v31_mobile_strike_beat_pulses_parry', mt3['step'] == 3 and mt3['targetBtn'] == 'parry', (mt3['step'], mt3['targetBtn']))
+        mp.locator('#tutSkip').tap()
+        mt4 = mp.evaluate("() => { const t = window.__SOULS_DEBUG__.tutorialState(); return { active: t.active, reason: t.reason, panel: t.panelVisible, target: t.targetBtn, pulse: document.querySelectorAll('.tbtn.tut-target, .joystick.tut-target').length }; }")
+        check('v31_mobile_skip_button_ends_tutorial', mt4['active'] is False and mt4['reason'] == 'skipped' and mt4['panel'] is False and mt4['target'] == '' and mt4['pulse'] == 0, mt4)
+        # ergonomic thumb arc geometry: big primaries, safe gaps, inside the viewport, touch-action none, pause clear of HUD/tutorial
+        arc = mp.evaluate("""() => {
+            const R = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2, right: r.right, bottom: r.bottom }; };
+            const btns = [...document.querySelectorAll('.tbtn')].map(b => Object.assign(R(b), { act: b.dataset.act, ta: getComputedStyle(b).touchAction, us: getComputedStyle(b).userSelect }));
+            let minGap = 1e9, pair = null;
+            for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) {
+              const a = btns[i], b = btns[j]; const gap = Math.hypot(a.cx - b.cx, a.cy - b.cy) - (a.w + b.w) / 4;
+              if (gap < minGap) { minGap = gap; pair = [a.act, b.act]; }
+            }
+            const byAct = {}; btns.forEach(b => byAct[b.act] = Math.round(b.w));
+            const out = btns.filter(b => b.x < 0 || b.y < 0 || b.right > innerWidth + 0.5 || b.bottom > innerHeight + 0.5).map(b => b.act);
+            return { byAct, minGap: +minGap.toFixed(1), pair, out, ta: btns.every(b => b.ta === 'none'), us: btns.every(b => b.us === 'none'),
+                     joy: R(document.getElementById('joystick')), pause: R(document.getElementById('pauseBtn')), hudP: R(document.getElementById('hudPlayer')), hudB: R(document.getElementById('hudBoss')) };
+        }""")
+        report['states']['mobile_arc'] = arc
+        check('v31_mobile_arc_button_sizes', arc['byAct']['light'] >= 80 and arc['byAct']['context'] >= 64 and arc['byAct']['heavy'] >= 64 and arc['byAct']['parry'] >= 64 and arc['byAct']['cinder'] >= 52 and arc['byAct']['lance'] >= 52 and arc['byAct']['estus'] >= 52, arc['byAct'])
+        check('v31_mobile_arc_min_gap', arc['minGap'] >= 10 and arc['out'] == [], (arc['minGap'], arc['pair'], arc['out']))
+        check('v31_mobile_touch_action_none_noselect', arc['ta'] is True and arc['us'] is True, (arc['ta'], arc['us']))
+        def _ov(a, b, m=0.5):
+            return a['x'] < b['x'] + b['w'] - m and b['x'] < a['x'] + a['w'] - m and a['y'] < b['y'] + b['h'] - m and b['y'] < a['y'] + a['h'] - m
+        check('v31_mobile_pause_clear_of_hud', (not _ov(arc['pause'], arc['hudP'])) and (not _ov(arc['pause'], arc['hudB'])) and arc['pause']['right'] <= 390 and arc['pause']['y'] >= 0, arc['pause'])
+        # camera drag on the open play area (canvas); a button touch never rotates the camera
+        cmdrag = mp.evaluate("""() => {
+            const g = window.__SOULS_DEBUG__.game, c = document.getElementById('stage');
+            const ev = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+            g.lockOn = true; const yaw0 = g.camYaw;
+            ev('pointerdown', 51, 300, 300); ev('pointermove', 51, 350, 310); ev('pointerup', 51, 350, 310);
+            const yaw1 = g.camYaw, lock1 = g.lockOn;
+            return { yaw0: +yaw0.toFixed(3), yaw1: +yaw1.toFixed(3), lock1 }; }""")
+        check('v31_mobile_canvas_drag_orbit_camera', abs(cmdrag['yaw1'] - cmdrag['yaw0']) > 0.2 and cmdrag['lock1'] is False, cmdrag)
+        mp.evaluate("() => { const g = window.__SOULS_DEBUG__.game; g.lockOn = false; g.camYaw = 1.1; }")
+        yaw_b = mp.evaluate("() => window.__SOULS_DEBUG__.game.camYaw")
+        mp.locator('.tbtn[data-act="parry"]').tap()
+        yaw_a = mp.evaluate("() => { window.__SOULS_DEBUG__.advance(0.05); return window.__SOULS_DEBUG__.game.camYaw; }")
+        check('v31_mobile_button_touch_never_rotates_camera', abs(yaw_a - 1.1) < 1e-6 and abs(yaw_b - 1.1) < 1e-6, (yaw_b, yaw_a))
         layout = mp.evaluate("""() => {
             const btns = [...document.querySelectorAll('.tbtn')].map(b => { const r = b.getBoundingClientRect(); return { act: b.dataset.act, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) }; });
             const joy = document.getElementById('joystick').getBoundingClientRect();
@@ -1010,6 +1370,19 @@ def main():
         mp.locator('#resumeBtn').tap()
         mp.wait_for_timeout(120)
         check('mobile_resume_button_closes_overlay', mp.evaluate("() => !window.__SOULS_DEBUG__.game.paused && document.getElementById('pauseOverlay').hidden") is True)
+        # ---- v3.1 evidence: real combat screen (floating stick + thumb arc), pause closed, tutorial done
+        mp.evaluate("""() => { const d = window.__SOULS_DEBUG__; const g = d.game; d.reset(); g.tutorial.active = false; document.getElementById('tut').hidden = true; document.body.classList.remove('tutorial-on'); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 99;
+            g.boss.pos.set(0, 0, 1.4); g.boss.yaw = 0; g.player.pos.set(0, 0, 6.0); g.player.yaw = Math.PI; g.player.stamina = 100; g.lockOn = true; g._camInit = false;
+            d.resume(); for (let i = 0; i < 55; i++) d.advance(1/60); d.pause(); }""")
+        mp.evaluate("() => { const b = document.getElementById('banner'); b.style.transition = 'none'; b.style.opacity = '0'; const p = document.getElementById('prompt'); p.hidden = true; }")
+        mp.wait_for_timeout(280)
+        mp.evaluate("() => window.__SOULS_DEBUG__.step(0)")
+        ensure_ctx(mp, 'mobile-v31')
+        mpath2 = OUT / 'souls-v31-03-mobile-hud.png'
+        mp.screenshot(path=str(mpath2))
+        report['screenshots']['souls-v31-03-mobile-hud.png'] = {'path': str(mpath2), 'bytes': mpath2.stat().st_size if mpath2.exists() else 0}
+        vis_ok = mp.evaluate("() => ({ overlayHidden: document.getElementById('pauseOverlay').hidden, tutHidden: document.getElementById('tut').hidden, pausedNoteHidden: document.getElementById('pausedNote').hidden })")
+        check('souls-v31-03-mobile-hud.png saved', mpath2.exists() and mpath2.stat().st_size > 60000 and vis_ok['overlayHidden'] is True and vis_ok['tutHidden'] is True and vis_ok['pausedNoteHidden'] is True, (mpath2.stat().st_size if mpath2.exists() else 0, vis_ok))
         mtxt = mp.evaluate(VISIBLE_TEXT_JS)
         mch = [m.group(0) for m in BANNED.finditer(mtxt.replace('Souls-Like', '').replace('souls-like', ''))]
         check('v3_copy_mobile_banned_zero', len(mch) == 0, mch[:6])

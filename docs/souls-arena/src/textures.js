@@ -722,3 +722,160 @@ export function capeTexture() {
   t.anisotropy = 4; t.needsUpdate = true;
   return t;
 }
+
+// ================================================================ v3.1 PBR map authors
+// Everything here is authored from pixels at runtime (no downloads, no image files):
+//   · deriveSurfaceMaps(source)  luminance → tangent-space normal + roughness + AO maps from an albedo canvas/image
+//   · metalDetailMaps()          hammered dents + brushed scratches for the armour skins
+//   · stoneDetailMaps()          multi-octave masonry grain for the arena stone
+// Normal / roughness / AO are linear data maps (NoColorSpace) — never sRGB.
+
+/** 3×3 toroidal box blur of a luminance field. */
+function blurField(src, w, h, passes = 1) {
+  let a = src;
+  for (let p = 0; p < passes; p++) {
+    const b = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const ym = ((y - 1 + h) % h) * w, y0 = y * w, yp = ((y + 1) % h) * w;
+      for (let x = 0; x < w; x++) {
+        const xm = (x - 1 + w) % w, xp = (x + 1) % w;
+        b[y0 + x] = (a[ym + xm] + a[ym + x] * 2 + a[ym + xp] + a[y0 + xm] * 2 + a[y0 + x] * 4 + a[y0 + xp] * 2 + a[yp + xm] + a[yp + x] * 2 + a[yp + xp]) / 16;
+      }
+    }
+    a = b;
+  }
+  return a;
+}
+
+/** Height field (0..1 luminance) → RGB tangent-space normal map CanvasTexture. */
+function normalTextureFromField(field, w, h, { strength = 2.2, repeat = [1, 1] } = {}) {
+  const c = makeCanvas(w, h), x = c.getContext('2d');
+  const out = x.createImageData(w, h), d = out.data;
+  const at = (ix, iy) => field[(((iy % h) + h) % h) * w + (((ix % w) + w) % w)];
+  for (let y = 0; y < h; y++) {
+    for (let xx = 0; xx < w; xx++) {
+      const dx = (at(xx + 1, y - 1) + 2 * at(xx + 1, y) + at(xx + 1, y + 1)) - (at(xx - 1, y - 1) + 2 * at(xx - 1, y) + at(xx - 1, y + 1));
+      const dy = (at(xx - 1, y + 1) + 2 * at(xx, y + 1) + at(xx + 1, y + 1)) - (at(xx - 1, y - 1) + 2 * at(xx, y - 1) + at(xx + 1, y - 1));
+      let nx = -dx * strength, ny = -dy * strength, nz = 1;
+      const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      const i = (y * w + xx) * 4;
+      d[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      d[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      d[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      d[i + 3] = 255;
+    }
+  }
+  x.putImageData(out, 0, 0);
+  return finalize(c, { repeat, srgb: false, aniso: 4 });
+}
+
+function grayTextureFromField(vals, w, h, { repeat = [1, 1] } = {}) {
+  const c = makeCanvas(w, h), x = c.getContext('2d');
+  const out = x.createImageData(w, h), d = out.data;
+  for (let i = 0; i < w * h; i++) {
+    const v = Math.round(Math.max(0, Math.min(1, vals[i])) * 255);
+    d[i * 4] = v; d[i * 4 + 1] = v; d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
+  }
+  x.putImageData(out, 0, 0);
+  return finalize(c, { repeat, srgb: false, aniso: 4 });
+}
+
+function pixelLuminance(source, maxDim = 512) {
+  const sw = source.width || source.videoWidth || maxDim, sh = source.height || source.videoHeight || maxDim;
+  const k = Math.min(1, maxDim / Math.max(sw, sh));
+  const w = Math.max(8, Math.round(sw * k)), h = Math.max(8, Math.round(sh * k));
+  const c = makeCanvas(w, h);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(source, 0, 0, w, h);
+  const data = x.getImageData(0, 0, w, h).data;
+  const lum = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const j = i * 4;
+    lum[i] = (data[j] * 0.299 + data[j + 1] * 0.587 + data[j + 2] * 0.114) / 255;
+  }
+  return { lum, w, h };
+}
+
+/**
+ * Albedo → { normalMap, roughnessMap, aoMap }. Bright stone reads as worn & wet (low roughness), dark mortar/grooves as
+ * rough & occluded. Works on a <canvas> (procedural albedo) or a loaded <img> (the stone-relief art slot).
+ */
+export function deriveSurfaceMaps(source, { repeat = [1, 1], strength = 2.6, roughLo = 0.34, roughHi = 0.97, aoStrength = 1.35, blur = 1 } = {}) {
+  const { lum, w, h } = pixelLuminance(source, 512);
+  const sharp = blur > 0 ? blurField(lum, w, h, blur) : lum;
+  const normalMap = normalTextureFromField(sharp, w, h, { strength, repeat });
+  const wide = blurField(lum, w, h, 5);
+  const rough = new Float32Array(w * h), ao = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const t = Math.max(0, Math.min(1, (sharp[i] - 0.07) / 0.5));
+    rough[i] = roughHi - t * (roughHi - roughLo);
+    const cav = Math.max(0, wide[i] - lum[i]) * aoStrength;
+    ao[i] = Math.max(0.32, Math.min(1, 1 - cav * 2.6));
+  }
+  return {
+    normalMap,
+    roughnessMap: grayTextureFromField(rough, w, h, { repeat }),
+    aoMap: grayTextureFromField(ao, w, h, { repeat }),
+    size: [w, h],
+  };
+}
+
+/** Hammered / brushed metal micro-detail: { normalMap, roughnessMap } (roughness modulates nominal ×0.72..1.0). */
+export function metalDetailMaps({ size = 256, repeat = [3, 3] } = {}) {
+  const w = size, h = size, rng = mulberry32(8123);
+  const hc = makeCanvas(w, h), hx = hc.getContext('2d', { willReadFrequently: true });
+  hx.fillStyle = '#808080'; hx.fillRect(0, 0, w, h);
+  // hammered dimples — soft radial dents, alternating raised / sunken
+  for (let i = 0; i < 110; i++) {
+    const cx = rng() * w, cy = rng() * h, r = 5 + rng() * 15;
+    const g = hx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    const up = rng() < 0.5;
+    g.addColorStop(0, up ? 'rgba(255,255,255,0.26)' : 'rgba(0,0,0,0.26)');
+    g.addColorStop(1, 'rgba(128,128,128,0)');
+    hx.fillStyle = g; hx.beginPath(); hx.arc(cx, cy, r, 0, TAU); hx.fill();
+  }
+  // brushed scratches — fine directional streaks (two dominant axes)
+  hx.lineCap = 'round';
+  for (let i = 0; i < 320; i++) {
+    const x0 = rng() * w, y0 = rng() * h, a = (rng() < 0.55 ? 0.06 : Math.PI / 2 + 0.06) + (rng() - 0.5) * 0.5;
+    const len = 8 + rng() * 38;
+    hx.strokeStyle = rng() < 0.5 ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.22)';
+    hx.lineWidth = 0.5 + rng() * 0.9;
+    hx.beginPath(); hx.moveTo(x0, y0); hx.lineTo(x0 + Math.cos(a) * len, y0 + Math.sin(a) * len); hx.stroke();
+  }
+  const img = hx.getImageData(0, 0, w, h), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (rng() - 0.5) * 22;
+    d[i] = Math.max(0, Math.min(255, d[i] + n)); d[i + 1] = d[i]; d[i + 2] = d[i];
+  }
+  hx.putImageData(img, 0, 0);
+  const field = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) field[i] = d[i * 4] / 255;
+  const normalMap = normalTextureFromField(blurField(field, w, h, 1), w, h, { strength: 3.4, repeat });
+  const rough = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) rough[i] = Math.max(0.70, Math.min(1, 0.93 - (field[i] - 0.5) * 0.55));
+  return { normalMap, roughnessMap: grayTextureFromField(rough, w, h, { repeat }) };
+}
+
+/** Multi-octave stone grain: { normalMap, roughnessMap } for architecture (pillars, walls, plinths). */
+export function stoneDetailMaps({ size = 256, repeat = [2, 2] } = {}) {
+  const w = size, h = size, rng = mulberry32(5151);
+  const grid = (n) => { const a = new Float32Array(n * n); for (let i = 0; i < n * n; i++) a[i] = rng(); return a; };
+  const octs = [[4, 0.46], [8, 0.26], [16, 0.17], [32, 0.11]].map(([n, amp]) => ({ a: grid(n), n, amp }));
+  const sample = (o, u, v) => {
+    const x = ((u % 1) + 1) % 1 * o.n, y = ((v % 1) + 1) % 1 * o.n;
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    const g = (i, j) => o.a[(((j % o.n) + o.n) % o.n) * o.n + (((i % o.n) + o.n) % o.n)];
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    return (g(x0, y0) * (1 - sx) + g(x0 + 1, y0) * sx) * (1 - sy) + (g(x0, y0 + 1) * (1 - sx) + g(x0 + 1, y0 + 1) * sx) * sy;
+  };
+  const field = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0; for (const o of octs) v += sample(o, x / w, y / h) * o.amp;
+    field[y * w + x] = v;
+  }
+  const normalMap = normalTextureFromField(field, w, h, { strength: 5.2, repeat });
+  const rough = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) rough[i] = Math.max(0.74, Math.min(1, 0.95 - (field[i] - 0.5) * 0.5));
+  return { normalMap, roughnessMap: grayTextureFromField(rough, w, h, { repeat }) };
+}

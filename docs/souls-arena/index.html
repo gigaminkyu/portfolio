@@ -109,36 +109,53 @@
 <aside class="legend hidden" id="legend" aria-label="Controls" aria-hidden="true">
   <div><kbd>WASD</kbd> move · <kbd>TAB</kbd> lock-on</div>
   <div><kbd>J</kbd> combo → <kbd>K</kbd> branch heavy</div>
+  <div><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</div>
   <div><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</div>
   <div><kbd>F</kbd> parry → <kbd>J</kbd> riposte</div>
   <div><kbd>SPACE</kbd> roll · leap · vault</div>
   <div><kbd>R</kbd> estus · <kbd>M</kbd> mute · <kbd>P</kbd> pause</div>
 </aside>
 
-<!-- ───────────── touch controls (mobile) ───────────── -->
+<!-- ───────────── v3.1 touch controls (mobile): floating stick zone + right-thumb arc ───────────── -->
 <div class="touch-ui" id="touchUI" aria-label="Touch controls">
-  <div class="joystick" id="joystick" aria-label="Move">
-    <div class="joy-ring"></div>
-    <div class="joy-knob" id="joyKnob"></div>
+  <div class="joy-zone" id="joyZone" aria-label="Move">
+    <div class="joystick" id="joystick">
+      <div class="joy-ring"></div>
+      <div class="joy-knob" id="joyKnob"></div>
+    </div>
   </div>
   <div class="touch-buttons">
-    <button type="button" class="tbtn small skill-btn" data-act="cinder" aria-label="Cinder Arc">CINDER<small>E</small></button>
-    <button type="button" class="tbtn small skill-btn" data-act="lance" aria-label="Lance Dash">LANCE<small>Q</small></button>
-    <button type="button" class="tbtn small" data-act="parry" aria-label="Parry">PARRY</button>
-    <button type="button" class="tbtn big" data-act="light" aria-label="Light attack">LIGHT</button>
-    <button type="button" class="tbtn mid" data-act="context" aria-label="Roll or pillar leap / vault">ROLL<small>LEAP</small></button>
-    <button type="button" class="tbtn small" data-act="heavy" aria-label="Heavy attack">HEAVY</button>
-    <button type="button" class="tbtn small" data-act="estus" aria-label="Estus flask">ESTUS</button>
-    <button type="button" class="tbtn small" data-act="lock" aria-label="Toggle lock-on">LOCK</button>
+    <button type="button" class="tbtn skill-btn" data-act="cinder" aria-label="Cinder Arc">CINDER<small>E</small></button>
+    <button type="button" class="tbtn skill-btn" data-act="lance" aria-label="Lance Dash">LANCE<small>Q</small></button>
+    <button type="button" class="tbtn skill-btn" data-act="estus" aria-label="Estus flask">ESTUS</button>
+    <button type="button" class="tbtn parry" data-act="parry" aria-label="Parry">PARRY</button>
+    <button type="button" class="tbtn light" data-act="light" aria-label="Light attack">LIGHT</button>
+    <button type="button" class="tbtn roll" data-act="context" aria-label="Roll or pillar leap / vault">ROLL<small>LEAP</small></button>
+    <button type="button" class="tbtn heavy" data-act="heavy" aria-label="Heavy attack">HEAVY</button>
+    <button type="button" class="tbtn lock" data-act="lock" aria-label="Toggle lock-on">LOCK</button>
   </div>
 </div>
 <button type="button" class="pause-btn" id="pauseBtn" aria-label="Pause">II</button>
+
+<!-- ───────────── v3.1 practice beats (tutorial): 4 hand-pressed steps, always skippable ───────────── -->
+<div class="tut" id="tut" hidden aria-live="polite">
+  <div class="tut-head">
+    <span class="tut-title">PRACTICE</span>
+    <button type="button" class="tut-skip" id="tutSkip">SKIP</button>
+  </div>
+  <ol class="tut-steps" id="tutSteps">
+    <li class="tut-step" data-step="0"><kbd>WASD</kbd><span>MOVE</span></li>
+    <li class="tut-step" data-step="1"><kbd>SPACE</kbd><span>ROLL</span></li>
+    <li class="tut-step" data-step="2"><kbd>J</kbd><span>STRIKE</span></li>
+    <li class="tut-step" data-step="3"><kbd>F</kbd><span>PARRY</span></li>
+  </ol>
+</div>
 
 <!-- ───────────── start screen ───────────── -->
 <div class="screen start" id="startScreen">
   <div class="start-art" aria-hidden="true"></div>
   <div class="screen-inner">
-    <p class="eyebrow">ONE ROOM · SIX OATHS · ZERO ASSETS</p>
+    <p class="eyebrow">ONE ROOM · SIX OATHS · BROKEN HALL</p>
     <h1>THE PILLAR WARDEN</h1>
     <p class="subline">KEEPER OF THE BROKEN HALL</p>
     <p class="tagline">Six oaths keep him standing.</p>
@@ -153,6 +170,7 @@
       <summary>HOW TO FIGHT</summary>
       <ul class="howto-list">
         <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> roll</li>
+        <li><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</li>
         <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd></li>
         <li><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</li>
         <li><kbd>F</kbd> parry → <kbd>J</kbd> riposte</li>
@@ -166,7 +184,10 @@
       <button type="button" class="vow-btn" data-vow="unbroken">UNBROKEN</button>
       <button type="button" class="vow-btn" data-vow="unbound">UNBOUND</button>
     </div>
-    <button type="button" id="startBtn" class="btn-primary">ENTER THE HALL</button>
+    <div class="start-actions">
+      <button type="button" id="startBtn" class="btn-primary">ENTER THE HALL</button>
+      <button type="button" id="trainBtn" class="btn-ghost train-btn">TRAINING</button>
+    </div>
     <p class="hint">CLICK OR PRESS ENTER</p>
   </div>
 </div>

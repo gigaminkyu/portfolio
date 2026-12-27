@@ -10,6 +10,7 @@ import { Hud } from './hud.js';
 import { AudioEngine } from './audio.js';
 import { Game } from './game.js';
 import { clamp } from './util.js';
+import { createEnvironmentMap, applyRenderTier } from './pbr.js';
 import { BUS_BASE } from '../packages/choir-of-ash-audio.js';
 
 const canvas = document.getElementById('stage');
@@ -22,6 +23,9 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
+// v3.1: PCF soft shadows for the HIGH tier (the key light's castShadow is toggled in applyQuality)
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05070d);
@@ -58,14 +62,36 @@ const tex = {
 };
 tex.lane.repeat.set(1, 4);
 
+// ---------------------------------------------------------------- v3.1 PBR maps (all procedural, zero downloads)
+// Albedo → normal / roughness / AO for the floor and pillar shafts; hammered-metal + masonry grain for the skins.
+try {
+  const floorMaps = TEX.deriveSurfaceMaps(tex.floor.image, { repeat: [7, 7], strength: 2.3, roughLo: 0.3, roughHi: 0.96 });
+  tex.floorN = floorMaps.normalMap; tex.floorR = floorMaps.roughnessMap; tex.floorAO = floorMaps.aoMap;
+  const pillarMaps = TEX.deriveSurfaceMaps(tex.pillar.image, { repeat: [1, 1], strength: 2.5, aoStrength: 1.5 });
+  tex.pillarN = pillarMaps.normalMap; tex.pillarR = pillarMaps.roughnessMap; tex.pillarAO = pillarMaps.aoMap;
+  const metalMaps = TEX.metalDetailMaps();
+  tex.metalN = metalMaps.normalMap; tex.metalR = metalMaps.roughnessMap;
+  const stoneMaps = TEX.stoneDetailMaps();
+  tex.stoneN = stoneMaps.normalMap; tex.stoneR = stoneMaps.roughnessMap;
+} catch (err) {
+  console.warn('PBR map authoring skipped:', err && err.message);
+}
+
 // ---------------------------------------------------------------- hud, audio, game
 const hud = new Hud();
 const audio = new AudioEngine();
 const game = new Game({ scene, camera, hud, audio, tex });
-// v3 art slot: swap the stone-relief albedo onto the arena floor when the file exists (silent fallback keeps the procedural texture)
+// v3.1 floor art slot: swap the stone-relief albedo onto the arena floor when the file exists (silent fallback keeps
+// the procedural texture), and re-derive its normal / roughness / AO maps so the relief catches raking light.
 new THREE.TextureLoader().load('./assets/art/stone-relief-albedo-512.webp', (t) => {
-  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4); t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4; game.arena.setFloorTexture(t);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4); t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  let maps = null;
+  try {
+    const m = TEX.deriveSurfaceMaps(t.image, { repeat: [4, 4], strength: 2.8, aoStrength: 1.6 });
+    maps = { normalMap: m.normalMap, roughnessMap: m.roughnessMap, aoMap: m.aoMap };
+  } catch (err) { maps = null; }
+  game.arena.setFloorTexture(t, maps);
 }, undefined, () => {});
 game.touchMode = false;
 game.onGamepadStart = () => { setPaused(!game.uiPaused); };
@@ -98,6 +124,13 @@ function ensureComposer() {
   composer.addPass(new OutputPass());
   return composer;
 }
+// v3.1: the PMREM light-box environment is baked once (lazily, never on LOW) and shared via scene.environment
+let envMap = null;
+function ensureEnv() {
+  if (!envMap) { try { envMap = createEnvironmentMap(renderer); } catch (err) { console.warn('PMREM environment skipped:', err && err.message); envMap = null; } }
+  return envMap;
+}
+let renderTier = { shadows: false, exposure: 1.12, env: false, fogDensity: 0 };
 function applyQuality(q) {
   currentQuality = q;
   game.quality = q;
@@ -109,6 +142,13 @@ function applyQuality(q) {
   else if (composer) { if (bloomPass) bloomPass.enabled = false; }
   game.arena.setQuality(q);
   game.effects.setBudget(q === 'high' ? 1 : (q === 'mid' ? 0.6 : 0.25));
+  // ---- v3.1 Wukong-style PBR realism tier: HIGH full · MID compromise (IBL + maps, no shadow pass) · LOW safe fallback
+  const env = q === 'low' ? null : ensureEnv();
+  scene.environment = env;
+  const fogDensity = q === 'high' ? 0.0165 : (q === 'mid' ? 0.0175 : 0.011);
+  if (!(scene.fog && scene.fog.isFogExp2) || Math.abs((scene.fog.density || 0) - fogDensity) > 1e-4) scene.fog = new THREE.FogExp2(0x070a13, fogDensity);
+  const tier = applyRenderTier(renderer, game.arena, q);
+  renderTier = { ...tier, env: !!env, fogDensity };
   if (qualitySelect) qualitySelect.value = q;
   return q;
 }
@@ -118,10 +158,14 @@ function renderFrame() {
 }
 
 // ---------------------------------------------------------------- touch mode
+// v3.1: PC and mobile are fully separated. A device with a fine pointer and no coarse touch (desktop/laptop with
+// a mouse) is always PC mode — the touch UI stays display:none. ?touch / ?notouch override for testing.
 function isTouchDevice() {
   if (params.has('touch')) return true;
   if (params.has('notouch')) return false;
   const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const fine = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+  if (fine && !coarse) return false;
   return !!coarse || (navigator.maxTouchPoints > 0) || window.innerWidth <= 700;
 }
 function applyTouchMode() {
@@ -223,7 +267,7 @@ window.addEventListener('blur', () => {
   syncKeyInput();
 });
 
-// ---------------------------------------------------------------- input: mouse + pointer lock
+// ---------------------------------------------------------------- input: mouse + pointer lock (PC)
 function requestLock() {
   if (game.touchMode) return;
   try {
@@ -232,72 +276,152 @@ function requestLock() {
   } catch (e) { /* pointer lock unavailable (headless / iframe) — lock-on camera still works */ }
 }
 
+// v3.1 PC controls: LMB = Light, MMB = Parry, RMB = Heavy (or RMB-drag = free camera when pointer lock is not
+// available). Every keyboard binding (J/K/F/Space/Shift/E/Q/R/Tab) keeps working in parallel.
+let rmbDrag = null;
 canvas.addEventListener('mousedown', (e) => {
   if (!game.started) { startGame(); return; }
   if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
   if (game.introActive) { game.skipIntro(); return; }
   if (game.endShown) { restart(); return; }
   if (game.uiPaused) return;
+  if (game.touchMode) return;                 // touch uses its own buttons only — a tap on the canvas is a camera drag
   if (e.button === 0) {
     game.tryLight();
     if (!document.pointerLockElement && !game.over) requestLock();
   } else if (e.button === 2) {
-    game.tryHeavy();
+    if (document.pointerLockElement === canvas) game.tryHeavy();
+    else rmbDrag = { x: e.clientX, y: e.clientY, moved: 0 };
+  } else if (e.button === 1) {
+    e.preventDefault(); game.tryParry();
+  }
+});
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 2 && rmbDrag) {
+    if (rmbDrag.moved < 8 && game.started && !game.uiPaused && !game.paused && !game.over) game.tryHeavy();
+    rmbDrag = null;
   }
 });
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== canvas) return;
-  if (!game.started || game.paused || game.overview) return;
-  if (!game.lockOn) game.camYaw -= e.movementX * 0.0024;
-  game.camPitch = clamp(game.camPitch + e.movementY * 0.0018, 0.08, 0.9);
+  if (document.pointerLockElement === canvas) {
+    if (!game.started || game.paused || game.overview) return;
+    if (!game.lockOn) game.camYaw -= e.movementX * 0.0024;
+    game.camPitch = clamp(game.camPitch + e.movementY * 0.0018, 0.08, 0.9);
+    return;
+  }
+  if (rmbDrag && game.started && !game.paused && !game.overview) {
+    const dx = e.clientX - rmbDrag.x, dy = e.clientY - rmbDrag.y;
+    rmbDrag.moved += Math.abs(dx) + Math.abs(dy);
+    rmbDrag.x = e.clientX; rmbDrag.y = e.clientY;
+    if (rmbDrag.moved >= 8) {
+      if (game.lockOn) game.lockOn = false;      // free-look: release the lock-on orbit
+      game.camYaw -= dx * 0.006; game.camPitch = clamp(game.camPitch + dy * 0.004, 0.08, 0.9);
+    }
+  }
 });
 
-// ---------------------------------------------------------------- input: touch
+// ---------------------------------------------------------------- input: touch (mobile)
+// v3.1 ergonomic touch kit:
+//   · FLOATING joystick — touch anywhere in the lower-left zone and that point becomes the stick centre
+//     (dead zone 0.12, max radius 56 px, pointer-id tracked so a second thumb never steals the stick).
+//   · right-thumb ARC buttons — LIGHT/HEAVY/ROLL/PARRY big on the thumb arc, skills on the inner column.
+//   · CAMERA drag — drag anywhere outside the controls (the open right/top play area) to orbit the camera;
+//     touching the buttons never rotates the camera (buttons stop propagation).
 const joyEl = document.getElementById('joystick');
 const knobEl = document.getElementById('joyKnob');
+const joyZone = document.getElementById('joyZone');
 let joyId = null, joyCx = 0, joyCy = 0;
-const JOY_R = 40;
+const JOY_R = 56, JOY_DEAD = 0.12;
 
+function joyPlace(cx, cy) {
+  // the stick lives inside #joyZone (position:absolute) → convert viewport coords into the zone's space
+  const size = joyEl.offsetWidth || 104;
+  const zr = joyZone.getBoundingClientRect();
+  joyEl.style.left = (cx - zr.left - size / 2) + 'px';
+  joyEl.style.top = (cy - zr.top - size / 2) + 'px';
+  joyEl.style.bottom = 'auto';
+  joyEl.classList.add('active');
+}
+function joyReset() {
+  joyEl.classList.remove('active');
+  joyEl.style.left = ''; joyEl.style.top = ''; joyEl.style.bottom = '';
+  knobEl.style.transform = 'translate(0px, 0px)';
+  game.input.x = 0; game.input.y = 0;
+}
 function joyStart(e) {
   if (joyId !== null) return;
   joyId = e.pointerId;
-  const r = joyEl.getBoundingClientRect();
-  joyCx = r.left + r.width / 2; joyCy = r.top + r.height / 2;
-  try { joyEl.setPointerCapture(e.pointerId); } catch (err) { /* */ }
-  e.preventDefault();
+  joyCx = e.clientX; joyCy = e.clientY;
+  joyPlace(joyCx, joyCy);
+  try { joyZone.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+  if (e.cancelable) e.preventDefault();
+  game.input.joyActive = true;
 }
 function joyMove(e) {
   if (e.pointerId !== joyId) return;
   let dx = e.clientX - joyCx, dy = e.clientY - joyCy;
   const l = Math.hypot(dx, dy);
   if (l > JOY_R) { dx *= JOY_R / l; dy *= JOY_R / l; }
-  knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
-  game.input.x = dx / JOY_R;
-  game.input.y = -dy / JOY_R;
-  e.preventDefault();
+  knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  // analog response curve: small dead zone, then a smooth (slightly eased) ramp to 1.0
+  let nx = dx / JOY_R, ny = -dy / JOY_R;
+  const mag = Math.hypot(nx, ny);
+  if (mag < JOY_DEAD) { nx = 0; ny = 0; }
+  else { const k = Math.min(1, (mag - JOY_DEAD) / (1 - JOY_DEAD) / Math.max(mag, 1e-4)); nx *= k; ny *= k; }
+  game.input.x = nx; game.input.y = ny;
+  if (e.cancelable) e.preventDefault();
 }
 function joyEnd(e) {
   if (e.pointerId !== joyId) return;
   joyId = null;
-  knobEl.style.transform = 'translate(0px, 0px)';
-  game.input.x = 0; game.input.y = 0;
+  game.input.joyActive = false;
+  joyReset();
 }
-joyEl.addEventListener('pointerdown', joyStart);
-joyEl.addEventListener('pointermove', joyMove);
-joyEl.addEventListener('pointerup', joyEnd);
-joyEl.addEventListener('pointercancel', joyEnd);
-joyEl.addEventListener('lostpointercapture', joyEnd);
+if (joyZone) {
+  joyZone.addEventListener('pointerdown', joyStart);
+  joyZone.addEventListener('pointermove', joyMove);
+  joyZone.addEventListener('pointerup', joyEnd);
+  joyZone.addEventListener('pointercancel', joyEnd);
+  joyZone.addEventListener('lostpointercapture', joyEnd);
+}
 
+// camera drag on the open play area (touch): only on the canvas itself, never on the control layer
+let camDragId = null, camDragX = 0, camDragY = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  if (!game.touchMode || e.pointerType === 'mouse' || camDragId !== null) return;
+  camDragId = e.pointerId; camDragX = e.clientX; camDragY = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== camDragId) return;
+  const dx = e.clientX - camDragX, dy = e.clientY - camDragY;
+  camDragX = e.clientX; camDragY = e.clientY;
+  if (!game.started || game.paused || game.overview) return;
+  if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
+  if (game.lockOn) { game.lockOn = false; const lb = document.querySelector('.tbtn[data-act="lock"]'); if (lb) lb.classList.remove('on'); }
+  game.camYaw -= dx * 0.0065;
+  game.camPitch = clamp(game.camPitch + dy * 0.004, 0.08, 0.9);
+});
+function camDragEnd(e) { if (e.pointerId === camDragId) camDragId = null; }
+canvas.addEventListener('pointerup', camDragEnd);
+canvas.addEventListener('pointercancel', camDragEnd);
+
+function pressFeedback(btn) {
+  try { if (navigator.vibrate) navigator.vibrate(6); } catch (err) { /* */ }
+  btn.classList.add('down');
+  setTimeout(() => btn.classList.remove('down'), 110);
+}
 document.querySelectorAll('.tbtn').forEach((btn) => {
   const act = btn.dataset.act;
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
-    btn.classList.add('down');
+    pressFeedback(btn);
+    if (e.pointerId !== undefined) { try { btn.setPointerCapture(e.pointerId); } catch (err) { /* */ } }
     if (!game.started) { startGame(); return; }
     if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
-  if (game.introActive) { game.skipIntro(); return; }
+    if (game.introActive) { game.skipIntro(); return; }
     if (game.endShown) { restart(); return; }
     if (game.uiPaused) return;
     switch (act) {
@@ -318,7 +442,7 @@ document.querySelectorAll('.tbtn').forEach((btn) => {
   const up = () => btn.classList.remove('down');
   btn.addEventListener('pointerup', up);
   btn.addEventListener('pointercancel', up);
-  btn.addEventListener('pointerleave', up);
+  btn.addEventListener('lostpointercapture', up);
 });
 
 // stop iOS double-tap zoom / scrolling on the canvas
@@ -340,8 +464,9 @@ qualitySelect = document.getElementById('qualitySel');
 vowSel = document.getElementById('vowSel');
 pauseBtn = document.getElementById('pauseBtn');
 
-function startGame() {
+function startGame(forceTutorial = false) {
   if (game.started) return;
+  if (forceTutorial) game.pendingTutorial = true;
   audio.init();
   applyVolumes();
   game.start();
@@ -356,6 +481,11 @@ function restart() {
   if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
 }
 startBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
+// v3.1: title TRAINING button starts the hall straight into Practice Beats (?tutorial=1 also forces it)
+const trainBtn = document.getElementById('trainBtn');
+if (trainBtn) trainBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(true); });
+const tutSkip = document.getElementById('tutSkip');
+if (tutSkip) tutSkip.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); game.skipTutorial(); });
 endBtn.addEventListener('click', (e) => { e.stopPropagation(); restart(); });
 if (pauseBtn) pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setPaused(!game.uiPaused); });
 if (resumeBtn) resumeBtn.addEventListener('click', () => setPaused(false));
@@ -434,6 +564,8 @@ window.__SOULS_DEBUG__ = {
   setPaused: (v) => { setPaused(v); return game.paused; },
   step: (dt = 1 / 60) => { const s = game.step(dt); renderFrame(); return s; },
   advance: (dt = 1 / 60) => game.step(dt),
+  // v3.1: batch fixed steps in one round-trip (same as advance() × n, returns the last state) — keeps long verification runs fast
+  advanceN: (n = 1) => { let s = null; const dt = 1 / 60; for (let i = 0; i < n; i++) s = game.step(dt); return s; },
   reset: () => { game.reset(); game.render(); renderFrame(); return game.getState(); },
   renderOnce: () => { renderFrame(); return true; },
   triggerBossChargeIntoPillar: (i) => game.triggerBossChargeIntoPillar(i),
@@ -455,6 +587,19 @@ window.__SOULS_DEBUG__ = {
   triggerCameraOcclusion: (i) => game.triggerCameraOcclusion(i),
   setCameraOcclusion: (on) => game.setCameraOcclusion(on),
   setOverview: (on) => { game.setOverview(on); renderFrame(); return game.overview; },
+  // v3.1 PBR realism + touch/tutorial debug
+  pbr: () => ({
+    env: !!scene.environment, envMap: !!envMap, shadows: renderer.shadowMap.enabled,
+    castShadow: !!(game.arena && game.arena.moonLight && game.arena.moonLight.castShadow),
+    shadowMapSize: game.arena && game.arena.moonLight ? game.arena.moonLight.shadow.mapSize.x : 0,
+    exposure: renderer.toneMappingExposure, toneMapping: renderer.toneMapping,
+    fogExp2: !!(scene.fog && scene.fog.isFogExp2), fogDensity: scene.fog && scene.fog.density ? +scene.fog.density.toFixed(4) : 0,
+    fogType: scene.fog ? scene.fog.type : '', quality: currentQuality, ...renderTier,
+  }),
+  touch: () => game.touchMode,
+  startTutorial: () => game.startTutorial(true),
+  skipTutorial: () => game.skipTutorial(),
+  tutorialState: () => game.getTutorialState(),
   hideBanner: () => {
     const el = hud.el.banner;
     el.style.transition = 'none'; hud.hideBanner(); el.style.opacity = '0';
