@@ -211,6 +211,7 @@ export class Arena {
     // main floor — wet stone: phong specular catches the moon & brazier light
     // v3 CARD 02: built as a ring with a separate centre cap so the 4.6 m basin can fall away at 50%
     const floorMat = new THREE.MeshPhongMaterial({ map: this.tex.floor, specular: 0x162132, shininess: 150, color: 0xbfc6d6 });
+    this._floorMat = floorMat;   // v3: optional art slot (assets/art/stone-relief-albedo) swapped in from main.js when present
     const floor = new THREE.Mesh(new THREE.RingGeometry(6.2, 18.8, 72), floorMat);
     floor.rotation.x = -Math.PI / 2;
     g.add(floor);
@@ -734,6 +735,13 @@ export class Arena {
     this.hemi = hemi; this.moonLight = moon; this.rimLight = rim; this.rimCool = rimCool;
     this._rimCoolBase = new THREE.Color(0x9cc0ff);
     this._rimCoolPhase2 = new THREE.Color(0xff6a35);
+  }
+
+  /** v3 art slot: use an albedo texture (e.g. assets/art/stone-relief-albedo-512.webp) for the arena floor; the procedural canvas texture stays as fallback. */
+  setFloorTexture(tex) {
+    if (!tex || !this._floorMat) return false;
+    this._floorMat.map = tex; this._floorMat.color.setHex(0xd8d2c8); this._floorMat.needsUpdate = true;
+    return true;
   }
 
   setPhase(n) { this.phase = n; }

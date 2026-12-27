@@ -62,6 +62,11 @@ tex.lane.repeat.set(1, 4);
 const hud = new Hud();
 const audio = new AudioEngine();
 const game = new Game({ scene, camera, hud, audio, tex });
+// v3 art slot: swap the stone-relief albedo onto the arena floor when the file exists (silent fallback keeps the procedural texture)
+new THREE.TextureLoader().load('./assets/art/stone-relief-albedo-512.webp', (t) => {
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4); t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4; game.arena.setFloorTexture(t);
+}, undefined, () => {});
 game.touchMode = false;
 game.onGamepadStart = () => { setPaused(!game.uiPaused); };
 const profile = game.profile;
