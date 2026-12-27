@@ -6,6 +6,69 @@ import { clamp, lerp, damp, rand, TAU, easeInQuad, easeOutCubic } from './util.j
 
 const ARENA_RADIUS = 17.0;
 
+// ------------------------------------------------------------ v2.1 camera occlusion (devlog ② fade + ① x-ray)
+// Faded opacity for any intact column / wall segment that blocks the camera→player sight line.
+const CAM_FADE_OPACITY = 0.24;
+// Vertical cylinder that stands in for an intact pillar when testing the sight line.
+const PILLAR_OCC_RADIUS = 0.88;
+const PILLAR_OCC_HEIGHT = 6.4;
+// Dim cool self-glow added to a ghosted column so the faded stone still reads against the night scene
+// (linear RGB; scaled by how far the fade has progressed — never a neon tint).
+const GHOST_EMISSIVE = { r: 0.032, g: 0.058, b: 0.125 };
+
+/**
+ * Eye-to-target line (a→b, 3D) against an upright cylinder (cx, cz, r, height).
+ * Returns the hit parameter t ∈ (0, 1) measured from the camera, or -1 when clear.
+ * t is clamped away from both ends so an obstacle next to (or behind) the target never counts.
+ */
+function sightHitsCylinder(ax, ay, az, bx, by, bz, cx, cz, r, h) {
+  const dx = bx - ax, dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  if (len2 < 1e-6) return -1;
+  const t = ((cx - ax) * dx + (cz - az) * dz) / len2;
+  if (t <= 0.001 || t >= 0.985) return -1;
+  const px = ax + dx * t, pz = az + dz * t;
+  const ddx = px - cx, ddz = pz - cz;
+  if (ddx * ddx + ddz * ddz > r * r) return -1;
+  const y = ay + (by - ay) * t;
+  if (y < -0.05 || y > h) return -1;
+  return t;
+}
+
+/**
+ * Eye-to-target line against an oriented box (wall segment / buttress): 2D slab test in the box's
+ * local XZ frame (three.js rotation.y = yaw), with the same vertical range check.
+ */
+function sightHitsBox(ax, ay, az, bx, by, bz, box) {
+  const c = Math.cos(box.yaw), s = Math.sin(box.yaw);
+  const rx0 = ax - box.cx, rz0 = az - box.cz;
+  const lx0 = rx0 * c - rz0 * s, lz0 = rx0 * s + rz0 * c;
+  const rx1 = bx - box.cx, rz1 = bz - box.cz;
+  const lx1 = rx1 * c - rz1 * s, lz1 = rx1 * s + rz1 * c;
+  const dx = lx1 - lx0, dz = lz1 - lz0;
+  let tmin = 0, tmax = 1;
+  if (Math.abs(dx) < 1e-9) {
+    if (Math.abs(lx0) > box.hx) return -1;
+  } else {
+    let t1 = (-box.hx - lx0) / dx, t2 = (box.hx - lx0) / dx;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return -1;
+  }
+  if (Math.abs(dz) < 1e-9) {
+    if (Math.abs(lz0) > box.hz) return -1;
+  } else {
+    let t1 = (-box.hz - lz0) / dz, t2 = (box.hz - lz0) / dz;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return -1;
+  }
+  if (tmin <= 0.001 || tmin >= 0.985) return -1;
+  const y = ay + (by - ay) * tmin;
+  if (y < -0.05 || y > box.h) return -1;
+  return tmin;
+}
+
 // ------------------------------------------------------------------ fluted gothic column shaft
 function makeFlutedGeometry(rTop, rBot, h, flutes = 12, segments = 48, depth = 0.085) {
   const geo = new THREE.CylinderGeometry(rTop, rBot, h, segments, 1, false);
@@ -147,6 +210,9 @@ export class Arena {
     this.fireSprites = [];
     this.scorches = [];
     this.scorchCursor = 0;
+    // v2.1 camera occlusion: tall boxes (wall segments / buttresses) that can fade, + last query result
+    this.boxOccluders = [];
+    this.lastOcclusion = { pillars: [], walls: 0, boss: false, occluded: false };
     this.phase = 1;
     this.phaseK = 0;
     this.group = new THREE.Group();
@@ -224,6 +290,8 @@ export class Arena {
         seg.rotation.y = a;
         g.add(seg);
         this.wallSegments.push(seg);
+        // v2.1: wall segments sit beyond the camera clamp (r ≤ 18) but stay registered as occluders
+        this.boxOccluders.push({ kind: 'wall', mesh: seg, baseMat: seg.material, fadeMat: null, hx: 2.7, hz: 0.6, h, yaw: a, cx: seg.position.x, cz: seg.position.z, fadeOp: 1, occluded: false });
         // tall lancet window glow (cool moonlight leaking through)
         if (i % 3 === 0 && !gaps.has(i)) {
           const wmat = new THREE.MeshBasicMaterial({ color: 0x7f9fd8, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
@@ -243,6 +311,7 @@ export class Arena {
       but.position.set(Math.sin(a2) * 18.55, bh / 2, Math.cos(a2) * 18.55);
       but.rotation.y = a2;
       g.add(but);
+      this.boxOccluders.push({ kind: 'buttress', mesh: but, baseMat: but.material, fadeMat: null, hx: 0.625, hz: 0.75, h: bh, yaw: a2, cx: but.position.x, cz: but.position.z, fadeOp: 1, occluded: false });
       if (bh > 5) {
         const spire = new THREE.Mesh(new THREE.ConeGeometry(0.86, 2.2, 4), this._mats.stone);
         spire.position.set(Math.sin(a2) * 18.55, bh + 1.05, Math.cos(a2) * 18.55);
@@ -372,15 +441,22 @@ export class Arena {
       const a = (i * 60 + 30) * Math.PI / 180;
       const x = Math.sin(a) * R, z = Math.cos(a) * R;
       const group = new THREE.Group(); group.position.set(x, 0, z); group.rotation.y = a + i * 0.4; this.group.add(group);
+      // v2.1: per-pillar material copies so one occluding column can fade without touching the other five
+      const pm = {
+        stone: this._mats.stone.clone(),
+        stoneDark: this._mats.stoneDark.clone(),
+        stoneLight: this._mats.stoneLight.clone(),
+        gold: this._mats.gold.clone(),
+      };
       // stepped octagonal plinth + gold molding
-      group.add(this._mesh(plinth1Geo, this._mats.stoneDark, 0, 0.15, 0));
-      group.add(this._mesh(plinth2Geo, this._mats.stone, 0, 0.42, 0));
-      const mold = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.07, 6, 24), this._mats.gold);
+      group.add(this._mesh(plinth1Geo, pm.stoneDark, 0, 0.15, 0));
+      group.add(this._mesh(plinth2Geo, pm.stone, 0, 0.42, 0));
+      const mold = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.07, 6, 24), pm.gold);
       mold.rotation.x = Math.PI / 2; mold.position.y = 0.6; group.add(mold);
       // 4 leaf bosses on the plinth corners
       for (let k = 0; k < 4; k++) {
         const ka = k * Math.PI / 2 + Math.PI / 4;
-        const leaf = new THREE.Mesh(shardGeo, this._mats.stoneLight);
+        const leaf = new THREE.Mesh(shardGeo, pm.stoneLight);
         leaf.position.set(Math.cos(ka) * 0.88, 0.42, Math.sin(ka) * 0.88);
         leaf.rotation.set(Math.sin(ka) * 1.1, 0, -Math.cos(ka) * 1.1); leaf.scale.set(0.8, 0.7, 1.5); group.add(leaf);
       }
@@ -390,25 +466,25 @@ export class Arena {
       shaft.position.y = 0.72 + 2.21; group.add(shaft);
       // gold inlay bands
       for (const [by, br] of [[1.42, 0.705], [4.42, 0.6]]) {
-        const band = new THREE.Mesh(new THREE.TorusGeometry(br, 0.05, 6, 26), this._mats.gold);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(br, 0.05, 6, 26), pm.gold);
         band.rotation.x = Math.PI / 2; band.position.y = by; group.add(band);
       }
       // gothic capital: flared bell + octagonal abacus + gold ring + corner crockets + pinnacle
-      group.add(this._mesh(bellGeo, this._mats.stone, 0, 5.16, 0));
-      const capRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.055, 6, 24), this._mats.gold);
+      group.add(this._mesh(bellGeo, pm.stone, 0, 5.16, 0));
+      const capRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.055, 6, 24), pm.gold);
       capRing.rotation.x = Math.PI / 2; capRing.position.y = 5.42; group.add(capRing);
-      group.add(this._mesh(abacusGeo, this._mats.stoneDark, 0, 5.5, 0));
+      group.add(this._mesh(abacusGeo, pm.stoneDark, 0, 5.5, 0));
       for (let k = 0; k < 4; k++) {
         const ka = k * Math.PI / 2 + Math.PI / 4;
-        const crocket = new THREE.Mesh(shardGeo, this._mats.stoneLight);
+        const crocket = new THREE.Mesh(shardGeo, pm.stoneLight);
         crocket.position.set(Math.cos(ka) * 0.92, 5.42, Math.sin(ka) * 0.92);
         crocket.rotation.set(Math.sin(ka) * 0.9, 0, -Math.cos(ka) * 0.9); group.add(crocket);
         // arch springer ribs rising inward
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.0, 0.34), this._mats.stone);
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.0, 0.34), pm.stone);
         rib.position.set(Math.cos(ka) * 0.62, 5.9, Math.sin(ka) * 0.62);
         rib.rotation.set(Math.sin(ka) * -0.5, 0, Math.cos(ka) * 0.5); group.add(rib);
       }
-      const pinnacle = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.72, 4), this._mats.stoneLight);
+      const pinnacle = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.72, 4), pm.stoneLight);
       pinnacle.position.y = 5.98; pinnacle.rotation.y = Math.PI / 4; group.add(pinnacle);
 
       // kintsugi crack shell (shown once damaged)
@@ -446,6 +522,8 @@ export class Arena {
         index: i, x, z, hp: 2, maxHp: 2, intact: true,
         group, crackShell, crackMat, glow, glowMat, stub,
         colliderR: 0.95, vaultR: 0.82, vaultH: 0.95, flashT: 0,
+        // v2.1 camera occlusion: fade-able material set + fade state (1 = opaque, CAM_FADE_OPACITY = ghost)
+        shaftMat, fadeMats: [shaftMat, pm.stone, pm.stoneDark, pm.stoneLight, pm.gold], fadeOp: 1, occluded: false,
       });
     }
   }
@@ -686,6 +764,9 @@ export class Arena {
 
   shatterPillar(pillar, dir = null) {
     pillar.intact = false;
+    pillar.occluded = false;
+    pillar.fadeOp = 1;
+    this._applyPillarFade(pillar, 1);      // v2.1: drop any ghost state so a shatter mid-fade stays clean
     pillar.group.visible = false;
     pillar.crackShell.visible = false;
     pillar.stub.visible = true;
@@ -778,6 +859,96 @@ export class Arena {
     this.emit('fire_ignited', { brazier: b, zone });
   }
 
+  // ------------------------------------------------------------ v2.1 camera occlusion
+  // Method ② — fade the blocking column (shaft, plinth, capital, gold trim) to a ghost opacity.
+  // Shaft/base/capital materials are per-pillar copies, so other pillars are untouched.
+  _applyPillarFade(pillar, op) {
+    const transparent = op < 0.999;
+    const k = transparent ? (1 - op) / (1 - CAM_FADE_OPACITY) : 0;   // 0 = solid … 1 = fully ghosted
+    for (const m of pillar.fadeMats) {
+      if (transparent) {
+        if (!m.transparent) { m.transparent = true; m.depthWrite = false; m.needsUpdate = true; }
+        m.opacity = op;
+        if (m.emissive) {
+          if (!m.userData.baseEmissive) m.userData.baseEmissive = m.emissive.clone();
+          const b = m.userData.baseEmissive;
+          m.emissive.setRGB(b.r + GHOST_EMISSIVE.r * k, b.g + GHOST_EMISSIVE.g * k, b.b + GHOST_EMISSIVE.b * k);
+        }
+      } else if (m.transparent || m.opacity !== 1) {
+        m.transparent = false; m.depthWrite = true; m.opacity = 1; m.needsUpdate = true;
+        if (m.userData.baseEmissive) m.emissive.copy(m.userData.baseEmissive);
+      }
+    }
+  }
+
+  // Same fade for a wall segment / buttress — its material is cloned lazily on the first fade, and the
+  // shared original material is put back the moment the wall is clear again.
+  _applyBoxFade(o, op) {
+    const mesh = o.mesh;
+    if (op < 0.999) {
+      if (!o.fadeMat) o.fadeMat = o.baseMat.clone();
+      o.fadeMat.transparent = true; o.fadeMat.depthWrite = false; o.fadeMat.opacity = op;
+      if (mesh.material !== o.fadeMat) { mesh.material = o.fadeMat; o.fadeMat.needsUpdate = true; }
+    } else if (mesh.material !== o.baseMat) {
+      mesh.material = o.baseMat;
+    }
+  }
+
+  /**
+   * Called from Game.updateCamera() every frame (null camPos = clear everything, e.g. overview camera).
+   *   camPos   : actual THREE.Vector3 camera position after zoom/shake
+   *   targets  : sight-line targets on the player (feet→chest→head), world space
+   *   bossCyl  : optional { x, z, r, h } cylinder for the Warden body (no fade — x-ray silhouette only)
+   * Returns   : { pillars: [indices blocking the view], walls: n, boss: bool, occluded: bool }
+   */
+  updateCameraOcclusion(camPos, targets, bossCyl, dt) {
+    const active = !!(camPos && targets && targets.length);
+    const res = { pillars: [], walls: 0, boss: false, occluded: false };
+
+    // ---- method ②: intact pillars on the camera→player line fade down, clear ones fade back up
+    for (const p of this.pillars) {
+      let hit = false;
+      if (active && p.intact && p.hp > 0) {
+        for (const t of targets) {
+          if (sightHitsCylinder(camPos.x, camPos.y, camPos.z, t.x, t.y, t.z, p.x, p.z, PILLAR_OCC_RADIUS, PILLAR_OCC_HEIGHT) >= 0) { hit = true; break; }
+        }
+      }
+      p.occluded = hit;
+      if (hit) res.pillars.push(p.index);
+      const targetOp = hit ? CAM_FADE_OPACITY : 1;
+      p.fadeOp = damp(p.fadeOp, targetOp, hit ? 12 : 7, dt);
+      if (Math.abs(p.fadeOp - targetOp) < 0.002) p.fadeOp = targetOp;
+      if (p.intact) this._applyPillarFade(p, p.fadeOp);
+    }
+
+    // ---- same test for tall wall segments / buttresses (sit beyond the camera clamp, kept for safety)
+    for (const o of this.boxOccluders) {
+      let hit = false;
+      if (active) {
+        for (const t of targets) {
+          if (sightHitsBox(camPos.x, camPos.y, camPos.z, t.x, t.y, t.z, o) >= 0) { hit = true; break; }
+        }
+      }
+      o.occluded = hit;
+      if (hit) res.walls++;
+      const targetOp = hit ? CAM_FADE_OPACITY : 1;
+      o.fadeOp = damp(o.fadeOp, targetOp, hit ? 12 : 7, dt);
+      if (Math.abs(o.fadeOp - targetOp) < 0.002) o.fadeOp = targetOp;
+      if (hit || o.fadeOp < 0.999 || o.mesh.material !== o.baseMat) this._applyBoxFade(o, o.fadeOp);
+    }
+
+    // ---- the Warden can stand between the camera and the player: no fade, x-ray silhouette only
+    if (active && bossCyl) {
+      for (const t of targets) {
+        if (sightHitsCylinder(camPos.x, camPos.y, camPos.z, t.x, t.y, t.z, bossCyl.x, bossCyl.z, bossCyl.r, bossCyl.h) >= 0) { res.boss = true; break; }
+      }
+    }
+
+    res.occluded = res.pillars.length > 0 || res.walls > 0 || res.boss;
+    this.lastOcclusion = res;
+    return res;
+  }
+
   // ------------------------------------------------------------ queries
   intactPillarCount() { return this.pillars.filter((p) => p.intact).length; }
   brokenPillarCount() { return this.pillars.filter((p) => !p.intact).length; }
@@ -806,9 +977,14 @@ export class Arena {
   reset() {
     for (const p of this.pillars) {
       p.intact = true; p.hp = p.maxHp;
+      p.occluded = false; p.fadeOp = 1; this._applyPillarFade(p, 1);
       p.group.visible = true; p.crackShell.visible = false; p.crackMat.opacity = 0; p.glowMat.opacity = 0; p.flashT = 0;
       p.stub.visible = false;
     }
+    for (const o of this.boxOccluders) {
+      o.occluded = false; o.fadeOp = 1; this._applyBoxFade(o, 1);
+    }
+    this.lastOcclusion = { pillars: [], walls: 0, boss: false, occluded: false };
     for (const b of this.braziers) {
       b.state = 'upright'; b.t = 0; b.zone = null;
       b.base.quaternion.identity();
@@ -859,11 +1035,12 @@ export class Arena {
       w.mat.opacity = w.base + 0.25 * pk;
     }
 
-    // ---- pillars (crack pulse)
+    // ---- pillars (crack pulse; v2.1: cracks + glow dim while the column is ghosted for the camera)
     for (const p of this.pillars) {
       if (p.intact && p.hp === 1) {
-        p.crackMat.opacity = 0.82 + 0.18 * Math.sin(t * 5 + p.index);
-        p.glowMat.opacity = 0.42 + 0.14 * Math.sin(t * 4 + p.index * 1.7);
+        const fadeK = p.fadeOp;
+        p.crackMat.opacity = (0.82 + 0.18 * Math.sin(t * 5 + p.index)) * (0.45 + 0.55 * fadeK);
+        p.glowMat.opacity = (0.42 + 0.14 * Math.sin(t * 4 + p.index * 1.7)) * (0.45 + 0.55 * fadeK);
       }
     }
 

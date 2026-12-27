@@ -6,7 +6,7 @@ import {
 } from './util.js';
 import { Arena } from './arena.js';
 import { Effects } from './effects.js';
-import { createPlayerRig, createBossRig } from './rigs.js';
+import { createPlayerRig, createBossRig, createPlayerSilhouette } from './rigs.js';
 
 const PLAYER_R = 0.42;
 const ARENA_R = 16.7;
@@ -64,6 +64,8 @@ export class Game {
     this.bossRig = createBossRig(tex);
     scene.add(this.playerRig.root, this.playerRig.shadow, this.playerRig.capeMesh);
     scene.add(this.bossRig.root, this.bossRig.shadow);
+    // v2.1 camera occlusion: amber x-ray echo of the Fallen, shown only while the sight line is blocked
+    this.silhouette = createPlayerSilhouette(this.playerRig);
 
     this.started = false;
     this.paused = false;
@@ -93,6 +95,14 @@ export class Game {
     this.camPunch = 0;
     this.camZoom = 0;
     this.slowmoT = 0;
+    // v2.1 camera occlusion state (method ② pillar/wall fade + method ① x-ray silhouette)
+    this.cameraOcclusionEnabled = true;
+    this.occludedPillars = [];
+    this.occludedWalls = 0;
+    this.occlusionByBoss = false;
+    this.playerOccluded = false;
+    this.occlusionSilK = 0;
+    this.playerSilhouetteVisible = false;
     this.comboCount = 0;
     this.comboT = 0;
     this.comboLabel = '';
@@ -264,7 +274,7 @@ export class Game {
     this.audio.init();
     this.hud.setStart(false);
     this.hud.resetTransient();
-    this.hud.banner('THE PILLAR WARDEN', '기둥의 파수꾼 — KEEPER OF THE BROKEN HALL', 'bone', 2.8);
+    this.hud.banner('THE PILLAR WARDEN', 'KEEPER OF THE BROKEN HALL', 'bone', 2.8);
     this.boss.cooldown = 2.6;
     this.lastAction = 'started';
     this._camInit = false;
@@ -281,6 +291,9 @@ export class Game {
     this._hideWarnings();
     this.time = 0; this.hitstop = 0; this.autoParryT = 0; this.bannerCd = 0;
     this.camPunch = 0; this.camZoom = 0; this.slowmoT = 0;
+    this.occludedPillars = []; this.occludedWalls = 0; this.occlusionByBoss = false; this.playerOccluded = false;
+    this.occlusionSilK = 0; this.playerSilhouetteVisible = false;
+    if (this.silhouette) this.silhouette.set(false, 0);
     this.comboCount = 0; this.comboT = 0; this.comboLabel = ''; this.chainFlashT = 0;
     this.over = false; this.victory = false; this.defeat = false; this.endShown = false; this.endT = 0;
     this.counters = this._zeroCounters();
@@ -1047,7 +1060,7 @@ export class Game {
     this._registerCombo('RIPOSTE', 1);
     this._addEmber(25);
     this.lastAction = 'riposte_hit';
-    this.announce('RIPOSTE', '처형 일격 — RECKONING', 'gold', 1.5, false, true);
+    this.announce('RIPOSTE', 'EXECUTION STRIKE — RECKONING', 'gold', 1.5, false, true);
   }
 
   /** E — Cinder Arc: fiery fan that lights nearby braziers and shatters props. */
@@ -1218,7 +1231,7 @@ export class Game {
     this.effects.dust(new THREE.Vector3(b.pos.x, 1.0, b.pos.z), { count: 12, spread: 1.6, up: 1.0, size: 2.4, life: 1.0, alpha: 0.4, speed: 3.5 });
     this.effects.glow(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { size: 7, life: 0.32, color: 0xffd88a, o0: 0.8 });
     this.effects.shake(0.45);
-    this.announce('STAGGER', '체간 붕괴 — 지금 베어라', 'gold', 1.6, true, true);
+    this.announce('STAGGER', 'POSTURE BROKEN — STRIKE NOW', 'gold', 1.6, true, true);
   }
 
   enterPhase2() {
@@ -1235,7 +1248,7 @@ export class Game {
     this.effects.shockwave({ x: b.pos.x, z: b.pos.z, r0: 0.8, r1: 8.5, dur: 0.7, color: 0xff7a2a, opacity: 1 });
     this.effects.sparks(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { count: 40, color: 0xff8a3a, speed: 10, life: 0.7, size: 0.26, up: 4 });
     this.effects.glow(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { size: 10, life: 0.45, color: 0xff8a3a, o0: 0.9 });
-    this.announce('EMBER UNBOUND', '제2형태 — 화염의 기둥', 'red', 1.9, true, true);
+    this.announce('EMBER UNBOUND', 'PHASE II — PILLAR OF FLAME', 'red', 1.9, true, true);
   }
 
   killBoss() {
@@ -1253,7 +1266,7 @@ export class Game {
     this.effects.sparks(new THREE.Vector3(b.pos.x, 2.6, b.pos.z), { count: 46, color: 0xffce7a, speed: 10, life: 0.9, size: 0.28, up: 4 });
     this.effects.dust(new THREE.Vector3(b.pos.x, 1.2, b.pos.z), { count: 16, spread: 2.0, up: 1.4, size: 3.0, life: 1.4, alpha: 0.45, speed: 4 });
     this.effects.glow(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { size: 12, life: 0.5, color: 0xffe2a8, o0: 1 });
-    this.hud.banner('WARDEN FELLED', '기둥의 파수꾼이 무너진다', 'gold', 2.6, false);
+    this.hud.banner('WARDEN FELLED', 'THE PILLAR WARDEN FALLS', 'gold', 2.6, false);
     this.bannerCd = 2.6;
   }
 
@@ -1267,7 +1280,7 @@ export class Game {
     this.audio.defeat();
     this.effects.shake(0.5);
     this.hud.hurt(1);
-    this.hud.banner('YOU DIED', '아직 쓰러지지 않았다', 'red', 2.0, false);
+    this.hud.banner('YOU DIED', 'RISE AGAIN', 'red', 2.0, false);
     this.bannerCd = 2.0;
   }
 
@@ -1348,7 +1361,7 @@ export class Game {
         this.effects.sparks(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { count: 16, color: 0xffd27a, speed: 7, life: 0.4, size: 0.22, up: 1 });
       }
     }
-    this.announce('PARRY', '금속이 부딪혔다', 'gold', 0.95, true, true);
+    this.announce('PARRY', 'STEEL MEETS STEEL', 'gold', 0.95, true, true);
   }
 
   // ================================================================ boss AI
@@ -1648,7 +1661,7 @@ export class Game {
           this.setBossState('stunned', 3.0);
           this.lastAction = 'pillar_redirect';
           this.effects.sparks(new THREE.Vector3(b.pos.x, 4.6, b.pos.z), { count: 26, color: 0xffd27a, speed: 8, life: 0.6, size: 0.24, up: 2 });
-          this.announce('PILLAR REDIRECT', '기둥이 파수꾼을 멈췄다 — 3초의 빈틈', 'gold', 1.9, true, true);
+          this.announce('PILLAR REDIRECT', 'THE PILLAR STOPS THE WARDEN — 3s OPENING', 'gold', 1.9, true, true);
           return;
         }
         // --- crates & braziers in the path
@@ -2053,7 +2066,7 @@ export class Game {
           this.counters.pillarShatterCount++;
           this.hitstop = Math.max(this.hitstop, 0.06);
           if (!this.overview) this.effects.shake(redirected ? 0.7 : 0.55);
-          if (!redirected && !kept) this.announce('PILLAR SHATTERED', '기둥이 무너졌다', 'bone', 1.1, true);
+          if (!redirected && !kept) this.announce('PILLAR SHATTERED', 'THE PILLAR CRUMBLES', 'bone', 1.1, true);
           break;
         }
         case 'crate_shattered':
@@ -2070,7 +2083,7 @@ export class Game {
         case 'fire_ignited':
           this.lastAction = 'fire_ignited';
           this.effects.shake(0.2);
-          this.announce('BRAZIER TOPPLED', '바닥이 불탄다 — 파수꾼도 탄다', 'gold', 1.5, true);
+          this.announce('BRAZIER TOPPLED', 'THE FLOOR BURNS — SO DOES THE WARDEN', 'gold', 1.5, true);
           break;
         case 'fire_expired': break;
         default: break;
@@ -2095,6 +2108,7 @@ export class Game {
       cam.updateProjectionMatrix();
       cam.lookAt(0, portrait ? 0.4 : 1.2, 1.5);
       cam.rotation.z = 0;
+      this._clearCameraOcclusion(dt);
       return;
     }
 
@@ -2144,6 +2158,48 @@ export class Game {
     cam.position.set(fx + this.effects.shakeX * 1.15, fy + this.effects.shakeY * 1.15, fz + this.effects.shakeX * 0.5);
     cam.lookAt(this.camLook.x, this.camLook.y, this.camLook.z);
     cam.rotation.z += this.effects.shakeR;
+
+    // v2.1 camera occlusion: same camera, now with anything blocking the view of the Fallen handled
+    if (this.cameraOcclusionEnabled) this._updateCameraOcclusion(dt);
+    else this._clearCameraOcclusion(dt);
+  }
+
+  // ================================================================ v2.1 camera occlusion
+  _clearCameraOcclusion(dt) {
+    this.arena.updateCameraOcclusion(null, null, null, dt);
+    this.occludedPillars = [];
+    this.occludedWalls = 0;
+    this.occlusionByBoss = false;
+    this.playerOccluded = false;
+    this._updateOcclusionSilhouette(dt);
+  }
+
+  _updateCameraOcclusion(dt) {
+    const cam = this.camera, p = this.player, b = this.boss;
+    // three sight lines: shins → chest (y+1.0) → head — a pillar that crosses any of them is faded
+    const px = p.pos.x, pz = p.pos.z, py = p.y;
+    const targets = [
+      { x: px, y: py + 0.3, z: pz },
+      { x: px, y: py + 1.0, z: pz },
+      { x: px, y: py + 1.5, z: pz },
+    ];
+    // the Warden counts as an occluder too (no fade — the x-ray echo handles it)
+    const bossCyl = b.state !== 'dead' ? { x: b.pos.x, z: b.pos.z, r: 1.25, h: 5.2 } : null;
+    const res = this.arena.updateCameraOcclusion(cam.position, targets, bossCyl, dt);
+    this.occludedPillars = res.pillars;
+    this.occludedWalls = res.walls;
+    this.occlusionByBoss = res.boss;
+    this.playerOccluded = res.occluded;
+    this._updateOcclusionSilhouette(dt);
+  }
+
+  /** Method ① — the x-ray echo fades in while the Fallen is occluded and fades back out when clear. */
+  _updateOcclusionSilhouette(dt) {
+    const target = this.playerOccluded ? 1 : 0;
+    this.occlusionSilK = damp(this.occlusionSilK, target, target ? 14 : 9, dt);
+    if (Math.abs(this.occlusionSilK - target) < 0.004) this.occlusionSilK = target;
+    this.playerSilhouetteVisible = this.occlusionSilK > 0.01;
+    if (this.silhouette) this.silhouette.set(this.playerSilhouetteVisible, this.occlusionSilK);
   }
 
   // ================================================================ poses (animation)
@@ -2775,16 +2831,16 @@ export class Game {
 
     let prompt = null;
     if (this.started && !this.over && !this.overview) {
-      if (p.state === 'leap') prompt = 'J / 약공 — 낙하 내려찍기 (PLUNGE CLEAVE)';
-      else if (p.state === 'vault') prompt = 'J / 약공 — 공중 처단 내려찍기';
-      else if (p.state === 'roll') prompt = p.stateT >= 0.1 ? 'J — 회피 돌진 베기 (ROLL SLASH)' : null;
-      else if (p.state === 'attack') prompt = p.attackIndex < 3 ? 'J — 연타  ·  K — ' + (p.attackIndex >= 2 ? '돌진 찌르기' : '돌진 찌르기') : 'K — 낙뢰 내려찍기 (SUNDER SLAM)';
+      if (p.state === 'leap') prompt = 'J / LIGHT — PLUNGE CLEAVE';
+      else if (p.state === 'vault') prompt = 'J / LIGHT — AIRBORNE PLUNGE CLEAVE';
+      else if (p.state === 'roll') prompt = p.stateT >= 0.1 ? 'J — ROLL SLASH' : null;
+      else if (p.state === 'attack') prompt = p.attackIndex < 3 ? 'J — CONTINUE COMBO  ·  K — EMBER THRUST' : 'K — SUNDER SLAM';
       else if (p.state === 'idle' || p.state === 'run') {
         const ctx = this.getContextAction();
-        if (this._canRiposteNow()) prompt = 'J — 처형 일격 (RIPOSTE)';
-        else if (ctx.type === 'leap') prompt = (this.touchMode ? '구르기 버튼 — ' : 'SPACE — ') + '기둥 차고 도약';
-        else if (ctx.type === 'vault') prompt = (this.touchMode ? '구르기 버튼 — ' : 'SPACE — ') + '잔해 뛰어넘기';
-        else if (b.state === 'stagger') prompt = '보스 체간 붕괴 — J 처형 일격';
+        if (this._canRiposteNow()) prompt = 'J — RIPOSTE';
+        else if (ctx.type === 'leap') prompt = (this.touchMode ? 'ROLL button — ' : 'SPACE — ') + 'PILLAR LEAP';
+        else if (ctx.type === 'vault') prompt = (this.touchMode ? 'ROLL button — ' : 'SPACE — ') + 'VAULT OVER RUBBLE';
+        else if (b.state === 'stagger') prompt = 'WARDEN STAGGERED — J RIPOSTE';
       }
     }
     this.hud.prompt(prompt);
@@ -2837,6 +2893,14 @@ export class Game {
       camZoom: +this.camZoom.toFixed(2), camPunch: +this.camPunch.toFixed(2), slowmo: +this.slowmoT.toFixed(2),
       arenaPhase: arena.phase, dashDist: +(p.dashDist || 0).toFixed(2),
       victory: this.victory, defeat: this.defeat, overview: this.overview, camYaw: +this.camYaw.toFixed(3),
+      // ---- v2.1 camera occlusion
+      cameraOcclusionEnabled: !!this.cameraOcclusionEnabled,
+      occludedPillars: this.occludedPillars.slice(), playerOccluded: !!this.playerOccluded,
+      occludedWalls: this.occludedWalls, occlusionByBoss: !!this.occlusionByBoss,
+      playerSilhouetteVisible: !!this.playerSilhouetteVisible, silhouetteK: +this.occlusionSilK.toFixed(2),
+      silhouetteMeshes: this.silhouette ? this.silhouette.total : 0,
+      pillarFade: arena.pillars.map((q) => +q.fadeOp.toFixed(3)),
+      camPos: [this.camera.position.x, this.camera.position.y, this.camera.position.z].map((v) => +v.toFixed(2)),
       audioReady: this.audio.ready,
     };
   }
@@ -2854,6 +2918,66 @@ export class Game {
 
   /** Debug helper: set the EMBER gauge directly (0–100). */
   setEmber(v) { this.player.ember = clamp(Number(v) || 0, 0, EMBER_MAX); return this.player.ember; }
+
+  /** v2.1 debug helper: toggle the camera occlusion system (pillar/wall fade + x-ray silhouette). */
+  setCameraOcclusion(on) {
+    this.cameraOcclusionEnabled = !!on;
+    if (!this.cameraOcclusionEnabled) this._clearCameraOcclusion(1 / 60);
+    return this.cameraOcclusionEnabled;
+  }
+
+  /**
+   * v2.1 debug helper: tuck the player behind an intact pillar along the camera→player line.
+   * Lock-on is switched off and the camera yaw is pointed straight through the pillar, so the
+   * occluder is deterministic without needing pointer-lock mouse movement. If the radial spot
+   * for the requested pillar is crowded (crate / brazier / other pillar), the next clear
+   * pillar + stand-off distance along the same line is picked instead.
+   */
+  triggerCameraOcclusion(idx = 0) {
+    this._ensureStarted();
+    if (this.over) this.reset();
+    const arena = this.arena, p = this.player, b = this.boss;
+    const order = [];
+    for (let k = 0; k < arena.pillars.length; k++) order.push(arena.pillars[((idx || 0) + k) % arena.pillars.length]);
+    const blocked = (x, z, pad = 0.2) => {
+      for (const c of arena.crates) if (c.alive && Math.hypot(c.x - x, c.z - z) < c.colliderR + PLAYER_R + pad) return true;
+      for (const bz of arena.braziers) if (bz.state === 'upright' && Math.hypot(bz.x0 - x, bz.z0 - z) < 0.55 + PLAYER_R + pad) return true;
+      return false;
+    };
+    let pillar = null, stand = 2.4;
+    for (const q of order) {
+      if (!q.intact || q.hp <= 0) continue;
+      const ql = Math.hypot(q.x, q.z) || 1;
+      for (const d of [2.4, 2.8, 3.2, 3.6, 4.0]) {
+        const x = q.x - (q.x / ql) * d, z = q.z - (q.z / ql) * d;
+        if (Math.hypot(x, z) > 16.2) continue;
+        if (!blocked(x, z)) { pillar = q; stand = d; break; }
+      }
+      if (pillar) break;
+    }
+    if (!pillar) pillar = order.find((q) => q.intact && q.hp > 0);
+    if (!pillar) return { ok: false, reason: 'no intact pillar' };
+    this._resetActorTransient();
+    const len = Math.hypot(pillar.x, pillar.z) || 1;
+    const ux = pillar.x / len, uz = pillar.z / len;     // outward radial unit (pillar → arena wall)
+    p.pos.set(pillar.x - ux * stand, 0, pillar.z - uz * stand);
+    p.yaw = Math.atan2(ux, uz);                          // facing the camera side
+    p.stamina = Math.max(p.stamina, 50);
+    // Warden waits off to the side (never on the camera→player sight line) so the column and the
+    // x-ray echo are framed cleanly
+    const perpX = uz, perpZ = -ux;
+    b.pos.set(p.pos.x + perpX * 5.0 - ux * 2.0, 0, p.pos.z + perpZ * 5.0 - uz * 2.0);
+    b.yaw = Math.atan2(p.pos.x - b.pos.x, p.pos.z - b.pos.z);
+    b.cooldown = 99;
+    this.lockOn = false;
+    this.overview = false;
+    this.camYaw = Math.atan2(ux, uz);                    // camera orbits out past the pillar, looking in at the player
+    this.camPitch = 0.24;
+    this._camInit = false;
+    this.lastAction = 'camera_occlusion_pose';
+    this.updateCamera(1 / 60);
+    return { ok: true, pillarIndex: pillar.index, stand, pillarPos: [+pillar.x.toFixed(2), +pillar.z.toFixed(2)], playerPos: [+p.pos.x.toFixed(2), +p.pos.z.toFixed(2)] };
+  }
 
   triggerBossChargeIntoPillar(idx) {
     this._ensureStarted();

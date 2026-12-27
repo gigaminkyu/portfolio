@@ -293,7 +293,7 @@ body.touch .legend { display: none; }
 }
 .screen.end h1 { color: #e85a4a; text-shadow: 0 4px 40px rgba(0, 0, 0, 0.95), 0 0 70px rgba(190, 50, 40, 0.4); }
 .screen.end.win h1 { color: #f5d68c; text-shadow: 0 4px 40px rgba(0, 0, 0, 0.95), 0 0 70px rgba(201, 162, 74, 0.5); }
-.kr { font-size: clamp(14px, 1.8vw, 19px); letter-spacing: 0.72em; color: rgba(232, 224, 200, 0.74); margin: 12px 0 26px; }
+.subline { font-size: clamp(14px, 1.8vw, 19px); letter-spacing: 0.72em; color: rgba(232, 224, 200, 0.74); margin: 12px 0 26px; }
 .feat {
   list-style: none; margin: 0 auto 28px; padding: 16px 4px; max-width: 610px;
   border-top: 1px solid rgba(201, 162, 74, 0.35); border-bottom: 1px solid rgba(201, 162, 74, 0.35);
@@ -363,7 +363,7 @@ body.touch .banner span { font-size: 10px; letter-spacing: 0.28em; }
 body.touch .screen-inner { padding: 22px 18px; }
 body.touch .eyebrow { font-size: 9px; letter-spacing: 0.26em; margin-bottom: 14px; }
 body.touch .screen h1 { font-size: 36px; letter-spacing: 0.1em; }
-body.touch .kr { font-size: 13px; letter-spacing: 0.5em; margin: 10px 0 18px; }
+body.touch .subline { font-size: 13px; letter-spacing: 0.5em; margin: 10px 0 18px; }
 body.touch .feat { font-size: 12px; line-height: 1.8; padding: 12px 2px; margin-bottom: 20px; }
 body.touch .feat li { padding-left: 16px; }
 body.touch .btn-primary { padding: 13px 30px; font-size: 13px; letter-spacing: 0.26em; }

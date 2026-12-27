@@ -1,6 +1,7 @@
-# The Pillar Warden — 기둥의 파수꾼 (v2.0 Ember Arts)
+# The Pillar Warden — 기둥의 파수꾼 (v2.1 Camera Occlusion · Full English)
 
-**3D 소울류 1룸 보스 아레나 — 콤보 스킬 · EMBER 오의 · 처형 일격 · 고딕 비주얼 업그레이드.**
+**3D 소울류 1룸 보스 아레나 — v2.1: 카메라 시야 처리(기둥 페이드 + X-ray 실루엣) · 100% 영문화.**
+v2.1에서는 플레이어가 기둥·벽·보스 뒤로 가려질 때의 카메라 시야를 처리하고(② 가림 기둥 페이드 + ① X-ray 실루엣), 게임 안의 한국어 문자열을 전부 걷어내 영어 UI만 남겼다.
 v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화로 4개 전도/화상·기둥 도약·잔해 볼트·보스 돌진 유도 3초 스턴·패링/체간·에스트)를 그대로 유지하면서, 분지형 콤보 체인 + EMBER 게이지 오의 + 3D 검기 리본/블레이드 트레일 + 고딕 다크판타지 실루엣/조명으로 갈아입혔다.
 
 - 라이브: <https://gigaminkyu.github.io/portfolio/souls-arena/>
@@ -15,24 +16,42 @@ v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화
 | 동작 | 데스크톱 | 모바일(터치) |
 |---|---|---|
 | 이동 | `WASD` / 방향키 (카메라 기준) | 좌하단 조이스틱 |
-| 구르기 (무적 0.05–0.30s, 스태미나 20) | `Space` / `Shift` | **구르기/도약** 버튼 |
-| **J → J → J** 3연타 (14 / 16 / 24) | `J` / 좌클릭 | **약공** |
-| **J → K** 엠버 돌진 찌르기 (Ember Thrust, 34) | 2타 안에 `K` | 약공 → **강공** |
-| **J → J → J → K** 낙뢰 내려찍기 (Sunder Slam, 55 AoE) | 3타 후 `K` | 약공×3 → **강공** |
-| **구르기 → J** 회피 돌진 베기 (Roll Slash, 22) | 구르기 중/직후 0.28s 안에 `J` | 구르기 → **약공** |
+| 구르기 (무적 0.05–0.30s, 스태미나 20) | `Space` / `Shift` | **ROLL LEAP** 버튼 |
+| **J → J → J** 3연타 (14 / 16 / 24) | `J` / 좌클릭 | **LIGHT** |
+| **J → K** 엠버 돌진 찌르기 (Ember Thrust, 34) | 2타 안에 `K` | LIGHT → **HEAVY** |
+| **J → J → J → K** 낙뢰 내려찍기 (Sunder Slam, 55 AoE) | 3타 후 `K` | LIGHT×3 → **HEAVY** |
+| **구르기 → J** 회피 돌진 베기 (Roll Slash, 22) | 구르기 중/직후 0.28s 안에 `J` | ROLL → **LIGHT** |
 | **기둥 도약 / 잔해 볼트 → J** 공중 처단 내려찍기 (Plunge Cleave, 60 AoE) | 공중에서 `J` | 약공 |
 | **패링 → J** ★ 처형 일격 (RIPOSTE, 110) | 체간 붕괴·스턴 중 근접 `J` | 약공 |
-| **E** 화염 베기 (Cinder Arc, 45 · EMBER 40) | `E` | **화염** 버튼 |
-| **Q** 강습 돌진 (Lance Dash, 36 · EMBER 35 · 무적) | `Q` | **강습** 버튼 |
+| **E** 화염 베기 (Cinder Arc, 45 · EMBER 40) | `E` | **CINDER** 버튼 |
+| **Q** 강습 돌진 (Lance Dash, 36 · EMBER 35 · 무적) | `Q` | **LANCE** 버튼 |
 | E→Q / Q→K 체인 보너스 | `CHAIN ×1.35` | 동일 |
-| 강공 단독 (38, 기둥 1방 파괴) | `K` / 우클릭 | **강공** |
-| 패링 (0.03–0.20s 판정) | `F` / `L` | **패링** |
-| 에스트 플라스크 ×3 (+45) | `R` | **에스트** |
-| 락온 토글 | `Tab` (기본 ON) | **락온** (기본 ON) |
+| 강공 단독 (38, 기둥 1방 파괴) | `K` / 우클릭 | **HEAVY** |
+| 패링 (0.03–0.20s 판정) | `F` / `L` | **PARRY** |
+| 에스트 플라스크 ×3 (+45) | `R` | **ESTUS** |
+| 락온 토글 | `Tab` (기본 ON) | **LOCK** (기본 ON) |
 | 카메라 자유 회전 | 캔버스 클릭 → 포인터 락 + 마우스 | — (락온 카메라) |
 | 음소거 / 일시정지 / 도움말 | `M` / `P` / `H` | — |
 
 체간(자세) 게이지: 보스 체간 100. 패링 성공 시 +50, 강타·낙하 공격으로 누적. 가득 차면 **체간 붕괴 2.6초** — 받는 대미지 1.5배, 이때 `J`가 **RIPOSTE**로 이어진다.
+
+---
+
+## v2.1 — 카메라 시야 처리 & 100% 영문화 (2026-12-27)
+
+### 카메라 시야 처리 (② 가림 기둥 페이드 + ① X-ray 실루엣)
+
+- **판정** — `Game.updateCamera()`가 실제 카메라 위치(줌·셰이크 반영 후)에서 플레이어의 세 시선(정강이 y+0.3 · 가슴 y+1.0 · 머리 y+1.5)을 `Arena.updateCameraOcclusion()`에 넘긴다. 온전한 석주(`intact && hp > 0`)는 반경 0.88·높이 6.4 원기둥, 벽 세그먼트·버트레스는 방향 박스, 보스는 반경 1.25·높이 5.2 원기둥으로 선분 교차를 검사한다(교차 파라미터 t는 0.001–0.985로 제한 — 카메라 바로 앞이나 플레이어 뒤쪽 객체는 제외).
+- **② 페이드** — 시선을 막은 석주만 기둥별 복제 머티리얼(샤프트·받침·주두·금 장식)의 `opacity`를 `1 → 0.24`로 감쇠(λ 12, `transparent = true`, `depthWrite = false`), 시야가 열리면 λ 7로 되돌려 정확히 `opacity 1 / transparent false / depthWrite true`로 복원한다. 흐려진 기둥이 밤 배경에서도 유리 기둥처럼 읽히도록 차가운 자체 발광을 아주 약하게 더한다(`GHOST_EMISSIVE`). 벽 세그먼트·버트레스도 같은 판정·페이드를 갖춘다(카메라가 r ≤ 18로 제한돼 실제로는 거의 걸리지 않음). 부서진 기둥은 판정에서 빠지고, 페이드 중 기둥이 부서지거나 `reset()`되면 즉시 원복된다. 균열 셸·글로우는 페이드 중 함께 어두워진다.
+- **① X-ray 실루엣** — `createPlayerSilhouette()`가 플레이어 리그의 큰 메시(바운딩 구 반경 ≥ 0.115, 50개)와 Verlet 망토를 같은 지오메트리·같은 부모로 복제해(포즈 애니메이션 상속) `depthTest: false`, `depthWrite: false`, `transparent: true`, renderOrder 18(가산 BackSide 림, 1.12배) / 19(앰버 필) 두 겹으로 그린다. `playerOccluded`일 때만 λ 14로 나타나고 시야가 열리면 λ 9로 사라진다. 보스가 카메라–플레이어 사이에 있을 때는 페이드 없이 이 실루엣만 보여준다.
+- **디버그** — `getState()`에 `cameraOcclusionEnabled`, `occludedPillars`, `occludedWalls`, `occlusionByBoss`, `playerOccluded`, `playerSilhouetteVisible`, `silhouetteK`, `silhouetteMeshes`, `pillarFade`, `camPos` 추가. `__SOULS_DEBUG__.triggerCameraOcclusion(idx)`(기둥 뒤·카메라 앞을 잇는 시선에 플레이어 배치 — 그 자리가 상자·화로로 막혀 있으면 다음 기둥/거리를 자동 선택), `__SOULS_DEBUG__.setCameraOcclusion(bool)` 추가.
+- **일시정지 최적화** — `game.paused` 동안 RAF 루프가 더 이상 매 프레임 다시 그리지 않는다(마지막 화면 유지, `__SOULS_DEBUG__.step()`에서만 렌더). SwiftShader 검증이 288s → 99s로 빨라지고 GPU 프로세스도 안정적이다.
+
+### 100% 영문화
+
+- `index.html` · `style.css` · `src/*.js`의 사용자 노출 문자열(타이틀·aria-label·title 툴팁·HUD 라벨·보스 부제·배너·프롬프트·모바일 터치 버튼·시작/승리/패배 화면·조작 안내·통계 라벨)을 전부 영어로 교체했다. `[가-힣ㄱ-ㅎㅏ-ㅣ]` 스캔 결과 **게임 소스 0건 · 렌더 DOM(시작·전투·HUD·승리·패배·모바일) 0건**.
+- 모바일 터치 버튼: `CINDER / LANCE / PARRY / LIGHT / ROLL LEAP / HEAVY / ESTUS / LOCK` (aria-label 포함 영어).
+- `<html lang="en">`, `<title>The Pillar Warden — 3D Souls-Like Boss Arena</title>`. 이 README는 개발 문서라 한국어를 유지한다.
 
 ---
 
@@ -61,7 +80,7 @@ v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화
 - **`E` — Cinder Arc (화염 베기, EMBER 40, 쿨 1.0s)**: 전방 부채꼴(반경 6.8m·±0.9rad) 거대 화염 검기 파동 — 45 피해·체간 26, 범위 안의 **화로를 넘뜨려 바닥을 불태우고** 상자·기둥도 파괴.
 - **`Q` — Lance Dash (강습 돌진, EMBER 35, 쿨 1.8s)**: 0.02–0.26s **무적 프레임**의 고속 관통 돌진(24m/s) + 4개 잔상, 관통 피해 36·체간 20.
 - **체인 보너스**: `E → Q`(1.5s 안) 또는 `Q → K` 연계 시 배율 **×1.35** 적용 + `CHAIN ×1.35` 표시·전용 차임·카운터 증가. (E: 45 → Q 49 / Q: 36 → K 51)
-- 데스크톱 좌하단 **E/Q 각진 미니멀 스킬 슬롯**(쿨다운 마스크·준비 상태 금테), 모바일 터치 패드에 **화염(E)/강습(Q)** 버튼(50px, 겹침 0).
+- 데스크톱 좌하단 **E/Q 각진 미니멀 스킬 슬롯**(쿨다운 마스크·준비 상태 금테), 모바일 터치 패드에 **CINDER(E)/LANCE(Q)** 버튼(50px, 겹침 0).
 
 ---
 
@@ -88,7 +107,7 @@ v1의 파괴·상호작용 뼈대(금 간 석주 6개 박살·물리 파편·화
 
 ### HUD (다크 미니멀 금/아이보리 선 유지 — 둥근 카드·네온 그라데이션 없음)
 - 좌상단: HP·스태미나 + **EMBER 바(0–100, 40 ready 금테)** + 에스트.
-- 좌하단: **`E` CINDER ARC / `Q` LANCE DASH 각진 슬롯**(쿨다운 마스크, 준비 금테, EMBER 부족 시 흐림). 모바일에서는 숨기고 터치 패드 왼쪽 열에 **화염/강습 버튼**.
+- 좌하단: **`E` CINDER ARC / `Q` LANCE DASH 각진 슬롯**(쿨다운 마스크, 준비 금테, EMBER 부족 시 흐림). 모바일에서는 숨기고 터치 패드 왼쪽 열에 **CINDER/LANCE 버튼**.
 - 우측: **콤보 카운터**(`N HIT` + 기술명 + `CHAIN ×1.35`).
 - 기존 보스 바·체간 바·상태(`STAGGERED · STUNNED · BURNING · PHASE II · POSTURE BREAK NEAR`)·배너(`RIPOSTE` 금색) 유지.
 
@@ -135,11 +154,14 @@ __SOULS_DEBUG__.triggerBossChargeIntoPillar(idx?) / triggerBrazierTopple(idx?) /
 __SOULS_DEBUG__.plunge() / triggerParry() / triggerVault()
 // 조작 미러 (v2 추가: E/Q 오의·EMBER)
 __SOULS_DEBUG__.attackLight() / attackHeavy() / cinder() / lance() / setEmber(0..100) / pressParry() / roll() / estus() / toggleLock()
+// v2.1 카메라 시야 처리
+__SOULS_DEBUG__.triggerCameraOcclusion(idx?) / setCameraOcclusion(true|false)
 ```
 
 `getState()` 핵심 필드: `playerHp`, `bossHp`, `stamina`, `intactPillars`, `brokenPillars`, `debrisCount`, `activeFires`, `lastAction`, `fps`
 + v1 확장(`bossPosture`, `bossPhase`, `bossState`, `bossStunned`, `bossBurning`, `cratesIntact`, `braziersUpright`, `hitstop`, `parryCount`, `leapCount`, `plungeCount`, `vaultCount`, …)
 + **v2 확장**: `ember`, `emberMax`, `skillECd`, `skillQCd`, `attackKind`, `attackIndex`, `attackT`, `playerInvuln`, `rollSlashWindow`, `chainFrom`, `chainActive`, `chainT`, `attackMult`, `comboHits`, `comboLabel`, `chainFlash`, `thrustCount`, `sunderCount`, `rollSlashCount`, `riposteCount`, `cinderCount`, `lanceCount`, `chainCount`, `vaultCleaveCount`, `lanceGhosts`, `ribbonsActive`, `trailSamples`, `capeNodes`, `capeTip`, `camZoom`, `camPunch`, `slowmo`, `arenaPhase`, `dashDist`.
++ **v2.1 확장**: `cameraOcclusionEnabled`, `occludedPillars`(현재 시선을 막은 석주 인덱스), `occludedWalls`, `occlusionByBoss`, `playerOccluded`, `playerSilhouetteVisible`, `silhouetteK`, `silhouetteMeshes`(101), `pillarFade`(석주 6개 현재 opacity), `camPos`.
 
 쿼리 파라미터: `?autostart=1`(타이틀 스킵), `?touch=1` / `?notouch=1`(터치 UI 강제).
 
@@ -153,10 +175,10 @@ work/souls-arena/
   style.css             다크 미니멀 HUD(각진 바·가는 금선), 모바일 레이아웃(390×844, 겹침 0)
   favicon.svg
   src/
-    main.js             렌더러 · 카메라 · 입력(E/Q 포함) · RAF · __SOULS_DEBUG__
+    main.js             렌더러 · 카메라 · 입력(E/Q 포함) · RAF(일시정지 중 재렌더 생략) · __SOULS_DEBUG__(triggerCameraOcclusion·setCameraOcclusion 포함)
     game.js             플레이어 상태기계(+thrust/sunder/roll_slash/riposte/cinder/lance) · 보스 AI · EMBER/체인/콤보 · 카메라 펀치/줌 · 포즈
-    arena.js            습석 바닥·회전 봉인진·고딕 벽/첨탑/란셋 · 플루티드 석주 6 · 화로 4 · 파편 물리 · 화염 지대 · 갓레이 · 앰비언트 불씨/잿가루 · 조명 · 2페이즈 점등
-    rigs.js             플레이어/보스 절차 리그(다층 판금·투구·룬 검) + VerletCape(6×8)
+    arena.js            습석 바닥·회전 봉인진·고딕 벽/첨탑/란셋 · 플루티드 석주 6 · 화로 4 · 파편 물리 · 화염 지대 · 갓레이 · 앰비언트 불씨/잿가루 · 조명 · 2페이즈 점등 · v2.1 시선 판정/석주·벽 페이드
+    rigs.js             플레이어/보스 절차 리그(다층 판금·투구·룬 검) + VerletCape(6×8) + v2.1 createPlayerSilhouette(림+필)
     effects.js          풀링 VFX: 먼지·불똥·파편·잔상·충격파·검 아크·3D 슬래시 리본·블레이드 트레일(셰이더)·낙뢰·지면 균열 링·셰이크
     textures.js         CanvasTexture 23종(습석 바닥·플루티드 기둥·금 균열·봉인진·불꽃·아크 리본·낙뢰·균열 링·갓레이·망토·달·천 등)
     audio.js            Web Audio 절차 합성 SFX 28종(thrust·sunder·riposte·cinder·lance·chain·emberReady 추가)
@@ -173,12 +195,13 @@ work/souls-arena/
 
 ```
 LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools/verify.py          # 로컬
+LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools/verify.py --docs   # docs 빌드 (푸시 전)
 LD_LIBRARY_PATH=/workspace/.tools/sysroot/usr/lib/x86_64-linux-gnu python3 tools/verify.py --live   # 라이브
 ```
 
 Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL. `pause()` → 고정 1/60s `step`으로 결정론적으로 돌리고, 실제 키보드(`KeyW/J/K/E/Q/F/R/Space/Tab`)·터치 탭·조이스틱 이벤트도 함께 검증한다.
 
-**결과 (2026-12-27, v2)**: 로컬 177/177 · `docs/` 빌드 177/177 · **라이브 177/177 PASS** — 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0.
+**결과 (2026-12-27, v2.1)**: 로컬 222/222 · `docs/` 빌드 222/222 · **라이브 222/222 PASS** — 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · Hangul 게임 소스 0 / 서빙 HTML 0 / 렌더 DOM 0. (v2.0 기록: 177/177)
 리포트: `reports/evidence-2026-12-27/souls-arena-v2-verify-{local,docs,live}.json` (v1 기록은 같은 폴더의 `souls-arena-verify-*.json`과 `souls-0{1..5}-*.png`에 보존).
 
 증거 스크린샷 `reports/evidence-2026-12-27/`:
@@ -190,6 +213,12 @@ Playwright Chromium(headless) + SwiftShader 소프트웨어 WebGL. `pause()` →
 | `souls-v2-03-riposte.png` | 2회 패링 → 체간 붕괴 → `J` **RIPOSTE** — 카메라 줌 클로즈업·금/주황 스파크·`RIPOSTE` 배너·`1 HIT` |
 | `souls-v2-04-pillar-shatter.png` | v1과 같은 구도의 돌진 유도 — 금 간 고딕 석주 박살 + 물리 파편 + `PILLAR REDIRECT` + `STUNNED 2.9s` + 톱니 잔해 밑동 |
 | `souls-v2-05-mobile.png` | 390×844 모바일 — 터치 버튼 8개(화염 E·강습 Q 포함, 겹침 0) + EMBER 바 + 조이스틱 + HUD |
+| `souls-v21-01-english-hud.png` | v2.1 영문 HUD 전투 — `E` Cinder Arc 적중(`1 HIT / CINDER ARC / CHAIN ×1.35`), `souls-v2-02-combo-slash.png`와 같은 프레임 |
+| `souls-v21-01b-start-english.png` | v2.1 시작 화면 — 영문 타이틀·부제 `KEEPER OF THE BROKEN HALL`·기능 5줄·`ENTER THE ARENA` |
+| `souls-v21-02-camera-occlusion.png` | v2.1 카메라 시야 처리 — 기둥(인덱스 1) 뒤에 선 플레이어: 기둥 opacity 0.24 반투명 + X-ray 실루엣, 보스는 측면 |
+| `souls-v21-03-mobile-english.png` | 390×844 모바일 영문 터치 버튼 8개(`CINDER · LANCE · PARRY · LIGHT · ROLL LEAP · HEAVY · ESTUS · LOCK`) + 영문 HUD |
+
+핵심 단언(v2.1 추가분): 게임 소스 `[가-힣ㄱ-ㅎㅏ-ㅣ]` **0건**(index.html·style.css·favicon.svg·src 9파일) · 서빙 HTML 0건 · 렌더 DOM 0건(시작/전투/HUD/승리 `WARDEN FELLED`/패배 `YOU DIED`/모바일) · `<html lang="en">` · `triggerCameraOcclusion` → `occludedPillars=[1]` · 가림 석주 머티리얼 5종 opacity 0.24·transparent·!depthWrite · 다른 석주 opacity 1.0 유지 · 실루엣 101메시 표시(depthTest false·renderOrder 18/19) · `playerOccluded=true` → 시야 열림 → `occludedPillars=[]`·opacity 1.0·transparent false·depthWrite true 복원·실루엣 숨김 · 보스 가림(`occlusionByBoss`, 석주 페이드 없음) · 부서진 석주는 비가림·페이드 원복·`reset()` 복원 · `setCameraOcclusion(false/true)` 토글.
 
 핵심 단언(v2 추가분): `J→J→J` 14/16/24 & 히트스톱 45/60/75ms · `J→K` **Ember Thrust 34** · `J→J→J→K` **Sunder Slam 55** + 금 간 석주 박살 + 상자/화로 파괴 · `구르기→J` **Roll Slash 22**(구르기 중 캔슬·직후 윈도우 둘 다) · `볼트→J` **Plunge Cleave** · `패링→J` **RIPOSTE 110** (히트스톱 140ms·슬로모·카메라 줌·배너 DOM) · `E` **Cinder Arc 45**(EMBER −40·쿨다운·화로 전도·체인 개방) · `Q` **Lance Dash 36**(무적·잔상 4·EMBER −35) · `E→Q` 49 / `Q→K` 51 (`CHAIN ×1.35`) · 리본 아크/블레이드 트레일 샘플 · Verlet 망토 이동 · 2페이즈 아레나 점등 · 모바일 8버튼 겹침 0·E/Q 탭 동작.
 

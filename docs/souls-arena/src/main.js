@@ -262,9 +262,13 @@ function loop(now) {
   last = now;
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { game.fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
-  if (!game.paused) game.update(dt);
-  game.render();
-  renderer.render(scene, camera);
+  // While paused the simulation is frozen, so the last presented frame stays on the canvas:
+  // skip the full re-render (explicit __SOULS_DEBUG__.step() calls still draw when needed).
+  if (!game.paused) {
+    game.update(dt);
+    game.render();
+    renderer.render(scene, camera);
+  }
 }
 requestAnimationFrame(loop);
 
@@ -292,6 +296,9 @@ window.__SOULS_DEBUG__ = {
   roll: () => game.tryContext(),
   estus: () => game.tryEstus(),
   toggleLock: () => game.toggleLock(),
+  // v2.1 camera occlusion (method ② pillar/wall fade + method ① x-ray silhouette)
+  triggerCameraOcclusion: (i) => game.triggerCameraOcclusion(i),
+  setCameraOcclusion: (on) => game.setCameraOcclusion(on),
   setOverview: (on) => { game.setOverview(on); renderer.render(scene, camera); return game.overview; },
   hideBanner: () => {
     const el = hud.el.banner;

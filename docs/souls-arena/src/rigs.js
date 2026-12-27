@@ -648,3 +648,58 @@ export function createBossRig(tex) {
     core, coreGlow, shards, gaps, bannerL, bannerR, shadow, mats,
   };
 }
+
+// ================================================================== PLAYER X-RAY SILHOUETTE (v2.1 camera occlusion, method ①)
+// A lightweight amber echo of the Fallen that draws on top of everything (depthTest off) only while the
+// camera→player sight line is blocked by a pillar, a wall or the Warden. Each echoed part is a sibling of
+// the mesh it copies, so it inherits every pose animation for free; only the major shapes are echoed
+// (small trims, rivets and glyphs are skipped to keep the pass cheap). Two layers: an additive back-face
+// rim (scaled 1.12, drawn first) and a soft amber fill, both with depthTest/depthWrite off and a high
+// renderOrder so the echo reads through the faded column.
+export function createPlayerSilhouette(rig) {
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: 0xffb45e, transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+    fog: false, toneMapped: false,
+  });
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: 0xffe0a6, transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+    fog: false, toneMapped: false, side: THREE.BackSide, blending: THREE.AdditiveBlending,
+  });
+  const fill = [], rim = [], sources = [];
+  rig.root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const g = o.geometry;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    if (!g.boundingSphere || g.boundingSphere.radius < 0.115) return;
+    sources.push(o);
+  });
+  for (const src of sources) {
+    const f = new THREE.Mesh(src.geometry, fillMat);
+    f.position.copy(src.position); f.quaternion.copy(src.quaternion); f.scale.copy(src.scale);
+    f.renderOrder = 19; f.visible = false; f.frustumCulled = false;
+    src.parent.add(f); fill.push(f);
+    const r = new THREE.Mesh(src.geometry, rimMat);
+    r.position.copy(src.position); r.quaternion.copy(src.quaternion);
+    r.scale.copy(src.scale).multiplyScalar(1.12);
+    r.renderOrder = 18; r.visible = false; r.frustumCulled = false;
+    src.parent.add(r); rim.push(r);
+  }
+  // world-space verlet cape panel: shares the simulated geometry, fill layer only
+  if (rig.capeMesh) {
+    const c = new THREE.Mesh(rig.capeMesh.geometry, fillMat);
+    c.renderOrder = 19; c.visible = false; c.frustumCulled = false;
+    rig.capeMesh.parent.add(c); fill.push(c);
+  }
+  return {
+    fillMat, rimMat, fill, rim,
+    total: fill.length + rim.length,
+    /** show/hide the echo at 0..1 strength k */
+    set(visible, k) {
+      const show = !!visible && k > 0.01;
+      for (const m of fill) m.visible = show;
+      for (const m of rim) m.visible = show;
+      fillMat.opacity = 0.30 * k;
+      rimMat.opacity = 0.80 * k;
+    },
+  };
+}

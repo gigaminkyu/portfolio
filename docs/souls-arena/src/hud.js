@@ -127,18 +127,18 @@ export class Hud {
     if (kind === 'win') {
       this.el.endEyebrow.textContent = 'THE PILLAR WARDEN HAS FALLEN';
       this.el.endTitle.textContent = 'WARDEN FELLED';
-      this.el.endSub.textContent = '기둥의 파수꾼을 쓰러뜨렸다';
+      this.el.endSub.textContent = 'THE PILLAR WARDEN IS SLAIN';
     } else {
       this.el.endEyebrow.textContent = 'THE ARENA CLAIMS ANOTHER';
       this.el.endTitle.textContent = 'YOU DIED';
-      this.el.endSub.textContent = '아직 쓰러지지 않았다';
+      this.el.endSub.textContent = 'RISE AGAIN, ASHEN ONE';
     }
     if (stats) {
       this.el.endStats.innerHTML =
-        `<div><b>${stats.time.toFixed(1)}s</b>전투 시간</div>` +
-        `<div><b>${stats.parries}</b>패링</div>` +
-        `<div><b>${stats.pillars}</b>부순 기둥</div>` +
-        `<div><b>${stats.debris}</b>파편</div>`;
+        `<div><b>${stats.time.toFixed(1)}s</b>COMBAT TIME</div>` +
+        `<div><b>${stats.parries}</b>PARRIES</div>` +
+        `<div><b>${stats.pillars}</b>PILLARS BROKEN</div>` +
+        `<div><b>${stats.debris}</b>DEBRIS</div>`;
     }
   }
 
