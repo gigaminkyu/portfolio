@@ -125,8 +125,8 @@
     </div>
   </div>
   <div class="touch-buttons">
-    <button type="button" class="tbtn skill-btn" data-act="cinder" aria-label="Cinder Arc">CINDER<small>E</small></button>
-    <button type="button" class="tbtn skill-btn" data-act="lance" aria-label="Lance Dash">LANCE<small>Q</small></button>
+    <button type="button" class="tbtn skill-btn" data-act="cinder" aria-label="Cinder Arc">CINDER</button>
+    <button type="button" class="tbtn skill-btn" data-act="lance" aria-label="Lance Dash">LANCE</button>
     <button type="button" class="tbtn skill-btn" data-act="estus" aria-label="Estus flask">ESTUS</button>
     <button type="button" class="tbtn parry" data-act="parry" aria-label="Parry">PARRY</button>
     <button type="button" class="tbtn light" data-act="light" aria-label="Light attack">LIGHT</button>
@@ -168,7 +168,16 @@
     </div>
     <details class="howto" id="howto">
       <summary>HOW TO FIGHT</summary>
-      <ul class="howto-list">
+      <ul class="howto-list howto-list-touch">
+        <li>Stick — move</li>
+        <li>LIGHT — quick strike · HEAVY — heavy blow</li>
+        <li>LIGHT · LIGHT · LIGHT → heavy finisher</li>
+        <li>ROLL — dodge · pillar leap · vault</li>
+        <li>PARRY — guard → LIGHT riposte</li>
+        <li>CINDER · LANCE — ember arts</li>
+        <li>ESTUS — heal · LOCK — lock-on · II — pause</li>
+      </ul>
+      <ul class="howto-list howto-list-pc">
         <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> roll</li>
         <li><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</li>
         <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd></li>
@@ -188,7 +197,7 @@
       <button type="button" id="startBtn" class="btn-primary">ENTER THE HALL</button>
       <button type="button" id="trainBtn" class="btn-ghost train-btn">TRAINING</button>
     </div>
-    <p class="hint">CLICK OR PRESS ENTER</p>
+    <p class="hint" id="startHint">CLICK OR PRESS ENTER</p>
   </div>
 </div>
 
@@ -222,7 +231,7 @@
         <option value="high">HIGH</option>
       </select>
     </label>
-    <div class="set-row"><span>CONTROLS</span><button type="button" class="btn-ghost" id="controlsBtn">SHOW</button></div>
+    <div class="set-row controls-row"><span>CONTROLS</span><button type="button" class="btn-ghost" id="controlsBtn">SHOW</button></div>
     <div class="set-row"><span>MUTE</span><button type="button" class="btn-ghost" id="muteBtn">OFF</button></div>
     <div class="set-row vow-pause"><span>VOW</span>
       <select id="vowSel">

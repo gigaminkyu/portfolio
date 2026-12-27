@@ -567,7 +567,7 @@ export class Game {
         if (this.epilogueT >= 3.0 && !this.choiceStarted) {
           if (this._oathIntact('REMAIN')) {
             this.choiceStarted = true; this.choiceActive = true; this.choiceT = 4.0;
-            this.hud.prompt('F — KNEEL · TAKE THE OATH   ·   J — SUNDER THE LAST OATH');
+            this.hud.prompt(this.touchMode ? 'PARRY — KNEEL · TAKE THE OATH   ·   LIGHT — SUNDER THE LAST OATH' : 'F — KNEEL · TAKE THE OATH   ·   J — SUNDER THE LAST OATH');
           } else this._showEnd('ending_a');
         }
         if (this.choiceActive) {
@@ -3859,19 +3859,20 @@ export class Game {
 
     let prompt = null;
     if (this.choiceActive) {
-      prompt = 'F — KNEEL · TAKE THE OATH   ·   J — SUNDER THE LAST OATH';
+      prompt = this.touchMode ? 'PARRY — KNEEL · TAKE THE OATH   ·   LIGHT — SUNDER THE LAST OATH' : 'F — KNEEL · TAKE THE OATH   ·   J — SUNDER THE LAST OATH';
     } else if (this.started && !this.over && !this.overview && !this.tutorial.active) {
-      if (p.state === 'leap') prompt = (this.touchMode ? 'LIGHT — ' : 'J — ') + 'PLUNGE';
-      else if (p.state === 'vault') prompt = (this.touchMode ? 'LIGHT — ' : 'J — ') + 'AIRBORNE CLEAVE';
-      else if (p.state === 'roll') prompt = p.stateT >= 0.1 ? 'J — ROLL SLASH' : null;
-      else if (p.state === 'attack') prompt = p.attackIndex < 3 ? 'J — COMBO · K — THRUST' : 'K — SUNDER';
+      const t = this.touchMode;   // v3.1 mobile polish: touch prompts name the buttons, never keyboard keys
+      if (p.state === 'leap') prompt = (t ? 'LIGHT — ' : 'J — ') + 'PLUNGE';
+      else if (p.state === 'vault') prompt = (t ? 'LIGHT — ' : 'J — ') + 'AIRBORNE CLEAVE';
+      else if (p.state === 'roll') prompt = p.stateT >= 0.1 ? (t ? 'LIGHT — ROLL SLASH' : 'J — ROLL SLASH') : null;
+      else if (p.state === 'attack') prompt = t ? (p.attackIndex < 3 ? 'LIGHT — COMBO · HEAVY — THRUST' : 'HEAVY — SUNDER') : (p.attackIndex < 3 ? 'J — COMBO · K — THRUST' : 'K — SUNDER');
       else if (p.state === 'idle' || p.state === 'run') {
         const ctx = this.getContextAction();
-        if (this._canRiposteNow()) prompt = 'J — RIPOSTE';
-        else if (ctx.type === 'leap') prompt = (this.touchMode ? 'ROLL button — ' : 'SPACE — ') + 'PILLAR LEAP';
-        else if (ctx.type === 'vault') prompt = (this.touchMode ? 'ROLL button — ' : 'SPACE — ') + 'VAULT';
-        else if (b.state === 'stagger') prompt = 'J — RIPOSTE';
-        else if (p.hp < p.maxHp * 0.35 && p.estus > 0) prompt = (this.touchMode ? 'ESTUS ×' + p.estus : 'R — ESTUS ×' + p.estus);
+        if (this._canRiposteNow()) prompt = t ? 'LIGHT — RIPOSTE' : 'J — RIPOSTE';
+        else if (ctx.type === 'leap') prompt = (t ? 'ROLL button — ' : 'SPACE — ') + 'PILLAR LEAP';
+        else if (ctx.type === 'vault') prompt = (t ? 'ROLL button — ' : 'SPACE — ') + 'VAULT';
+        else if (b.state === 'stagger') prompt = t ? 'LIGHT — RIPOSTE' : 'J — RIPOSTE';
+        else if (p.hp < p.maxHp * 0.35 && p.estus > 0) prompt = (t ? 'ESTUS ×' + p.estus : 'R — ESTUS ×' + p.estus);
       }
     }
     this.hud.prompt(prompt);

@@ -175,6 +175,9 @@ function applyTouchMode() {
   if (t) game.lockOn = true;
   const lockBtn = document.querySelector('.tbtn[data-act="lock"]');
   if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
+  // v3.1 mobile polish: the title hint names the touch gesture instead of a keyboard key
+  const startHint = document.getElementById('startHint');
+  if (startHint) startHint.textContent = t ? 'TAP TO ENTER THE HALL' : 'CLICK OR PRESS ENTER';
 }
 applyTouchMode();
 applyQuality(qualityTier());

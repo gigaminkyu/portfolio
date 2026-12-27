@@ -167,13 +167,21 @@ def main():
         page.wait_for_timeout(settle_ms)
         ensure_ctx(page, fname)
         path = OUT / fname
-        for attempt in range(2):
+        for attempt in range(4):
             try:
-                page.screenshot(path=str(path)); break
+                page.screenshot(path=str(path))
             except Exception:
                 ctx_events.append(fname + ':shot_error')
                 ensure_ctx(page, fname, force=True)
                 page.wait_for_timeout(400)
+                continue
+            if not path.exists() or path.stat().st_size > 40000:
+                break
+            # WebGL frame drop under SwiftShader: the capture holds only the CSS overlay and the canvas is blank.
+            # Re-render the same state and capture again (the size threshold is still enforced below).
+            ctx_events.append(fname + ':blank_frame')
+            page.evaluate('(dt) => window.__SOULS_DEBUG__.step(dt)', step_dt)
+            page.wait_for_timeout(max(settle_ms, 320))
         if path.exists():
             report['screenshots'][fname] = {'path': str(path), 'bytes': path.stat().st_size}
         return path.exists() and path.stat().st_size > 40000
@@ -295,6 +303,12 @@ def main():
         check('v3_start_no_feature_bullets', s0['featLi'] == 0 and s0['howto'], s0['featLi'])
         check('v3_legend_hidden_by_default', s0['legendHidden'] is True)
         check('v3_skill_slots_one_word', s0['skillE'] == 'E CINDER' and s0['skillQ'] == 'Q LANCE', (s0['skillE'], s0['skillQ']))
+        # v3.1 mobile polish must not touch the desktop: every PC keycap (E/Q slots, R estus) stays visible here
+        pc_kbd = page.evaluate("""() => { const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden'; };
+            return { estus: vis(document.querySelector('#estusBox kbd')), skills: [...document.querySelectorAll('#skillBar kbd')].filter(vis).map(k => k.textContent.trim()),
+                     howtoTouchCss: getComputedStyle(document.querySelector('.howto-list-touch')).display, hint: document.getElementById('startHint').innerText.trim() }; }""")
+        report['states']['pc_keycaps'] = pc_kbd
+        check('v31_pc_keycaps_kept', pc_kbd['estus'] is True and pc_kbd['skills'] == ['E', 'Q'] and pc_kbd['howtoTouchCss'] == 'none' and pc_kbd['hint'] == 'CLICK OR PRESS ENTER', pc_kbd)
         check('v3_title_keyart_loaded_css', 'title-keyart' in s0['artBg'], s0['artBg'][:80])
         art_ok = page.evaluate("""() => new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth, i.naturalHeight]); i.onerror = () => res(null); i.src = './assets/art/title-keyart.webp'; })""")
         report['states']['keyart'] = art_ok
@@ -1220,6 +1234,24 @@ def main():
         mp.wait_for_timeout(800)
         mq0 = mp.evaluate('window.__SOULS_DEBUG__.getState().quality')
         check('mobile_defaults_to_low_quality', mq0 == 'low', mq0)
+        # ================================================================ v3.1 MOBILE POLISH — title: touch howto, tap hint, zero keycaps
+        mp.locator('#howto summary').tap()
+        mp.wait_for_timeout(220)
+        mstart = mp.evaluate("""() => {
+            const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden'; };
+            const pcList = document.querySelector('.howto-list-pc'), tList = document.querySelector('.howto-list-touch');
+            const items = [...tList.querySelectorAll('li')].filter(vis).map(li => li.innerText.trim());
+            return { open: document.getElementById('howto').open, hint: document.getElementById('startHint').innerText.trim(),
+                     bodyTouch: document.body.classList.contains('touch'), pcVis: vis(pcList), touchVis: vis(tList), items,
+                     kbdsVis: [...document.querySelectorAll('#startScreen kbd')].filter(vis).map(k => k.textContent.trim()),
+                     keyTokens: items.filter(t => /(^|[^A-Za-z])[QERJKFWSP]([^A-Za-z]|$)/.test(t)) };
+        }""")
+        report['states']['mobile_start'] = mstart
+        check('v31_mobile_start_hint_tap', mstart['bodyTouch'] is True and mstart['hint'] == 'TAP TO ENTER THE HALL', mstart['hint'])
+        check('v31_mobile_howto_touch_list_only', mstart['open'] is True and mstart['pcVis'] is False and mstart['touchVis'] is True and len(mstart['items']) == 7 and mstart['kbdsVis'] == [], mstart)
+        check('v31_mobile_howto_no_key_letters', mstart['keyTokens'] == [], mstart['keyTokens'])
+        mp.locator('#howto summary').tap()
+        mp.wait_for_timeout(180)
         mp.locator('#startBtn').tap()
         mp.wait_for_function('() => window.__SOULS_DEBUG__.getState().started', timeout=15000)
         mp.wait_for_timeout(300)
@@ -1284,6 +1316,37 @@ def main():
         mp.locator('#tutSkip').tap()
         mt4 = mp.evaluate("() => { const t = window.__SOULS_DEBUG__.tutorialState(); return { active: t.active, reason: t.reason, panel: t.panelVisible, target: t.targetBtn, pulse: document.querySelectorAll('.tbtn.tut-target, .joystick.tut-target').length }; }")
         check('v31_mobile_skip_button_ends_tutorial', mt4['active'] is False and mt4['reason'] == 'skipped' and mt4['panel'] is False and mt4['target'] == '' and mt4['pulse'] == 0, mt4)
+        # ================================================================ v3.1 MOBILE POLISH — zero keyboard keycaps / PC prompts in combat
+        mkey = mp.evaluate("""() => {
+            const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0'; };
+            const norm = (t) => t.trim().split(String.fromCharCode(10)).flatMap(s => s.trim().split(' ')).filter(Boolean).join(' ');
+            return { kbds: [...document.querySelectorAll('kbd')].filter(vis).map(e => e.textContent.trim()),
+                     smalls: [...document.querySelectorAll('.tbtn small')].filter(vis).map(e => e.textContent.trim()),
+                     btns: [...document.querySelectorAll('.tbtn')].map(b => norm(b.innerText)),
+                     estus: norm(document.getElementById('estusBox').innerText),
+                     skillbar: getComputedStyle(document.getElementById('skillBar')).display,
+                     legend: getComputedStyle(document.getElementById('legend')).display };
+        }""")
+        report['states']['mobile_keycaps'] = mkey
+        check('v31_mobile_no_visible_keycaps', mkey['kbds'] == [] and mkey['smalls'] == ['LEAP'], mkey)
+        check('v31_mobile_skill_buttons_plain', mkey['btns'] == ['CINDER', 'LANCE', 'ESTUS', 'PARRY', 'LIGHT', 'ROLL LEAP', 'HEAVY', 'LOCK'], mkey['btns'])
+        check('v31_mobile_estus_no_r', mkey['estus'].startswith('× ') and mkey['estus'].replace('×', '').strip().isdigit(), mkey['estus'])
+        check('v31_mobile_pc_panels_hidden', mkey['skillbar'] == 'none' and mkey['legend'] == 'none', (mkey['skillbar'], mkey['legend']))
+        mprompt = mp.evaluate("""() => {
+            const g = window.__SOULS_DEBUG__.game, el = document.getElementById('prompt');
+            const out = {};
+            const keep = { ps: g.player.state, pt: g.player.stateT, pi: g.player.attackIndex, ca: g.choiceActive };
+            g.player.state = 'roll'; g.player.stateT = 0.2; g.render(); out.roll = el.textContent;
+            g.player.state = 'attack'; g.player.stateT = 0.05; g.player.attackIndex = 1; g.render(); out.attack = el.textContent;
+            g.player.attackIndex = 3; g.render(); out.sunder = el.textContent;
+            g.player.state = 'idle'; g.player.stateT = 0; g.choiceActive = true; g.render(); out.choice = el.textContent;
+            g.choiceActive = keep.ca; g.player.state = keep.ps; g.player.stateT = keep.pt; g.player.attackIndex = keep.pi; g.render();
+            return out;
+        }""")
+        report['states']['mobile_prompts'] = mprompt
+        keys_rx = re.compile(r'(^|\s)([QERJKF]|SPACE|TAB|WASD)\b')
+        mp_keys = [f'{k}:{v}' for k, v in mprompt.items() if keys_rx.search(v or '')]
+        check('v31_mobile_prompt_no_keyboard_keys', mprompt['roll'] == 'LIGHT — ROLL SLASH' and mprompt['attack'] == 'LIGHT — COMBO · HEAVY — THRUST' and mprompt['sunder'] == 'HEAVY — SUNDER' and mprompt['choice'] == 'PARRY — KNEEL · TAKE THE OATH   ·   LIGHT — SUNDER THE LAST OATH' and mp_keys == [], (mprompt, mp_keys))
         # ergonomic thumb arc geometry: big primaries, safe gaps, inside the viewport, touch-action none, pause clear of HUD/tutorial
         arc = mp.evaluate("""() => {
             const R = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2, right: r.right, bottom: r.bottom }; };
@@ -1360,6 +1423,10 @@ def main():
         mp.wait_for_timeout(200)
         ms = mp.evaluate('window.__SOULS_DEBUG__.getState()')
         check('mobile_tap_pause_opens_overlay', mp.evaluate("() => window.__SOULS_DEBUG__.game.paused && !document.getElementById('pauseOverlay').hidden") is True, ms['paused'])
+        mpause = mp.evaluate("""() => { const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden'; };
+            return { controlsBtn: !!document.getElementById('controlsBtn'), controlsRowVis: vis(document.querySelector('.controls-row')), legendVis: vis(document.getElementById('legend')) }; }""")
+        report['states']['mobile_pause'] = mpause
+        check('v31_mobile_pause_hides_pc_controls', mpause['controlsBtn'] is True and mpause['controlsRowVis'] is False and mpause['legendVis'] is False, mpause)
         ms = mp.evaluate('() => window.__SOULS_DEBUG__.step(0)')
         mp.wait_for_timeout(300)
         ensure_ctx(mp, 'mobile')
@@ -1383,6 +1450,19 @@ def main():
         report['screenshots']['souls-v31-03-mobile-hud.png'] = {'path': str(mpath2), 'bytes': mpath2.stat().st_size if mpath2.exists() else 0}
         vis_ok = mp.evaluate("() => ({ overlayHidden: document.getElementById('pauseOverlay').hidden, tutHidden: document.getElementById('tut').hidden, pausedNoteHidden: document.getElementById('pausedNote').hidden })")
         check('souls-v31-03-mobile-hud.png saved', mpath2.exists() and mpath2.stat().st_size > 60000 and vis_ok['overlayHidden'] is True and vis_ok['tutHidden'] is True and vis_ok['pausedNoteHidden'] is True, (mpath2.stat().st_size if mpath2.exists() else 0, vis_ok))
+        # v3.1 mobile polish evidence: identical 390x844 combat frame with Q/E/R gone from LANCE / CINDER / Estus
+        mpath3 = OUT / 'souls-v31-mobile-clean.png'
+        mp.screenshot(path=str(mpath3))
+        report['screenshots']['souls-v31-mobile-clean.png'] = {'path': str(mpath3), 'bytes': mpath3.stat().st_size if mpath3.exists() else 0}
+        check('souls-v31-mobile-clean.png saved', mpath3.exists() and mpath3.stat().st_size > 60000, mpath3.stat().st_size if mpath3.exists() else 0)
+        mclean = mp.evaluate("""() => { const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0'; };
+            const norm = (t) => t.trim().split(String.fromCharCode(10)).flatMap(s => s.trim().split(' ')).filter(Boolean).join(' ');
+            return { kbds: [...document.querySelectorAll('kbd')].filter(vis).map(e => e.textContent.trim()),
+                     smalls: [...document.querySelectorAll('.tbtn small')].filter(vis).map(e => e.textContent.trim()),
+                     btns: [...document.querySelectorAll('.tbtn')].map(b => norm(b.innerText)),
+                     estus: norm(document.getElementById('estusBox').innerText) }; }""")
+        report['states']['mobile_clean'] = mclean
+        check('v31_mobile_clean_shot_no_keycaps', mclean['kbds'] == [] and mclean['smalls'] == ['LEAP'] and mclean['btns'] == ['CINDER', 'LANCE', 'ESTUS', 'PARRY', 'LIGHT', 'ROLL LEAP', 'HEAVY', 'LOCK'] and mclean['estus'] == '× 3', mclean)
         mtxt = mp.evaluate(VISIBLE_TEXT_JS)
         mch = [m.group(0) for m in BANNED.finditer(mtxt.replace('Souls-Like', '').replace('souls-like', ''))]
         check('v3_copy_mobile_banned_zero', len(mch) == 0, mch[:6])

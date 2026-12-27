@@ -534,6 +534,22 @@ body.touch .subtitle { bottom: 33%; font-size: 15px; }
 body.touch .tut { top: 176px; bottom: auto; min-width: 0; width: 94vw; padding: 6px 8px 8px; }
 body.touch .tut-step { font-size: 10px; letter-spacing: 0.12em; padding: 4px 7px; gap: 0; }
 body.touch .tut-step kbd { display: none; }
+
+/* ───────────────────────────── v3.1 mobile polish: no keyboard keycaps or PC hints on touch
+   (desktop keeps every keycap unchanged; touch shows button names only) */
+.howto-list-touch { display: none; }
+body.touch .estus kbd { display: none; }
+body.touch .howto-list-pc { display: none; }
+body.touch .howto-list-touch { display: block; }
+body.touch .btn-primary span { display: none; }
+body.touch .controls-row { display: none; }
+body.touch .paused-note kbd { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .estus kbd, .skillbar kbd, .legend kbd, .paused-note kbd, .tut-step kbd { display: none; }
+  .howto-list-pc { display: none; }
+  .howto-list-touch { display: block; }
+  .btn-primary span, .controls-row { display: none; }
+}
 body.touch .tut-title { font-size: 9px; letter-spacing: 0.3em; }
 body.touch .tut-skip { padding: 9px 16px; font-size: 11px; }
 body.touch.hide-hud .tut, body.intro .tut, body.killcam-on .tut, body.epilogue .tut, body.ended .tut { opacity: 0; pointer-events: none; }
