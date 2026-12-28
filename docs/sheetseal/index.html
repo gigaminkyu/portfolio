@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SheetSeal — Signed quotes and estimates from Google Sheets, with an approval receipt</title>
-<meta name="description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF is emailed as an attachment and the link is written back into your sheet.">
+<meta name="description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF and receipt links are written back into your sheet.">
 <link rel="canonical" href="https://gigaminkyu.github.io/portfolio/sheetseal/">
 <meta name="theme-color" content="#f7f5ef">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SheetSeal">
 <meta property="og:title" content="SheetSeal — Signed quotes and estimates from Google Sheets, with an approval receipt">
-<meta property="og:description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF is emailed as an attachment and the link is written back into your sheet.">
+<meta property="og:description" content="Fewer disputes, faster deposits. Pick a row in Google Sheets and SheetSeal turns it into an estimate or change order your customer signs on their phone. The signed PDF and receipt links are written back into your sheet.">
 <meta property="og:url" content="https://gigaminkyu.github.io/portfolio/sheetseal/">
 <meta property="og:image" content="https://gigaminkyu.github.io/portfolio/sheetseal/assets/img/og.png">
 <meta property="og:image:width" content="1200">
@@ -42,7 +42,7 @@
       <div class="hero-copy">
         <p class="eyebrow">Google Sheets add-on · Quotes · Estimates · Change orders</p>
         <h1>Fewer disputes. Faster deposits.</h1>
-        <p class="lede">SheetSeal turns a row in Google Sheets into an estimate, quote or change order your customer signs on their phone in about 20 seconds. The signed PDF is emailed as an attachment to you and your customer, the link is written back into your sheet row, and page 2 is an approval receipt that shows exactly which total and terms were approved.</p>
+        <p class="lede">SheetSeal turns a row in Google Sheets into an estimate, quote or change order your customer signs on their phone in about 20 seconds. The signed PDF is ready the moment they sign, its link and the receipt link are written back into your sheet row, and page 2 is an approval receipt that shows exactly which total and terms were approved.</p>
         <div class="hero-cta">
           <a class="btn btn-ink" href="https://lostblood.gumroad.com/l/sheetseal-founding-access" rel="noopener">Founding Access — $49 once</a>
           <a class="btn-text" href="#how">See the whole flow</a>
@@ -117,7 +117,7 @@
     <div class="wrap" style="padding:0 28px">
       <div class="strip-in">
         <div><b>20 seconds</b>on a phone, one thumb, no account for the customer.</div>
-        <div><b>Inbox + row</b>the signed PDF attached to the email, and the link written back into your sheet.</div>
+        <div><b>Row + link</b>the signed PDF link and status written back into your sheet row, ready to download or forward.</div>
         <div><b>2 pages</b>the document they signed, then the approval receipt: total, terms, time, IP and SHA-256.</div>
         <div><b>$0 / doc</b>flat monthly price. The only limit is the free plan's 3 a month.</div>
       </div>
@@ -163,8 +163,8 @@
         </div>
         <div class="step">
           <div class="num">03</div>
-          <h3>Signed PDF in their inbox. The link in your row.</h3>
-          <p>The moment they sign, SheetSeal stamps the document, renders the two-page PDF, emails it as an attachment to you and your customer, and writes <em>Approved</em>, the signed PDF link, the receipt link and the time into the sheet row. Your customer looks in their inbox; you look at the row. Press <em>Refresh status</em> and the row shows who signed and when.</p>
+          <h3>Signed PDF link in your row. A receipt anyone can check.</h3>
+          <p>The moment they sign, SheetSeal stamps the document, renders the two-page PDF, and shows the signer the download button and the approval receipt on the spot. It writes <em>Approved</em>, the signed PDF link, the receipt link and the time into the sheet row. Press <em>Refresh status</em> and the row shows who signed and when.</p>
           <div class="shot"><a href="assets/img/signed-pdf-page1.png"><img src="assets/img/signed-pdf-page1.png" alt="Signed estimate PDF page with APPROVED stamp and signature" loading="lazy"></a></div>
         </div>
       </div>
@@ -176,7 +176,7 @@
       <table class="ledger">
         <tr><th>Which total and terms</th><td>The exact document the customer was shown: every line item, the total, the deposit and the terms, fixed by a SHA-256 fingerprint before the signature was applied. <span class="mono">9f2c41e0…</span> Any later edit produces a different fingerprint.</td></tr>
         <tr><th>Who approved it</th><td>Typed full name, email address, and the hand-drawn signature with its own SHA-256 fingerprint.</td></tr>
-        <tr><th>When</th><td>UTC timestamp with the signer's local time and time zone, plus every step in the audit trail: created, link opened, signed, emailed.</td></tr>
+        <tr><th>When</th><td>UTC timestamp with the signer's local time and time zone, plus every step in the audit trail: created, link opened, signed, copy recorded.</td></tr>
         <tr><th>Where from</th><td>IP address and device details captured at the moment of signing.</td></tr>
         <tr><th>What they agreed to</th><td>The Electronic Records and Signature Disclosure the customer agreed to, recorded before the signature was accepted.</td></tr>
         <tr><th>What it is not</th><td>A records tool, not a certification authority, not a notary and not legal advice. Some contracts — certain home improvement contracts among them — need special form or witnesses; the receipt says so.</td></tr>
@@ -212,7 +212,7 @@
             <li>Your install link by email the day the Google Workspace Marketplace listing goes live</li>
             <li>Fewer disputes: the approved total, terms and line items on an approval receipt you can pull up any time</li>
             <li>Faster deposits: the customer sees the deposit due and signs in about 20 seconds, no account</li>
-            <li>At launch, the paid plan for life: unlimited documents, no watermark, your company block and logo, and the signed PDF emailed as an attachment to you and your customer</li>
+            <li>At launch, the paid plan for life: unlimited documents, no watermark, your company block and logo, and the two-page signed PDF with its approval receipt to download and share</li>
             <li>Full refund any time before we send your install link, and for 14 days after your first charge</li>
           </ul>
           <a class="btn btn-ink" href="https://lostblood.gumroad.com/l/sheetseal-founding-access" rel="noopener">Founding Access — $49 once</a>
@@ -254,7 +254,7 @@
         </details>
         <details>
           <summary>Where do signed documents live?</summary>
-          <p>Two places. The signed PDF is emailed as an attachment to your customer and to you, and the link is written into your sheet row with the status and the time. You can also download the PDF from its preview page at any time.</p>
+          <p>Two places. The signed PDF link, the receipt link and the status are written into your sheet row, and the signer sees the download button the moment they sign. You can open or download the two-page PDF from its preview page at any time. Automatic email delivery of the signed copy is not switched on yet.</p>
         </details>
         <details>
           <summary>Can I keep my own design?</summary>
