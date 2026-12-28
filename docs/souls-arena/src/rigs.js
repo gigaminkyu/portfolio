@@ -15,13 +15,28 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 // ================================================================== verlet cape
 /** World-space verlet cloth panel pinned along the shoulders. cols × rows grid.
  *  v4: kept for API + telemetry (`capeNodes`, `capeTip`) and residual spring simulation; the GLB knights
- *  wear their own sculpted capes, so the cloth mesh stays hidden unless a rig opts back in. */
+ *  wear their own sculpted capes, so the cloth mesh stays hidden unless a rig opts back in.
+ *  v4.2 (fact-check): cloth no longer clips through the knight — every node is pushed out of the torso capsule
+ *  and the two leg capsules (rig `inner` space, so they tumble with a roll), kept behind the back plane inside
+ *  the shoulder width (rig `capeFrame` space), and held above the real floor height (basin aware). */
 export class VerletCape {
   constructor(scene, tex, { cols = 6, rows = 8, topWidth = 0.56, segLen = 0.16 } = {}) {
     this.cols = cols; this.rows = rows; this.segLen = segLen; this.topWidth = topWidth;
     this.count = cols * rows;
     this.pos = new Float32Array(this.count * 3);
     this.prev = new Float32Array(this.count * 3);
+    // v4.2 colliders in rig `inner` space: torso capsule + two leg capsules (segment A → B, radius r)
+    this.capsules = [
+      { ax: 0.0, ay: 1.52, az: 0.0, bx: 0.0, by: 0.92, bz: 0.0, r: 0.30, name: 'torso' },
+      { ax: -0.16, ay: 0.88, az: 0.0, bx: -0.17, by: 0.06, bz: 0.0, r: 0.155, name: 'legL' },
+      { ax: 0.16, ay: 0.88, az: 0.0, bx: 0.17, by: 0.06, bz: 0.0, r: 0.155, name: 'legR' },
+    ];
+    this._capsWorld = this.capsules.map(() => ({ ax: 0, ay: 0, az: 0, bx: 0, by: 0, bz: 0, r: 0, name: '' }));
+    this._frameInv = new THREE.Matrix4();
+    this._innerM = new THREE.Matrix4();
+    this.stats = { floorHits: 0, capsuleHits: 0, angleClamps: 0, minFloorGap: 1, minCapsuleGap: 1, maxLocalZRaw: -1, maxLocalZAfter: -1, rearZMaxAfter: -1 };
+    this.totals = { floor: 0, capsule: 0, angle: 0, frames: 0, maxFloorPenRaw: 0, maxCapsulePenRaw: 0, maxRearZRaw: -1 };
+    this.collide = true;
     this.anchorLocal = [];
     for (let c = 0; c < cols; c++) {
       const u = cols > 1 ? c / (cols - 1) : 0.5;
@@ -55,7 +70,10 @@ export class VerletCape {
 
   reset() { this.inited = false; }
 
-  update(rig, dt, time) {
+  resetStats() { this.totals = { floor: 0, capsule: 0, angle: 0, frames: 0, maxFloorPenRaw: 0, maxCapsulePenRaw: 0, maxRearZRaw: -1 }; }
+
+  update(rig, dt, time, opts = {}) {
+    const floorY = opts.floorY ?? 0;
     rig.root.updateMatrixWorld(true);
     const m = (rig.capeFrame || rig.root).matrixWorld;
     const pos = this.pos, prev = this.prev;
@@ -118,13 +136,110 @@ export class VerletCape {
       }
       for (let i = 0; i < this.count; i++) {
         const k = i * 3;
-        if (pos[k + 1] < 0.06) pos[k + 1] = 0.06;
+        if (pos[k + 1] < floorY + 0.06) pos[k + 1] = floorY + 0.06;
       }
     }
+    // ---- v4.2 cloth colliders: called once per frame after the distance constraints (the next frame's
+    //      integration starts from the corrected positions, so the cloth never stays inside the body / floor)
+    if (this.collide && rig.inner && rig.capeFrame) this._collide(rig, floorY);
     const arr = this.geometry.attributes.position.array;
     arr.set(pos);
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.computeVertexNormals();
+  }
+
+  /** v4.2: capsule + back-plane + real-floor constraints for every cloth node. Returns per-frame hit counts. */
+  _collide(rig, floorY) {
+    const pos = this.pos, n = this.count;
+    const floorLim = floorY + 0.06;
+    const im = rig.inner.matrixWorld;
+    // world-space capsule endpoints (rig `inner` follows the body through rolls / leans)
+    for (let ci = 0; ci < this.capsules.length; ci++) {
+      const c = this.capsules[ci], w = this._capsWorld[ci];
+      w.ax = im.elements[0] * c.ax + im.elements[4] * c.ay + im.elements[8] * c.az + im.elements[12];
+      w.ay = im.elements[1] * c.ax + im.elements[5] * c.ay + im.elements[9] * c.az + im.elements[13];
+      w.az = im.elements[2] * c.ax + im.elements[6] * c.ay + im.elements[10] * c.az + im.elements[14];
+      w.bx = im.elements[0] * c.bx + im.elements[4] * c.by + im.elements[8] * c.bz + im.elements[12];
+      w.by = im.elements[1] * c.bx + im.elements[5] * c.by + im.elements[9] * c.bz + im.elements[13];
+      w.bz = im.elements[2] * c.bx + im.elements[6] * c.by + im.elements[10] * c.bz + im.elements[14];
+      w.r = c.r; w.name = c.name;
+    }
+    // back-plane clamp lives in the cape frame (spineInner: local -Z is the knight's back, rotates with the torso)
+    const fm = rig.capeFrame.matrixWorld;
+    this._frameInv.copy(fm).invert();
+    const fe = this._frameInv.elements;
+    let floorHits = 0, capsuleHits = 0, angleClamps = 0;
+    let minFloorGap = 1, minCapsuleGap = 1, maxLocalZ = -1;
+    let maxFloorPenRaw = 0, maxCapsulePenRaw = 0, maxRearZRaw = -1;
+    for (let i = 1; i < n; i++) {        // row 0 stays pinned on the shoulders
+      const k = i * 3;
+      let x = pos[k], y = pos[k + 1], z = pos[k + 2];
+      // -- floor (real floor height: basin slope / pit floor included)
+      if (y < floorLim) { maxFloorPenRaw = Math.max(maxFloorPenRaw, floorLim - y); y = floorLim; floorHits++; }
+      // -- torso + leg capsules
+      for (let ci = 0; ci < this._capsWorld.length; ci++) {
+        const c = this._capsWorld[ci];
+        const dx = c.bx - c.ax, dy = c.by - c.ay, dz = c.bz - c.az;
+        const l2 = dx * dx + dy * dy + dz * dz || 1e-6;
+        let t = ((x - c.ax) * dx + (y - c.ay) * dy + (z - c.az) * dz) / l2;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const qx = c.ax + dx * t, qy = c.ay + dy * t, qz = c.az + dz * t;
+        let ex = x - qx, ey = y - qy, ez = z - qz;
+        const d = Math.hypot(ex, ey, ez);
+        if (d < c.r) {
+          maxCapsulePenRaw = Math.max(maxCapsulePenRaw, c.r - d);
+          if (d < 1e-5) { ex = 0; ey = 0; ez = -1; }
+          const inv = 1 / (d || 1), push = c.r - d;
+          x += ex * inv * push; y += ey * inv * push; z += ez * inv * push;
+          capsuleHits++;
+        }
+      }
+      // -- behind the back: below the shoulders the cloth may not cross the torso plane or wrap past the sides
+      const lx = fe[0] * x + fe[4] * y + fe[8] * z + fe[12];
+      const ly = fe[1] * x + fe[5] * y + fe[9] * z + fe[13];
+      const lz = fe[2] * x + fe[6] * y + fe[10] * z + fe[14];
+      if (lz > maxLocalZ) maxLocalZ = lz;
+      if (ly < 1.30) {
+        let nx = lx, nz = lz, changed = false;
+        if (lz > -0.04) { maxRearZRaw = Math.max(maxRearZRaw, lz + 0.04); nz = -0.04; changed = true; }
+        if (lx > 0.50) { nx = 0.50; changed = true; } else if (lx < -0.50) { nx = -0.50; changed = true; }
+        if (changed) {
+          // rebuild the point from the clamped cape-frame coordinates → world
+          x = fm.elements[0] * nx + fm.elements[4] * ly + fm.elements[8] * nz + fm.elements[12];
+          y = fm.elements[1] * nx + fm.elements[5] * ly + fm.elements[9] * nz + fm.elements[13];
+          z = fm.elements[2] * nx + fm.elements[6] * ly + fm.elements[10] * nz + fm.elements[14];
+          angleClamps++;
+        }
+      }
+      if (y < floorLim) { maxFloorPenRaw = Math.max(maxFloorPenRaw, floorLim - y); y = floorLim; floorHits++; }
+      pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
+    }
+    // post-clamp audit: gaps after the constraints were applied (what the verifier asserts on)
+    let localZMaxAfter = -1, minRearAfter = 1;
+    for (let i = 1; i < n; i++) {
+      const k = i * 3;
+      minFloorGap = Math.min(minFloorGap, pos[k + 1] - floorY);
+      const aly = fe[1] * pos[k] + fe[5] * pos[k + 1] + fe[9] * pos[k + 2] + fe[13];
+      const alz = fe[2] * pos[k] + fe[6] * pos[k + 1] + fe[10] * pos[k + 2] + fe[14];
+      if (alz > localZMaxAfter) localZMaxAfter = alz;
+      if (aly < 1.30 && alz > minRearAfter) minRearAfter = alz;   // must stay ≤ -0.04
+      for (let ci = 0; ci < this._capsWorld.length; ci++) {
+        const c = this._capsWorld[ci];
+        const dx = c.bx - c.ax, dy = c.by - c.ay, dz = c.bz - c.az;
+        const l2 = dx * dx + dy * dy + dz * dz || 1e-6;
+        let t = ((pos[k] - c.ax) * dx + (pos[k + 1] - c.ay) * dy + (pos[k + 2] - c.az) * dz) / l2;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const g = Math.hypot(pos[k] - (c.ax + dx * t), pos[k + 1] - (c.ay + dy * t), pos[k + 2] - (c.az + dz * t)) - c.r;
+        if (g < minCapsuleGap) minCapsuleGap = g;
+      }
+    }
+    this.stats = { floorHits, capsuleHits, angleClamps, minFloorGap: +minFloorGap.toFixed(4), minCapsuleGap: +minCapsuleGap.toFixed(4),
+      maxLocalZRaw: +maxLocalZ.toFixed(3), maxLocalZAfter: +localZMaxAfter.toFixed(3), rearZMaxAfter: +minRearAfter.toFixed(3) };
+    this.totals.floor += floorHits; this.totals.capsule += capsuleHits; this.totals.angle += angleClamps; this.totals.frames++;
+    this.totals.maxFloorPenRaw = Math.max(this.totals.maxFloorPenRaw, maxFloorPenRaw);
+    this.totals.maxCapsulePenRaw = Math.max(this.totals.maxCapsulePenRaw, maxCapsulePenRaw);
+    this.totals.maxRearZRaw = Math.max(this.totals.maxRearZRaw, maxRearZRaw);
+    return this.stats;
   }
 }
 
@@ -203,6 +318,87 @@ function makeFlash(rig, mats) {
   };
 }
 
+// ================================================================== v4.2 — translucent warm sheen (back-lit rim / SSS feel)
+// A cheap "subsurface" read for the CC0 knights: a Fresnel rim whose strength rises where a warm light
+// (brazier bowl, ember floor fire, the Warden's core) sits BEHIND the surface — light bleeding around armour
+// edges, the cape hem and the pauldrons. Patched into MeshStandardMaterial with onBeforeCompile; no new pass.
+const SHEEN_VERT_PARS = 'varying vec3 vSheenWPos;';
+const SHEEN_VERT_BODY = 'vSheenWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;';
+const SHEEN_FRAG_PARS = `
+varying vec3 vSheenWPos;
+uniform float uSheenK;
+uniform float uSheenPower;
+uniform vec3 uSheenColor;
+uniform vec3 uSheenLight;
+`;
+const SHEEN_FRAG_BODY = `
+  {
+    vec3 sn = normalize(normal);
+    vec3 sv = normalize(vViewPosition);
+    float fres = pow(1.0 - clamp(dot(sn, sv), 0.0, 1.0), uSheenPower);
+    vec3 lv = normalize((viewMatrix * vec4(uSheenLight, 1.0)).xyz + vViewPosition);
+    float back = clamp(dot(-sn, lv) * 0.5 + 0.55, 0.0, 1.0);
+    float trans = pow(back, 1.7);
+    totalEmissiveRadiance += uSheenColor * (uSheenK * fres * (0.22 + 0.78 * trans));
+  }
+`;
+/** Patch every StandardMaterial on a GLB knight with the warm back-lit sheen. Returns the compiled uniform list. */
+export function applyWarmSheen(mats, { power = 2.6, color = 0xffa860 } = {}) {
+  const list = [];
+  for (const m of mats) {
+    if (!m || !m.isMeshStandardMaterial) continue;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uSheenK = { value: 0.0 };
+      shader.uniforms.uSheenPower = { value: power };
+      shader.uniforms.uSheenColor = { value: new THREE.Color(color) };
+      shader.uniforms.uSheenLight = { value: new THREE.Vector3(0, 1.8, 0) };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\n' + SHEEN_VERT_PARS)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + SHEEN_VERT_BODY);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + SHEEN_FRAG_PARS)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + SHEEN_FRAG_BODY);
+      m.userData.sheenUniforms = shader.uniforms;
+      m.userData.sheenCompiled = true;
+      if (!list.includes(shader.uniforms)) list.push(shader.uniforms);
+    };
+    m.customProgramCacheKey = () => 'v42-sheen';
+    m.needsUpdate = true;
+    m.userData.sheen = true;
+  }
+  return list;
+}
+
+// ================================================================== v4.2 — floor-clearance samples
+/** Decimated model-space vertices (lowest + outermost + regular stride) used by Game._floorClampRig to keep
+ *  the static GLB silhouette (robe hem, cape, boots, sword tip) from sinking through the flagstones while
+ *  kneeling, buckling or tumbling. ~900 points per rig → one dot product per point per frame. */
+function buildFloorSamples(rig, model) {
+  const mesh = pickMainMesh(model);
+  const pos = mesh && mesh.geometry && mesh.geometry.attributes ? mesh.geometry.attributes.position : null;
+  if (!pos) { rig.floorSamples = null; return; }
+  const n = pos.count;
+  const stride = Math.max(1, Math.floor(n / 720));
+  const out = [];
+  for (let i = 0; i < n; i += stride) out.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+  // always include the 48 lowest vertices and the extremes on ±x / ±z so the true silhouette edge is sampled
+  const idx = Array.from({ length: n }, (_, i) => i);
+  idx.sort((a, b) => pos.getY(a) - pos.getY(b));
+  for (let i = 0; i < Math.min(48, n); i++) out.push(pos.getX(idx[i]), pos.getY(idx[i]), pos.getZ(idx[i]));
+  const ext = [
+    [0, 1], [1, -1], [2, 1], [2, -1],
+  ];
+  for (const [axis, sign] of ext) {
+    let best = 0, bv = -1e9;
+    for (let i = 0; i < n; i++) {
+      const v = (axis === 0 ? pos.getX(i) : axis === 1 ? pos.getY(i) : pos.getZ(i)) * sign;
+      if (v > bv) { bv = v; best = i; }
+    }
+    out.push(pos.getX(best), pos.getY(best), pos.getZ(best));
+  }
+  rig.floorSamples = new Float32Array(out);
+}
+
 // ================================================================== PLAYER — THE FALLEN (GLB knight)
 export function createPlayerRig(tex, scene) {
   const root = new THREE.Group();
@@ -254,6 +450,11 @@ export function createPlayerRig(tex, scene) {
     height: 1.98, scale: 1.04,
     flashK: 0, setFlash() {}, materials: [],
     swordLine: null,
+    // v4.2: squash & stretch state, warm sheen uniforms, floor-clearance samples, sword anchor telemetry
+    baseScale: 0, squash: { k: 0, t: 0, dur: 0.14, count: 0, lastAmt: 0, peak: 0, y: 1, xz: 1 },
+    sheenList: [], sheen: { compiled: false, power: 2.6, k: 0, light: [0, 1.8, 0] },
+    floorSamples: null, floorClampRaised: 0, floorClampCount: 0, floorPenRaw: 0, floorMinY: 0,
+    swordAnchorErr: null,
   };
 }
 
@@ -267,15 +468,19 @@ export function attachPlayerModel(rig, gltf) {
   rig.holder.clear();
   rig.holder.add(model);
   rig.holder.visible = true;
-  rig.model = model; rig.attached = true; rig.scale = S;
+  rig.model = model; rig.attached = true; rig.scale = S; rig.baseScale = S;
   rig.modelMesh = pickMainMesh(model);
 
   const mats = collectMaterials(model, 1.15);
   makeFlash(rig, mats);
+  rig.sheenList = applyWarmSheen(mats, { power: 2.6, color: 0xffa45c });
+  buildFloorSamples(rig, model);
 
-  // blade line measured from the mesh (hilt → blade tip, model space)
-  const anchor = makeSwordAnchor(rig.holder, [-0.282, 0.064, 0.025], [-0.671, -0.771, 0.562]);
-  rig.sword = anchor.g; rig.swordLine = { hilt: [-0.282, 0.064, 0.025], tip: [-0.671, -0.771, 0.562], length: anchor.length };
+  // blade line measured from the mesh (hilt → blade tip, model space) — v4.2: lifted by `footY` so the anchor,
+  // the blade glow and the slash ribbon actually sit on the knight's sword (v4.0–v4.1 were 0.95 m too low)
+  const hilt = [-0.282, 0.064 + footY, 0.025], tip = [-0.671, -0.771 + footY, 0.562];
+  const anchor = makeSwordAnchor(rig.holder, hilt, tip);
+  rig.sword = anchor.g; rig.swordLine = { hilt, tip, modelHilt: [-0.282, 0.064, 0.025], modelTip: [-0.671, -0.771, 0.562], footY, length: anchor.length };
   rig.sword.add(rig.bladeGlow);
   // glowing eyes (the model's visor eyes are painted blue) — additive halo sits right on them (model coords)
   rig.visorGlow.position.set(-0.005, 0.80, 0.17);
@@ -373,6 +578,11 @@ export function createBossRig(tex) {
     height: 5.25, scale: 2.75,
     flashK: 0, setFlash() {}, materials: [],
     swordLine: null,
+    // v4.2: squash & stretch, warm sheen, floor-clearance samples, sword anchor telemetry
+    baseScale: 0, squash: { k: 0, t: 0, dur: 0.14, count: 0, lastAmt: 0, peak: 0, y: 1, xz: 1 },
+    sheenList: [], sheen: { compiled: false, power: 2.9, k: 0, light: [0, 1.8, 0] },
+    floorSamples: null, floorClampRaised: 0, floorClampCount: 0, floorPenRaw: 0, floorMinY: 0,
+    swordAnchorErr: null,
   };
 }
 /** placeholder group kept only so old field references (`rig.torso`) never hit undefined */
@@ -388,15 +598,18 @@ export function attachBossModel(rig, gltf) {
   rig.holder.clear();
   rig.holder.add(model);
   rig.holder.visible = true;
-  rig.model = model; rig.attached = true; rig.scale = S;
+  rig.model = model; rig.attached = true; rig.scale = S; rig.baseScale = S;
   rig.modelMesh = pickMainMesh(model);
 
   const mats = collectMaterials(model, 1.1);
   makeFlash(rig, mats);
+  rig.sheenList = applyWarmSheen(mats, { power: 2.9, color: 0xff9a50 });
+  buildFloorSamples(rig, model);
 
-  // greatsword blade line measured from the mesh (pommel/hilt top → planted tip)
-  const anchor = makeSwordAnchor(rig.holder, [-0.001, 0.474, 0.342], [0.006, -0.953, 0.485]);
-  rig.sword = anchor.g; rig.swordLine = { hilt: [-0.001, 0.474, 0.342], tip: [0.006, -0.953, 0.485], length: anchor.length };
+  // greatsword blade line measured from the mesh (pommel/hilt top → planted tip) — v4.2: lifted by `footY`
+  const hilt = [-0.001, 0.474 + footY, 0.342], tip = [0.006, -0.953 + footY, 0.485];
+  const anchor = makeSwordAnchor(rig.holder, hilt, tip);
+  rig.sword = anchor.g; rig.swordLine = { hilt, tip, modelHilt: [-0.001, 0.474, 0.342], modelTip: [0.006, -0.953, 0.485], footY, length: anchor.length };
   rig.sword.add(rig.swordGlow);
 
   // eye halos in rig space, derived from the model's visor height (0.80 model units above origin)

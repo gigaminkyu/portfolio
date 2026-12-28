@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
-"""The Pillar Warden v4.1 — Playwright verification + evidence capture (PC-only, CC0 GLB remake + affordance pass).
+"""The Pillar Warden v4.2 — Playwright verification + evidence capture (PC-only, CC0 GLB remake + affordance + graphic/feel pass).
 
   python3 tools/verify.py           # local static server on /workspace/work/souls-arena
   python3 tools/verify.py --docs    # local static server on .work/portfolio/docs (pre-push check)
   python3 tools/verify.py --live    # https://gigaminkyu.github.io/portfolio/souls-arena/
 
-v4.1 changes vs v4.0 (77 checks kept, +16 affordance checks):
-  * OATH PILLARS: a thin gold seam shell (kintsugi seams + rune joints) and a thin oath rune ring around the plinth
-    stay on every intact column (restrained amber); the seam flares hot, the ring brightens and falling dust picks up
-    once the stone cracks (hp 1); the ring goes dark when the pillar shatters.
-  * BRAZIERS: an amber bowl/ground highlight + faint teeter sway when the player (≤4.2 m) or the Warden (≤5.0 m)
-    closes in; toppling pours embers along the fall vector toward the Warden.
-  * PARRY GLINT: a sharp cross glint + cold/gold sparks on the Warden's blade and chest rune, PARRY_GLINT_LEAD (0.16 s)
-    before a *parryable* strike lands only (never on charge/whirl); pressing on the glint parries the blow.
-  * PARry overexposure calmed: the wide soft clash halo is replaced by a crisp cross star + tighter sparks, and the
-    body flash is toned down so the knight's silhouette stays sharp in the parry frame.
+v4.2 changes vs v4.1 (95 checks kept, +26 graphic / hit-feel checks):
+  * SQUASH & STRETCH — muted elastic scale pulse (volume preserving) on the Warden and the knight at heavy hits,
+    parries, the knight being hurt and the riposte (≤ 9.5 % / 7.5 %, 140 ms decay, frozen during hit-stop).
+  * HIT REACTION — the Warden recoils backwards on heavy blows, and drops into a low knee-buckle (silhouette
+    compression + bow + torso tilt + sword-down dust) on stagger / stun / riposte / phase shift, clamped to the floor.
+  * PLANAR REFLECTION — polished centre slab + puddle patches mirror the scene (small HalfFloat target, oblique clip
+    plane, every 3rd frame); the centre closes when the basin collapses, puddles stay.
+  * WARM SHEEN (subsurface feel) — Fresnel / back-lit warm rim patched onto both GLB knights + a translucent
+    fresnel heat shell on an erupting fire chimney.
+  * MOTION BLUR — velocity-gated 8-tap radial post pass, only for heavy swings / dashes / dodges / perfect dodge /
+    camera punch; clamped to 3.4 % of the screen and fully bypassed at rest.
+  * CLOTH CLIPPING — Verlet cape collides with torso + leg capsules, stays behind the back plane and above the
+    real floor (basin aware); both rigs get a floor-clearance clamp so the static GLB (robe hem, cape, sword tip)
+    never sinks into the flagstones; the sword anchor is lifted by `footY` so ribbon / blade glow sit on the blade.
 
-Screenshots -> /workspace/reports/evidence-2026-12-28/souls-v40-0{1..6}-*.png + souls-v41-0{1..2}-*.png   (1280x720)
-Report      -> /workspace/reports/evidence-2026-12-28/souls-arena-v41-verify-{kind}.json
-Audio       -> /workspace/reports/evidence-2026-12-28/souls-arena-v41-audio.json
+Screenshots -> /workspace/reports/evidence-2026-12-28/souls-v40-0{1..6}-*.png + souls-v41-0{1..2}-*.png + souls-v42-0{1..5}-*.png (1280x720)
+Report      -> /workspace/reports/evidence-2026-12-28/souls-arena-v42-verify-{kind}.json
+Audio       -> /workspace/reports/evidence-2026-12-28/souls-arena-v42-audio.json
 Exit code 0 only when every check passes.
 """
 import functools, http.server, json, os, pathlib, re, socketserver, sys, threading, time, urllib.request
@@ -112,9 +116,9 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     report = {
-        'mode': MODE, 'url': URL, 'version': 'v4.1', 'started_at': time.strftime('%Y-%m-%d %H:%M:%S KST'),
+        'mode': MODE, 'url': URL, 'version': 'v4.2', 'started_at': time.strftime('%Y-%m-%d %H:%M:%S KST'),
         'screenshots': {}, 'checks': {}, 'failures': [], 'states': {}, 'http': None, 'hangul': {}, 'copy': {}, 'audio': {},
-        'models': {}, 'feel': {}, 'affordance': {},
+        'models': {}, 'feel': {}, 'affordance': {}, 'v42': {},
     }
 
     def check(name, ok, detail=None):
@@ -136,6 +140,12 @@ def main():
 
     def st(page):
         return page.evaluate('window.__SOULS_DEBUG__.getState()')
+
+    def v42(page):
+        return page.evaluate('window.__SOULS_DEBUG__.v42()')
+
+    def mb(page):
+        return page.evaluate('window.__SOULS_DEBUG__.motionBlur()')
 
     def ensure_ctx(page, tag=''):
         try:
@@ -163,6 +173,19 @@ def main():
         if clear_text:
             page.evaluate("""() => { for (const id of ['subtitle', 'inscription']) { const el = document.getElementById(id); if (el) { el.classList.remove('show'); el.textContent = ''; el.style.opacity = '0'; } } }""")
         ensure_ctx(page, fname)
+        for _w in range(3):                      # v4.2: a lost software-GL context can return a black frame — wait it out first
+            try:
+                lost = page.evaluate("() => window.__SOULS_DEBUG__.renderer.getContext().isContextLost()")
+            except Exception:
+                lost = False
+            if not lost:
+                break
+            page.wait_for_timeout(700)
+            ensure_ctx(page, fname)
+        try:
+            page.evaluate("() => window.__SOULS_DEBUG__.renderOnce()")   # v4.2: fresh planar reflection + blur pass for every shot
+        except Exception:
+            pass
         page.wait_for_timeout(settle_ms)
         path = OUT / fname
         for attempt in range(4):
@@ -172,10 +195,13 @@ def main():
                 ensure_ctx(page, fname)
                 page.wait_for_timeout(400)
                 continue
-            if not path.exists() or path.stat().st_size > 40000:
+            if not path.exists() or path.stat().st_size > 62000:
                 break
-            page.evaluate("() => window.__SOULS_DEBUG__.renderOnce()")
-            page.wait_for_timeout(max(settle_ms, 300))
+            try:
+                page.evaluate("() => { window.__SOULS_DEBUG__.step(0); window.__SOULS_DEBUG__.renderOnce(); }")
+            except Exception:
+                pass
+            page.wait_for_timeout(max(settle_ms, 350))
         if path.exists():
             report['screenshots'][fname] = {'path': str(path), 'bytes': path.stat().st_size}
         return path.exists() and path.stat().st_size > 40000
@@ -524,6 +550,9 @@ def main():
         check('v4_riposte_150ms', F['riposte']['state'] == 'riposte' and F['riposte']['count'] == 1 and F['riposte']['hit'] == 1 and abs(F['riposte']['hitstop'] - 0.15) < 0.001 and F['riposte']['camZoom'] > 0.5, F['riposte'])
         check('v4_dir_shake_decay', F['camFx']['dirShake'] is not None and (abs(F['camFx']['dirShake']['x']) + abs(F['camFx']['dirShake']['z'])) > 0.99 and abs(F['camFx']['dirShake']['amount'] - 0.55) < 0.2 and F['camFx']['decayedTo'] < 0.05 and F['camFx']['camPunch'] > 0.2, F['camFx'])
 
+        # v4.2: swap in a clean software-GL tab between the heavy sections (keeps SwiftShader from dying under accumulated state)
+        recycle_page()
+
         # ==================================================================== PRESERVED v3.1 SYSTEMS
         # SIX OATHS
         oaths = page.evaluate("() => window.__SOULS_DEBUG__.game.arena.pillars.map(p => ({ oath: p.oath, intact: p.intact }))")
@@ -766,8 +795,297 @@ def main():
               dl_['teleGlint'] is False and dl_['holdGlint'] is True and dl_['holdFireState'] == 'slam_hold'
               and dl_['parriedSlam'] is True and dl_['parryCount'] == 1, dl_)
 
+        # v4.2: fresh tab before the graphic/feel block as well
+        recycle_page()
+
+        # ==================================================================== v4.2 GRAPHIC / HIT-FEEL PASS
+        # squash & stretch · boss recoil / kneel · planar reflection + sheen + chimney aura · motion blur · cloth / floor clamp
+        report['v42']['reflection0'] = page.evaluate('window.__SOULS_DEBUG__.reflection()')
+        V42 = page.evaluate("""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, out = {};
+          const resetA = (px=0, pz=-2.0, bx=0, bz=-4.2, lock=true) => {
+            g.reset(); d.hideBanner(); g.pause(); g.boss.cooldown = 999; g.boss.lastAttack = '';
+            g.player.pos.set(px,0,pz); g.player.yaw = Math.PI; g.boss.pos.set(bx,0,bz); g.boss.yaw = 0; g.lockOn = lock;
+            g.player.stamina = 100; g.player.ember = 100; g.player.hp = g.player.maxHp;
+            g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.hp = g.boss.maxHp; g.boss.phase = 1; g.boss.posture = 0; g.input.x = 0; g.input.y = 0;
+            g.step(1/60); g.step(1/60);
+          };
+          // ---- 1. idle baseline
+          resetA(0, -2.0, 0, -4.2, true); g.step(1/60);
+          const v0 = d.v42(); const mb0 = d.motionBlur();
+          out.idle = { bossY: v0.squash.boss.y, playerY: v0.squash.player.y, blurK: v0.blur.k, mb: mb0,
+            bodyX: v0.reaction.bodyX, modelPivotX: v0.reaction.modelPivotX, sheenBossK: v0.sheen.boss.k,
+            bossMinY: v0.cloth.floorClamp.bossMinY, playerMinY: v0.cloth.floorClamp.playerMinY };
+          // ---- 2. heavy hit: squash both actors + reel + blur, frozen in hit-stop, then decay
+          resetA(0, -2.0, 0, -4.2, true);
+          d.attackHeavy();
+          let guard = 0; while (g.counters.hitCount === 0 && guard++ < 40) g.step(1/60);
+          const v1 = d.v42(); const mb1 = d.motionBlur(); const hs1 = g.hitstop;
+          g.step(1/60);
+          const v1b = d.v42(); const hs1b = g.hitstop;
+          out.heavy = { squashBoss: v1.squash.boss, squashPlayer: v1.squash.player, volBoss: v1.squash.volumeErrBoss, volPlayer: v1.squash.volumeErrPlayer,
+            maxAmpBoss: v1.squash.maxAmpBoss, maxAmpPlayer: v1.squash.maxAmpPlayer, total: v1.squash.total,
+            holdT: v1b.squash.boss.t, holdY: v1b.squash.boss.y, hitstop: +hs1.toFixed(3), hitstopAfter: +hs1b.toFixed(3),
+            reel: v1.reaction.reel, reelShape: v1.reaction.reelShape, bodyX: v1.reaction.bodyX, modelPivotX: v1.reaction.modelPivotX, reelCount: v1.reaction.reelCount,
+            blur: v1.blur, mb: mb1 };
+          guard = 0; while (g.hitstop > 0 && guard++ < 30) g.step(1/60);
+          g.step(1/60); g.step(1/60); g.step(1/60);
+          const v1c = d.v42();
+          out.heavyReel = { reelShape: v1c.reaction.reelShape, bodyX: v1c.reaction.bodyX, modelPivotX: v1c.reaction.modelPivotX, reelT: v1c.reaction.reelT };
+          for (let i = 0; i < 36; i++) g.step(1/60);
+          const v2 = d.v42();
+          out.heavyAfter = { bossY: v2.squash.boss.y, playerY: v2.squash.player.y, blurK: v2.blur.k, mb: d.motionBlur(), bodyX: v2.reaction.bodyX };
+          // ---- 3. light hit: small squash + small reel
+          resetA(0, -2.0, 0, -4.2, true);
+          d.attackLight();
+          guard = 0; while (g.counters.hitCount === 0 && guard++ < 30) g.step(1/60);
+          const v3 = d.v42();
+          out.light = { bossK: v3.squash.boss.k, bossY: v3.squash.boss.y, reel: v3.reaction.reel, reelShape: v3.reaction.reelShape, blurK: v3.blur.k };
+          // ---- 4. parry → boss compress + player stretch; then the knight is hurt → knight compress
+          resetA(0, -2.0, 0, -4.6, true);
+          d.pressParry(); g.step(1/60); g.step(1/60);
+          g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          g.step(1/60);
+          const v4 = d.v42(); const mb4 = d.motionBlur();
+          out.parry = { bossK: v4.squash.boss.k, bossY: v4.squash.boss.y, playerK: v4.squash.player.k, playerY: v4.squash.player.y, playerXZ: v4.squash.player.xz,
+            volBoss: v4.squash.volumeErrBoss, volPlayer: v4.squash.volumeErrPlayer, reel: v4.reaction.reel, blurK: v4.blur.k, mb: mb4 };
+          resetA(0, -2.0, 0, -4.6, true);
+          g.player.state = 'idle'; g.player.iframe = false;
+          g.bossAttackPlayer(20, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+          g.step(1/60);
+          const v5 = d.v42();
+          out.hurt = { playerK: v5.squash.player.k, playerY: v5.squash.player.y, playerXZ: v5.squash.player.xz, bossK: v5.squash.boss.k, volPlayer: v5.squash.volumeErrPlayer, blurK: v5.blur.k };
+          // ---- 5. stagger kneel (posture break) + stunned state
+          resetA(0, -2.0, 0, -4.2, true);
+          g.boss.posture = 90; g.addBossPosture(20);
+          for (let i = 0; i < 50; i++) g.step(1/60);
+          const v6 = d.v42();
+          out.stagger = { state: v6.reaction.state, kneelK: v6.reaction.kneelK, bodyX: v6.reaction.bodyX, bodyY: v6.reaction.bodyY, bodyZ: v6.reaction.bodyZ,
+            headX: v6.reaction.headX, spineX: v6.reaction.spineX, modelPivotZ: v6.reaction.modelPivotZ,
+            kneelComp: v6.squash.boss.kneelComp, totalY: v6.squash.boss.totalY, scaleY: v6.squash.boss.scaleY, baseScale: v6.squash.boss.baseScale,
+            floorPenRaw: v6.reaction.kneelPenRaw, floorRaised: v6.reaction.kneelRaised, bossMinY: v6.cloth.floorClamp.bossMinY,
+            kneelCount: v6.reaction.kneelCount, squashPeak: v6.squash.boss.peak, squashMaxAmp: v6.squash.maxAmpBoss,
+            sheenK: v6.sheen.boss.k, volBoss: v6.squash.volumeErrBoss };
+          g.boss.state = 'stunned'; g.boss.stateT = 0; g.boss.stateDur = 2.2;
+          for (let i = 0; i < 24; i++) g.step(1/60);
+          const v6b = d.v42();
+          out.stunned = { state: v6b.reaction.state, kneelK: v6b.reaction.kneelK, kneelComp: v6b.squash.boss.kneelComp, totalY: v6b.squash.boss.totalY,
+            bodyZ: v6b.reaction.bodyZ, headX: v6b.reaction.headX, bodyX: v6b.reaction.bodyX, bossMinY: v6b.cloth.floorClamp.bossMinY };
+          // ---- 6. riposte → buckle kneel + reel, then recovers to full height
+          resetA(0, -2.0, 0, -4.2, true);
+          g.boss.state = 'stagger'; g.boss.stateDur = 2.6; g.boss.stateT = 0;
+          d.attackLight();
+          const ripState = g.player.state; const hc0 = g.counters.hitCount;
+          guard = 0; while (g.counters.hitCount === hc0 && guard++ < 90) g.step(1/60);
+          guard = 0; while (g.hitstop > 0 && guard++ < 30) g.step(1/60);
+          for (let i = 0; i < 6; i++) g.step(1/60);
+          const v7 = d.v42(); const mb7 = d.motionBlur();
+          out.riposte = { ripState, state: v7.reaction.state, stateT: v7.reaction.stateT, kneelK: v7.reaction.kneelK, kneelT: v7.reaction.kneelT, kneelDur: v7.reaction.kneelDur,
+            kneelComp: v7.squash.boss.kneelComp, totalY: v7.squash.boss.totalY, reelShape: v7.reaction.reelShape, bodyZ: v7.reaction.bodyZ, bodyX: v7.reaction.bodyX,
+            bossMinY: v7.cloth.floorClamp.bossMinY, blurK: v7.blur.k, mb: mb7, squashPeak: v7.squash.boss.peak, kneelCount: v7.reaction.kneelCount };
+          for (let i = 0; i < 70; i++) g.step(1/60);
+          const v7b = d.v42();
+          out.riposteAfter = { state: v7b.reaction.state, kneelK: v7b.reaction.kneelK, totalY: v7b.squash.boss.totalY };
+          // ---- 7. phase shift: kneel peak, then basin collapse closes the reflection centre (puddle ring stays)
+          resetA(0, 4.0, 0, -1.0, true);
+          g.boss.hp = 520; d.triggerPhaseShift();
+          let kneelPeak = 0, phaseComp = 0, minY = 9, sheenPeak = 0, phaseStateSeen = '';
+          for (let i = 0; i < 70; i++) { g.step(1/60); const q = d.v42();
+            if (q.reaction.state === 'phase_shift') { phaseStateSeen = 'phase_shift'; kneelPeak = Math.max(kneelPeak, q.reaction.kneelK); phaseComp = Math.max(phaseComp, q.squash.boss.kneelComp); minY = Math.min(minY, q.cloth.floorClamp.bossMinY); sheenPeak = Math.max(sheenPeak, q.sheen.boss.k); } }
+          out.phase = { phaseStateSeen, kneelPeak: +kneelPeak.toFixed(3), phaseComp: +phaseComp.toFixed(3), minY: +minY.toFixed(3), sheenPeak: +sheenPeak.toFixed(3) };
+          for (let i = 0; i < 70; i++) g.step(1/60);
+          const refl1 = d.reflection();
+          out.collapse = { basin: g.getState().basinActive, centerK: refl1.centerK, uCenterK: refl1.uCenterK, meshVisible: refl1.meshVisible, enabled: refl1.enabled, strength: refl1.strength, lastError: refl1.lastError };
+          g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; for (let i = 0; i < 30; i++) g.step(1/60);
+          const refl2 = d.reflection();
+          out.afterReset = { centerK: refl2.centerK, uCenterK: refl2.uCenterK };
+          // ---- 8. translucent chimney aura
+          g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          d.triggerOathBroken(1); d.triggerOathBroken(4);
+          d.triggerPhaseShift(); g.step(1/60); for (let i = 0; i < 150; i++) g.step(1/60);
+          const a = g.arena; const basin2 = g.getState().basinActive;
+          a.forceChimneyErupt(0); a.forceChimneyErupt(1);
+          let auraPeak = 0, auraVis = 0, auraActive = 0, lastEruptK = 0;
+          for (let i = 0; i < 115; i++) { g.step(1/60); const info = a.chimneyAuraInfo(); auraPeak = Math.max(auraPeak, info.maxK); auraVis = Math.max(auraVis, info.visible); if (info.visible > 0) auraActive++; if (info.lastErupt) lastEruptK = Math.max(lastEruptK, info.lastErupt.k); }
+          const info1 = a.chimneyAuraInfo();
+          out.aura = { basin: basin2, total: info1.total, peakK: +auraPeak.toFixed(3), vis: auraVis, activeFrames: auraActive, lastEruptK: +lastEruptK.toFixed(3), shell: info1.shell };
+          g.reset(); d.pause(); g.bannerCd = 99;
+          out.auraAfterReset = a.chimneyAuraInfo();
+          // ---- 9. warm sheen uniforms (compiled into the GLB StandardMaterial via onBeforeCompile)
+          resetA(0.5, -1.4, -0.4, -3.6, true);
+          for (let i = 0; i < 20; i++) g.step(1/60);
+          const v9 = d.v42();
+          const su = g.bossRig.materials[0] && g.bossRig.materials[0].userData.sheenUniforms;
+          const pu = g.playerRig.materials[0] && g.playerRig.materials[0].userData.sheenUniforms;
+          out.sheen = { player: v9.sheen.player, boss: v9.sheen.boss,
+            bossUniformK: su ? +su.uSheenK.value.toFixed(3) : null, playerUniformK: pu ? +pu.uSheenK.value.toFixed(3) : null,
+            bossPowerU: su ? su.uSheenPower.value : null, playerPowerU: pu ? pu.uSheenPower.value : null,
+            bossCompiled: !!(g.bossRig.materials[0].userData.sheenCompiled), playerCompiled: !!(g.playerRig.materials[0].userData.sheenCompiled),
+            bossLight: su ? su.uSheenLight.value.toArray().map(x => +x.toFixed(2)) : null, playerLight: pu ? pu.uSheenLight.value.toArray().map(x => +x.toFixed(2)) : null };
+          // ---- 10. cloth colliders: roll (floor + capsule + back-plane clamps fire, post-clamp audit clean)
+          g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.pos.set(0, 0, -8); g.boss.state = 'idle';
+          g.player.pos.set(0, 0, 2.0); g.player.yaw = Math.PI; g.lockOn = false; g.player.stamina = 100;
+          g.input.x = 1; g.input.y = 0; d.dodge();
+          let rollSeen = '', rRollRaised = 0, rRollPen = 0;
+          for (let i = 0; i < 26; i++) { g.step(1/60); if (g.player.state === 'roll') rollSeen = 'roll';
+            const fc = d.v42().cloth.floorClamp; rRollRaised = Math.max(rRollRaised, fc.playerRaised); rRollPen = Math.max(rRollPen, fc.playerPenRaw); }
+          g.input.x = 0; g.input.y = 0;
+          const v10 = d.v42();
+          out.roll = { rollSeen, peakRaised: +rRollRaised.toFixed(3), peakPenRaw: +rRollPen.toFixed(3), totals: v10.cloth.cape.totals, stats: v10.cloth.cape.stats, fc: v10.cloth.floorClamp, volPlayer: v10.squash.volumeErrPlayer };
+          // ---- 11. basin: cape floor + rig clamp follow the real floor (-1.2) while rolling in the pit
+          g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          d.triggerOathBroken(0); d.triggerOathBroken(2); g.boss.hp = 520; d.triggerPhaseShift();
+          for (let i = 0; i < 150; i++) g.step(1/60);
+          const basin3 = g.getState().basinActive;
+          g.boss.pos.set(-9, 0, -9); g.boss.state = 'stagger'; g.boss.stateDur = 99; g.boss.stateT = 0;
+          g.player.pos.set(0.0, 0, 0.3); g.player.yaw = Math.PI; g.lockOn = false; g.player.stamina = 100; g.player.hp = g.player.maxHp; g.player.state = 'idle'; g.player.stateT = 0;
+          for (let i = 0; i < 12; i++) g.step(1/60);
+          g.input.x = 1; g.input.y = 0; d.dodge();
+          let bMinGap = 9;
+          for (let i = 0; i < 22; i++) { g.step(1/60); const q = d.v42(); bMinGap = Math.min(bMinGap, q.cloth.cape.stats.minFloorGap); }
+          g.input.x = 0; g.input.y = 0;
+          const v11 = d.v42(); const fy = g.getState().floorY;
+          out.basin = { basin: basin3, floorY: fy, totals: v11.cloth.cape.totals, stats: v11.cloth.cape.stats, minGapOverRoll: +bMinGap.toFixed(3), fc: v11.cloth.floorClamp, capeTip: v11.cloth.cape.tip, playerPos: g.getState().playerPos, blurPeak: v11.blur.peak };
+          // ---- 12. motion blur: rest off · quickstep · perfect dodge · decay
+          g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          for (let i = 0; i < 40; i++) g.step(1/60);
+          out.blurIdle = { k: d.v42().blur.k, mb: d.motionBlur(), post: d.post() };
+          g.player.pos.set(0, 0, 2.0); g.boss.pos.set(0, 0, -1.5); g.lockOn = true; g.player.stamina = 100; g.player.hp = g.player.maxHp;
+          d.quickstep(1, 0.0);
+          let qPeak = 0, qStrength = 0, qEnabled = false, qTag = '';
+          for (let i = 0; i < 10; i++) { g.step(1/60); const q = d.v42(); const m = d.motionBlur(); if (q.blur.k > qPeak) qPeak = q.blur.k; if (m.strength > qStrength) qStrength = m.strength; if (m.enabled) qEnabled = true; if (q.blur.tag) qTag = q.blur.tag; }
+          out.blurQuick = { peak: +qPeak.toFixed(3), strength: +qStrength.toFixed(4), enabled: qEnabled, tag: qTag };
+          for (let i = 0; i < 45; i++) g.step(1/60);
+          out.blurAfter = { k: d.v42().blur.k, mb: d.motionBlur() };
+          g.player.state = 'quickstep'; g.player.stateT = 0; g.player.dur = 0.34; g.player.iframe = true; g.player.perfectDodgeDone = false; g.player.counterWindow = 0;
+          const pdRes = g.bossAttackPlayer(24, { x: -1, z: 0 }, 0.3, { parryable: true, source: 'sweep' });
+          let pPeak = 0, pStrength = 0, pHold = 0;
+          for (let i = 0; i < 16; i++) { g.step(1/60); const q = d.v42(); const m = d.motionBlur(); pPeak = Math.max(pPeak, q.blur.k); pStrength = Math.max(pStrength, m.strength); pHold = Math.max(pHold, q.blur.hold); }
+          out.blurPerfect = { pdRes, peak: +pPeak.toFixed(3), strength: +pStrength.toFixed(4), hold: +pHold.toFixed(3) };
+          for (let i = 0; i < 50; i++) g.step(1/60);
+          out.blurEnd = { k: d.v42().blur.k, mb: d.motionBlur() };
+          // ---- 13. sword anchor (footY fix) + WebGL error state
+          g.reset(); d.pause(); g.bannerCd = 99; g.step(1/60);
+          const v12 = d.v42();
+          out.anchor = { player: v12.swordAnchor.player, boss: v12.swordAnchor.boss };
+          out.glError = d.renderer.getContext().getError();
+          return out;
+        }""")
+        report['v42']['tests'] = V42
+        r0_ = report['v42']['reflection0']
+        check('v42_planar_reflection_active',
+              r0_.get('present') is True and r0_.get('enabled') is True and r0_.get('meshVisible') is True
+              and 0.20 <= r0_.get('strength', 0) <= 0.45 and r0_.get('targetSize', [999, 999])[0] <= 512 and r0_.get('targetSize', [0, 0])[1] <= 288
+              and r0_.get('renderCount', 0) >= 1 and r0_.get('lastError') == '' and r0_.get('frameSkip', 0) >= 2
+              and 0.001 < r0_.get('meshY', 0) < 0.05 and r0_.get('radius', 0) >= 10, r0_)
+        idle_, hvy, hral = V42['idle'], V42['heavy'], V42['heavyReel']
+        sb_, sp_ = hvy['squashBoss'], hvy['squashPlayer']
+        check('v42_squash_heavy_boss_compress_player_stretch',
+              sb_['k'] >= 0.05 and sb_['y'] >= 1.04 and sb_['xz'] <= 0.99 and abs(hvy['volBoss']) <= 0.01
+              and abs(sb_['scaleY'] - sb_['baseScale'] * sb_['y']) <= 0.005
+              and sp_['k'] <= -0.02 and sp_['y'] <= 0.98 and sp_['xz'] >= 1.01 and abs(hvy['volPlayer']) <= 0.01
+              and abs(sp_['scaleY'] - sp_['baseScale'] * sp_['y']) <= 0.005
+              and sb_['peak'] <= hvy['maxAmpBoss'] + 1e-6 and sp_['peak'] <= hvy['maxAmpPlayer'] + 1e-6
+              and 0.10 <= sb_['dur'] <= 0.15 and 0.10 <= sp_['dur'] <= 0.15, {'boss': sb_, 'player': sp_})
+        check('v42_squash_frozen_in_hitstop_and_decays',
+              hvy['hitstop'] >= 0.05 and hvy['hitstopAfter'] > 0 and abs(hvy['holdT']) < 0.001 and abs(hvy['holdY'] - sb_['y']) < 0.002
+              and abs(V42['heavyAfter']['bossY'] - 1) < 0.005 and abs(V42['heavyAfter']['playerY'] - 1) < 0.005,
+              {'holdT': hvy['holdT'], 'holdY': hvy['holdY'], 'after': V42['heavyAfter']['bossY']})
+        check('v42_reel_heavy_back_pitch_light_smaller',
+              hvy['reelCount'] >= 1 and hvy['reelShape'] >= 0.5 and hvy['bodyX'] <= idle_['bodyX'] - 0.04 and hvy['modelPivotX'] <= idle_['modelPivotX'] - 0.05
+              and hral['reelShape'] >= 0.2 and hral['bodyX'] <= idle_['bodyX'] - 0.02 and hral['modelPivotX'] <= idle_['modelPivotX'] - 0.02
+              and V42['light']['reel'] <= 0.4 and V42['light']['reel'] < hvy['reel'] and V42['light']['bossK'] < sb_['k'],
+              {'idle': idle_, 'heavy': {'k': hvy['reel'], 's': hvy['reelShape'], 'bx': hvy['bodyX'], 'mp': hvy['modelPivotX']}, 'after': hral, 'light': V42['light']})
+        par = V42['parry']; hrt = V42['hurt']
+        check('v42_squash_parry_and_player_hurt',
+              par['bossK'] >= 0.04 and par['bossY'] >= 1.03 and par['playerK'] <= -0.02 and par['playerY'] <= 0.985 and par['playerXZ'] >= 1.01
+              and abs(par['volBoss']) <= 0.01 and abs(par['volPlayer']) <= 0.01 and par['reel'] >= 0.3
+              and hrt['playerK'] >= 0.04 and hrt['playerY'] >= 1.03 and hrt['playerXZ'] <= 0.99 and hrt['bossK'] <= -0.01 and abs(hrt['volPlayer']) <= 0.01,
+              {'parry': par, 'hurt': hrt})
+        stg, stn, phs = V42['stagger'], V42['stunned'], V42['phase']
+        check('v42_kneel_stagger_stun_low_compressed_tilted',
+              stg['state'] == 'stagger' and stg['kneelK'] >= 0.95 and stg['kneelComp'] >= 0.18 and stg['totalY'] <= 0.82
+              and 0.05 <= stg['bodyX'] <= 0.24 and abs(stg['bodyZ']) >= 0.025 and stg['headX'] >= 0.3 and stg['spineX'] >= 0.08
+              and stg['kneelCount'] >= 1 and abs(stg['scaleY'] - stg['baseScale'] * stg['totalY']) <= 0.01
+              and stn['state'] == 'stunned' and stn['kneelK'] >= 0.95 and stn['kneelComp'] >= 0.15 and stn['totalY'] <= 0.86 and abs(stn['bodyZ']) >= 0.02,
+              {'stagger': stg, 'stunned': stn})
+        check('v42_kneel_floor_clamped_no_penetration',
+              stg['floorPenRaw'] >= 0.1 and stg['floorRaised'] >= 0.1 and 0.002 <= stg['bossMinY'] <= 0.03
+              and 0.002 <= stn['bossMinY'] <= 0.03 and 0.002 <= idle_['bossMinY'] <= 0.05 and -0.002 <= idle_['playerMinY'] <= 0.05
+              and phs['phaseStateSeen'] == 'phase_shift' and phs['kneelPeak'] >= 0.7 and phs['phaseComp'] >= 0.12 and 0.002 <= phs['minY'] <= 0.03,
+              {'stagger': {'penRaw': stg['floorPenRaw'], 'raised': stg['floorRaised'], 'minY': stg['bossMinY']}, 'phase': phs, 'idle': idle_})
+        rip, ripa = V42['riposte'], V42['riposteAfter']
+        check('v42_riposte_buckle_kneel_then_rise',
+              rip['ripState'] == 'riposte' and rip['state'] == 'recover' and rip['kneelK'] >= 0.2 and rip['kneelDur'] >= 0.5 and rip['kneelT'] < rip['kneelDur']
+              and rip['kneelComp'] >= 0.03 and rip['totalY'] <= 0.95 and rip['reelShape'] >= 0.05 and rip['bodyZ'] >= 0.03 and 0.002 <= rip['bossMinY'] <= 0.03
+              and rip['kneelCount'] >= 1 and ripa['kneelK'] <= 0.02 and abs(ripa['totalY'] - 1) <= 0.01,
+              {'riposte': rip, 'after': ripa})
+        col = V42['collapse']; ar = V42['afterReset']
+        check('v42_reflection_centre_closes_on_collapse',
+              col['basin'] is True and col['centerK'] <= 0.05 and col['uCenterK'] <= 0.05 and col['meshVisible'] is True and col['enabled'] is True and col['lastError'] == ''
+              and ar['centerK'] >= 0.95 and ar['uCenterK'] >= 0.95, {'collapse': col, 'reset': ar})
+        au = V42['aura']
+        check('v42_chimney_translucent_aura_erupt',
+              au['basin'] is True and au['total'] >= 2 and au['vis'] >= 1 and au['peakK'] >= 0.3 and au['activeFrames'] >= 5 and au['lastEruptK'] >= 0.2
+              and au['shell'] == 'fresnel-additive' and V42['auraAfterReset']['visible'] == 0 and V42['auraAfterReset']['total'] == 0, {'aura': au, 'after': V42['auraAfterReset']})
+        sh = V42['sheen']
+        check('v42_warm_sheen_shader_compiled',
+              sh['bossCompiled'] is True and sh['playerCompiled'] is True and sh['boss']['compiled'] is True and sh['player']['compiled'] is True
+              and sh['boss']['shaderMats'] >= 1 and sh['player']['shaderMats'] >= 1
+              and sh['bossUniformK'] is not None and sh['playerUniformK'] is not None
+              and 0.08 <= sh['bossUniformK'] <= 0.42 and 0.08 <= sh['playerUniformK'] <= 0.42
+              and 2.0 <= (sh['bossPowerU'] or 0) <= 3.5 and 2.0 <= (sh['playerPowerU'] or 0) <= 3.5
+              and sh['bossLight'] is not None and all(abs(v) < 30 for v in sh['bossLight']), sh)
+        check('v42_warm_sheen_rises_on_kneel_and_phase2',
+              stg['sheenK'] >= 0.2 and stg['sheenK'] <= 0.42 and phs['sheenPeak'] >= 0.2 and phs['sheenPeak'] <= 0.42
+              and stg['sheenK'] >= idle_['sheenBossK'] - 0.02, {'idle': idle_['sheenBossK'], 'stagger': stg['sheenK'], 'phase': phs['sheenPeak']})
+        rl = V42['roll']
+        check('v42_cape_colliders_roll_clamps_and_clean',
+              rl['rollSeen'] == 'roll' and rl['totals']['floor'] >= 1 and rl['totals']['capsule'] >= 10 and rl['totals']['angle'] >= 1
+              and rl['totals']['maxCapsulePenRaw'] >= 0.05 and rl['totals']['maxFloorPenRaw'] >= 0.005
+              and rl['stats']['minCapsuleGap'] >= -0.01 and rl['stats']['minFloorGap'] >= 0.055 and rl['stats']['maxLocalZAfter'] <= -0.02
+              and (rl['stats']['rearZMaxAfter'] >= 1 or rl['stats']['rearZMaxAfter'] <= -0.035), {'totals': rl['totals'], 'stats': rl['stats']})
+        check('v42_player_roll_floor_clearance',
+              rl['peakPenRaw'] >= 0.05 and rl['peakRaised'] >= 0.05 and 0.002 <= rl['fc']['playerMinY'] <= 0.03,
+              {'peakPenRaw': rl['peakPenRaw'], 'peakRaised': rl['peakRaised'], 'fc': rl['fc']})
+        bs = V42['basin']
+        check('v42_cape_and_clamp_follow_basin_floor',
+              bs['basin'] is True and bs['floorY'] <= -1.0 and bs['totals']['floor'] >= 1 and 0.055 <= bs['minGapOverRoll'] <= 0.10   # clamped at floorY + 0.06 (the pit floor), not at world 0.06
+              and bs['stats']['minFloorGap'] >= 0.055 and bs['stats']['minCapsuleGap'] >= -0.01 and bs['stats']['maxLocalZAfter'] <= -0.02
+              and bs['capeTip'][1] >= bs['floorY'] + 0.05 and bs['fc']['playerMinY'] >= bs['floorY'] - 0.01 and bs['fc']['playerMinY'] <= bs['floorY'] + 0.3,
+              {'floorY': bs['floorY'], 'totals': bs['totals'], 'stats': bs['stats'], 'minGapOverRoll': bs['minGapOverRoll'], 'fc': bs['fc'], 'tip': bs['capeTip'], 'playerPos': bs['playerPos']})
+        bi, bq, bper = V42['blurIdle'], V42['blurQuick'], V42['blurPerfect']
+        check('v42_motion_blur_rest_off',
+              bi['k'] <= 0.002 and bi['mb']['enabled'] is False and bi['mb']['strength'] == 0 and bi['mb']['hasPass'] is True
+              and bi['post'].get('motionBlurPass') is True and bi['post'].get('motionBlurEnabled') is False, bi)
+        check('v42_motion_blur_heavy_and_quickstep_on',
+              hvy['blur']['k'] >= 0.35 and hvy['mb']['enabled'] is True and 0.005 < hvy['mb']['strength'] <= hvy['mb']['maxStrength'] and hvy['blur']['tag'] == 'heavy'
+              and bq['peak'] >= 0.35 and bq['enabled'] is True and bq['tag'] == 'quickstep' and 0.008 < bq['strength'] <= hvy['mb']['maxStrength'],
+              {'heavy': hvy['mb'], 'quick': bq})
+        check('v42_motion_blur_perfect_dodge_full_hold_clamped',
+              bper['pdRes'] == 'dodged' and bper['peak'] >= 0.8 and bper['peak'] <= 1.0 and bper['hold'] >= 0.05
+              and 0.02 < bper['strength'] <= hvy['mb']['maxStrength'], bper)
+        check('v42_motion_blur_decays_and_bypasses_at_rest',
+              V42['heavyAfter']['blurK'] <= 0.02 and V42['heavyAfter']['mb']['enabled'] is False
+              and V42['blurAfter']['k'] <= 0.02 and V42['blurAfter']['mb']['enabled'] is False and V42['blurAfter']['mb']['strength'] == 0
+              and V42['blurEnd']['k'] <= 0.02 and V42['blurEnd']['mb']['enabled'] is False, {'heavyAfter': V42['heavyAfter']['mb'], 'quickAfter': V42['blurAfter']['mb'], 'end': V42['blurEnd']['mb']})
+        an = V42['anchor']
+        check('v42_sword_anchor_footy_fixed',
+              an['player'] is not None and an['boss'] is not None
+              and an['player']['worldErrM'] <= 0.005 and an['player']['holderLocalErrM'] <= 0.001 and 0.5 <= an['player']['anchorWorld'][1] <= 2.0
+              and an['boss']['worldErrM'] <= 0.005 and an['boss']['holderLocalErrM'] <= 0.001 and an['boss']['anchorWorld'][1] >= 2.5,
+              an)
+        check('v42_webgl_error_zero', V42['glError'] == 0, V42['glError'])
+
         # ==================================================================== AUDIO — CHOIR OF ASH (offline renders incl. v4 sfx)
-        audio_ok = page.evaluate('window.__SOULS_DEBUG__.getState().audioReady')
+        # v4.2: the pre-audio sections now do more work (graphic/feel checks + a few renders) — move to a clean tab
+        # before the OfflineAudioContext burst so the software-GL tab does not die from the accumulated state
+        recycle_page()
+        try:
+            audio_ok = page.evaluate('window.__SOULS_DEBUG__.getState().audioReady')
+        except Exception:
+            recycle_page()
+            audio_ok = page.evaluate('window.__SOULS_DEBUG__.getState().audioReady')
         check('v4_audio_ready', audio_ok is True, audio_ok)
         check('v4_audio_buses_built', page.evaluate("""() => { const a = window.__SOULS_DEBUG__.audio; const n = a.nodes; return !!(n.master && n.comp && n.shaper && n.amb && n.music && n.sfx && n.ui && n.convolver && n.musicLp && n.sfxIn); }"""))
         audio_plan = [
@@ -811,7 +1129,7 @@ def main():
         mix_keys = page.evaluate("async () => await window.__SOULS_DEBUG__.playAudioConfig()")
         report['audio']['config'] = mix_keys
         check('v4_audio_mix_table_72_84', mix_keys['mix']['p1']['bpm'] == 72 and mix_keys['mix']['p2']['bpm'] == 84 and all(k in mix_keys['mix'] for k in ['title', 'intro', 'p1', 'p2', 'last_stand', 'low_hp', 'ending_a', 'ending_b', 'defeat']), sorted(mix_keys['mix'].keys()))
-        (OUT / 'souls-arena-v41-audio.json').write_text(json.dumps({'summary': report['audio']['summary'], 'config': mix_keys, 'renders': audio_runs}, ensure_ascii=False, indent=1))
+        (OUT / 'souls-arena-v42-audio.json').write_text(json.dumps({'summary': report['audio']['summary'], 'config': mix_keys, 'renders': audio_runs}, ensure_ascii=False, indent=1))
 
         # v4.1: the offline renders allocate many OfflineAudioContexts in the software-GL tab → recycle the page so the
         # capture pass runs on a clean renderer (prevents intermittent 'Page crashed' during the evidence shots)
@@ -934,6 +1252,149 @@ def main():
         check('v41_glint_shot_state', s_glint.get('parryGlintActive') is True and s_glint.get('glintsActive', 0) >= 3
               and s_glint.get('bossState') == 'sweep_tele' and gl_aff['kind'] == 'sweep_tele', report['states']['v41_glint_shot'])
 
+        # ==================================================================== v4.2 EVIDENCE SHOTS (1280x720, HIGH)
+        # ① planar reflection + warm sheen — faceoff framing, camera lowered so the polished slab / puddles mirror the hall
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.setQuality('high'); d.setPaused(false); d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.stateT = 0;
+            g.player.pos.set(0.55, 0, 1.5); g.player.yaw = Math.PI; g.boss.pos.set(-0.35, 0, -3.0); g.boss.yaw = 0.06;
+            g.lockOn = true; g.camPitch = 0.085; g.camYaw = 0.03; g.camDistOverride = 6.0; g._camInit = false;
+            g.player.stamina = 100; d.advanceN(70); d.hideBanner(); }""")
+        shot(page, 'souls-v42-01-reflection-glow.png', settle_ms=380)
+        rc0 = page.evaluate('window.__SOULS_DEBUG__.reflection().renderCount')
+        page.evaluate('() => window.__SOULS_DEBUG__.renderOnce()')
+        rc1 = page.evaluate('window.__SOULS_DEBUG__.reflection().renderCount')
+        check('v42_reflection_render_count_advances', rc1 > rc0, {'before': rc0, 'after': rc1})
+        shot(page, '_v42-refl-on.png', settle_ms=240)
+        page.evaluate('() => window.__SOULS_DEBUG__.reflectionSetEnabled(false)')
+        page.evaluate('() => window.__SOULS_DEBUG__.renderOnce()')
+        shot(page, '_v42-refl-off.png', settle_ms=240)
+        page.evaluate('() => window.__SOULS_DEBUG__.reflectionSetEnabled(true)')
+        page.evaluate('() => window.__SOULS_DEBUG__.renderOnce()')
+        page.wait_for_timeout(150)
+        try:
+            from PIL import Image, ImageChops
+            ia = Image.open(OUT / '_v42-refl-on.png').convert('RGB').crop((160, 470, 1120, 700))
+            ib = Image.open(OUT / '_v42-refl-off.png').convert('RGB').crop((160, 470, 1120, 700))
+            diff = ImageChops.difference(ia, ib)
+            px = list(diff.getdata())
+            n = len(px)
+            mean_diff = sum(sum(p) for p in px) / (3.0 * n)
+            frac = sum(1 for p in px if max(p) > 6) / float(n)
+            refl_vis = {'meanDiff': round(mean_diff, 2), 'fracPxOver6': round(frac, 3), 'rc0': rc0, 'rc1': rc1}
+        except Exception as e:
+            refl_vis = {'error': str(e)[:140]}
+        report['v42']['reflectionVisDiff'] = refl_vis
+        check('v42_reflection_draws_pixels_on_floor', refl_vis.get('meanDiff', 0) >= 0.4 and refl_vis.get('fracPxOver6', 0) >= 0.02, refl_vis)
+        for fn in ('_v42-refl-on.png', '_v42-refl-off.png'):
+            try: (OUT / fn).unlink()
+            except Exception: pass
+
+        # ② squash & stretch + recoil — heavy blow landing on the Warden (side camera)
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp; g.boss.posture = 0;
+            g.player.pos.set(1.1, 0, 1.2); g.player.yaw = Math.atan2(-0.8, -3.9); g.boss.pos.set(-0.4, 0, -3.0);
+            g.lockOn = false; g.camYaw = 0.92; g.camPitch = 0.13; g.camDistOverride = 6.3; g._camInit = false; g.player.stamina = 100;
+            d.advanceN(50);
+            d.attackHeavy();
+            let guard = 0; while (g.counters.hitCount === 0 && guard++ < 50) g.step(1/60);
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true;
+            d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v42-02-squash-reaction.png', settle_ms=300)
+        s_sq = v42(page)
+        report['states']['v42_squash_shot'] = {'squashBoss': s_sq['squash']['boss'], 'squashPlayer': s_sq['squash']['player'], 'reaction': s_sq['reaction'], 'blur': s_sq['blur']}
+        check('v42_squash_shot_state',
+              s_sq['squash']['boss']['y'] >= 1.04 and s_sq['squash']['boss']['xz'] <= 0.99 and s_sq['reaction']['reelShape'] >= 0.5
+              and s_sq['reaction']['bodyX'] <= 0.0 and s_sq['reaction']['modelPivotX'] <= -0.03, report['states']['v42_squash_shot'])
+
+        # ②b Warden knee-drop (stagger): compressed silhouette, bowed, tilted, hem planted on the flagstones
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp; g.boss.posture = 0;
+            g.player.pos.set(0.55, 0, 1.5); g.player.yaw = Math.PI; g.boss.pos.set(-0.2, 0, -2.8); g.boss.yaw = 0.03;
+            g.lockOn = true; g.camPitch = 0.11; g.camYaw = 0.03; g.camDistOverride = 6.1; g._camInit = false; g.player.stamina = 100;
+            d.advanceN(50);
+            g.boss.posture = 90; g.addBossPosture(20);
+            for (let i = 0; i < 55; i++) g.step(1/60);
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true; d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v42-02b-kneel-stagger.png', settle_ms=320)
+        s_kn = v42(page)
+        report['states']['v42_kneel_shot'] = {'reaction': s_kn['reaction'], 'squashBoss': s_kn['squash']['boss'], 'cloth': s_kn['cloth']['floorClamp']}
+        check('v42_kneel_shot_state',
+              s_kn['reaction']['state'] == 'stagger' and s_kn['reaction']['kneelK'] >= 0.95 and s_kn['squash']['boss']['kneelComp'] >= 0.18
+              and s_kn['squash']['boss']['totalY'] <= 0.82 and abs(s_kn['reaction']['bodyZ']) >= 0.025 and 0.002 <= s_kn['cloth']['floorClamp']['bossMinY'] <= 0.03,
+              report['states']['v42_kneel_shot'])
+
+        # ③ motion blur — perfect dodge burst (frame captured mid blur, then the same frame with the pass bypassed for a pixel diff)
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp;
+            g.player.pos.set(0.9, 0, 1.6); g.player.yaw = Math.PI; g.boss.pos.set(-0.4, 0, -2.8); g.lockOn = true; g.camPitch = 0.12; g.camYaw = 0.04; g.camDistOverride = 6.2; g._camInit = false;
+            g.player.stamina = 100; d.advanceN(50);
+            d.quickstep(1, 0.0); g.step(1/60); g.step(1/60);
+            g.bossAttackPlayer(24, { x: -1, z: 0 }, 0.3, { parryable: true, source: 'sweep' });
+            for (let i = 0; i < 6; i++) g.step(1/60);
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true; d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v42-03-motion-blur.png', settle_ms=300)
+        s_bl = v42(page); mb_sh = mb(page)
+        report['states']['v42_blur_shot'] = {'blur': s_bl['blur'], 'mb': mb_sh}
+        check('v42_blur_shot_state', s_bl['blur']['k'] >= 0.45 and mb_sh['passEnabled'] is True and 0.01 < mb_sh['appliedStrength'] <= mb_sh['maxStrength'] and mb_sh['enabled'] is True, report['states']['v42_blur_shot'])
+        shot(page, '_v42-blur-on.png', settle_ms=200)
+        page.evaluate("() => { const g = window.__SOULS_DEBUG__.game; g.motionBlur.k = 0; g.motionBlur.target = 0; g.motionBlur.hold = 0; window.__SOULS_DEBUG__.renderOnce(); }")
+        shot(page, '_v42-blur-off.png', settle_ms=200)
+        try:
+            from PIL import Image, ImageChops
+            ia = Image.open(OUT / '_v42-blur-on.png').convert('RGB')
+            ib = Image.open(OUT / '_v42-blur-off.png').convert('RGB')
+            diff = ImageChops.difference(ia, ib)
+            px = list(diff.getdata())
+            n = len(px)
+            mean_diff = sum(sum(p) for p in px) / (3.0 * n)
+            frac = sum(1 for p in px if max(p) > 6) / float(n)
+            blur_vis = {'meanDiff': round(mean_diff, 2), 'fracPxOver6': round(frac, 3), 'strength': mb_sh['strength']}
+        except Exception as e:
+            blur_vis = {'error': str(e)[:140]}
+        report['v42']['blurVisDiff'] = blur_vis
+        check('v42_motion_blur_alters_pixels_only_when_active', blur_vis.get('meanDiff', 0) >= 0.15 and blur_vis.get('fracPxOver6', 0) >= 0.01, blur_vis)
+        for fn in ('_v42-blur-on.png', '_v42-blur-off.png'):
+            try: (OUT / fn).unlink()
+            except Exception: pass
+
+        # ④ cloth / floor clipping — mid-roll tumble: the knight clears the flagstones, cape nodes clamped
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.pos.set(0, 0, -6.5); g.boss.state = 'idle';
+            g.player.pos.set(1.2, 0, 2.2); g.player.yaw = Math.PI; g.lockOn = false; g.camYaw = 1.0; g.camPitch = 0.1; g.camDistOverride = 5.2; g._camInit = false; g.player.stamina = 100;
+            g.input.x = 1; g.input.y = 0; d.dodge();
+            for (let i = 0; i < 13; i++) g.step(1/60);
+            g.input.x = 0; g.input.y = 0;
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true; d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v42-04-cloth-clipping.png', settle_ms=300)
+        s_cl = v42(page)
+        report['states']['v42_cloth_shot'] = {'playerState': st(page).get('playerState'), 'fc': s_cl['cloth']['floorClamp'], 'cape': s_cl['cloth']['cape']['stats'], 'totals': s_cl['cloth']['cape']['totals']}
+        check('v42_cloth_shot_state',
+              s_cl['cloth']['floorClamp']['playerRaised'] >= 0.08 and 0.002 <= s_cl['cloth']['floorClamp']['playerMinY'] <= 0.03
+              and s_cl['cloth']['cape']['stats']['minCapsuleGap'] >= -0.01 and s_cl['cloth']['cape']['totals']['capsule'] >= 10,
+              report['states']['v42_cloth_shot'])
+
+        # ⑤ warm translucent sheen — phase-2 fire chimney eruption (fresnel heat shell) + puddle reflection with centre closed
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, a = g.arena;
+            g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            d.triggerOathBroken(1); d.triggerOathBroken(4);
+            d.triggerPhaseShift(); g.step(1/60);
+            for (let i = 0; i < 150; i++) g.step(1/60);
+            g.boss.pos.set(-7.5, 0, -6.0); g.boss.yaw = 0.4; g.boss.state = 'idle'; g.boss.cooldown = 999;
+            g.player.pos.set(5.2, 0, 1.8); g.player.yaw = Math.atan2(9 - 5.2, 0 - 1.8); g.lockOn = false; g.camYaw = Math.atan2(-3.8, 1.8); g.camPitch = 0.14; g.camDistOverride = 5.6; g._camInit = false;
+            g.player.stamina = 100; g.player.hp = g.player.maxHp;
+            for (let i = 0; i < 20; i++) g.step(1/60);
+            a.forceChimneyErupt(0);
+            for (let i = 0; i < 100; i++) { g.step(1/60); const info = a.chimneyAuraInfo(); if (info.maxK > 0.6) break; }
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true; d.hideBanner(); d.renderOnce(); }""")
+        page.wait_for_timeout(450)
+        page.evaluate('() => window.__SOULS_DEBUG__.renderOnce()')
+        shot(page, 'souls-v42-05-chimney-sheen.png', settle_ms=320)
+        s_ch = v42(page)
+        report['states']['v42_chimney_shot'] = {'aura': s_ch['chimneyAura'], 'reflection': s_ch['reflection'], 'sheen': s_ch['sheen']}
+        check('v42_chimney_shot_state',
+              s_ch['chimneyAura']['visible'] >= 1 and s_ch['chimneyAura']['maxK'] >= 0.3 and s_ch['reflection']['centerK'] <= 0.05 and s_ch['reflection']['meshVisible'] is True,
+              report['states']['v42_chimney_shot'])
+
         # in-game console / requests audit
         report['console'] = {k: v[:6] for k, v in logs.items() if k != 'requests'}
         check('v4_no_console_errors', len(logs['console_error']) == 0, logs['console_error'][:4])
@@ -947,7 +1408,13 @@ def main():
                               ('v4_evidence_03-combat', 'souls-v40-03-combat.png'), ('v4_evidence_04-phase2', 'souls-v40-04-phase2.png'),
                               ('v4_evidence_05-dodge', 'souls-v40-05-dodge.png'), ('v4_evidence_06-parry', 'souls-v40-06-parry.png'),
                               ('v41_evidence_01-pillar-affordance', 'souls-v41-01-pillar-affordance.png'),
-                              ('v41_evidence_02-parry-glint', 'souls-v41-02-parry-glint.png')]:
+                              ('v41_evidence_02-parry-glint', 'souls-v41-02-parry-glint.png'),
+                              ('v42_evidence_01-reflection-glow', 'souls-v42-01-reflection-glow.png'),
+                              ('v42_evidence_02-squash-reaction', 'souls-v42-02-squash-reaction.png'),
+                              ('v42_evidence_02b-kneel-stagger', 'souls-v42-02b-kneel-stagger.png'),
+                              ('v42_evidence_03-motion-blur', 'souls-v42-03-motion-blur.png'),
+                              ('v42_evidence_04-cloth-clipping', 'souls-v42-04-cloth-clipping.png'),
+                              ('v42_evidence_05-chimney-sheen', 'souls-v42-05-chimney-sheen.png')]:
                 fp = OUT / fn
                 ok = fp.exists() and fp.stat().st_size > 60000
                 size = None
@@ -966,7 +1433,7 @@ def main():
     total = len(report['checks'])
     passed = sum(1 for c in report['checks'].values() if c['ok'])
     report['summary'] = {'total': total, 'passed': passed, 'failed': total - passed}
-    out_json = OUT / f'souls-arena-v41-verify-{MODE}.json'
+    out_json = OUT / f'souls-arena-v42-verify-{MODE}.json'
     out_json.write_text(json.dumps(report, ensure_ascii=False, indent=1))
     print(f'\nSUMMARY [{MODE}] {passed}/{total} passed, {total - passed} failed -> {out_json}')
     print('FEEL', json.dumps({k: (v.get('hitstop') if isinstance(v, dict) else v) for k, v in report.get('feel', {}).items()}))

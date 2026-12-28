@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { EffectComposer } from '../vendor/three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from '../vendor/three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from '../vendor/three/addons/postprocessing/OutputPass.js';
 import * as TEX from './textures.js';
 import { Hud } from './hud.js';
@@ -13,6 +14,35 @@ import { clamp } from './util.js';
 import { createEnvironmentMap, applyRenderTier } from './pbr.js';
 import { BUS_BASE } from '../packages/choir-of-ash-audio.js';
 import { loadModels, loadPbrTextures } from './models.js';
+import { PlanarReflection } from './reflection.js';
+
+// ---------------------------------------------------------------- v4.2 motion blur (velocity-gated post pass)
+// Only a heavy swing / dash / dodge / perfect-dodge / camera punch pushes uStrength above zero; it is clamped to
+// MOTION_BLUR_MAX (3.4 % of the screen at k = 1) and the pass is disabled entirely when the envelope is at rest,
+// so the normal view stays perfectly sharp.
+const MOTION_BLUR_MAX = 0.034;
+const MotionBlurShader = {
+  name: 'MotionBlurV42',
+  uniforms: { tDiffuse: { value: null }, uStrength: { value: 0 }, uDir: { value: new THREE.Vector2(0, 0) } },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uStrength; uniform vec2 uDir; varying vec2 vUv;
+    void main() {
+      float s = uStrength;
+      if (s < 0.0006) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
+      vec2 c = vUv - 0.5;
+      // radial zoom smear strongest toward the frame edges, plus a light linear push from the camera punch
+      vec2 axis = c * (0.55 + 1.1 * length(c)) + uDir * 0.22;
+      vec3 acc = vec3(0.0); float wsum = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float tt = float(i) / 7.0 - 0.5;
+        float w = 1.0 - abs(tt) * 1.15;
+        acc += texture2D(tDiffuse, vUv + axis * s * tt).rgb * w;
+        wsum += w;
+      }
+      gl_FragColor = vec4(acc / wsum, 1.0);
+    }`,
+};
 
 const canvas = document.getElementById('stage');
 const params = new URLSearchParams(location.search);
@@ -86,6 +116,9 @@ try {
 const hud = new Hud();
 const audio = new AudioEngine();
 const game = new Game({ scene, camera, hud, audio, tex });
+// v4.2: planar reflection overlay on the flagstones (polished centre slab + puddles), rendered in renderFrame
+const reflection = new PlanarReflection({ scene, renderer, radius: 13.2 });
+game.arena.attachReflection(reflection);
 // ---------------------------------------------------------------- v4 asset bootstrap (CC0 GLB knights, props, PBR maps)
 // The procedural canvas floor/wall stay as instant fallbacks; Poly Haven maps + the CC0 GLB props swap in when
 // loaded. The title button unlocks only once the two character GLBs are mounted (no box-robot fallback).
@@ -122,7 +155,7 @@ const profile = game.profile;
 hud.setProfile(profile);
 
 // ---------------------------------------------------------------- quality tiers + bloom
-let composer = null, bloomPass = null;
+let composer = null, bloomPass = null, motionBlurPass = null;
 let pauseOverlay, qualitySelect = null, resumeBtn, restartBtn, controlsBtn, muteBtn, volMaster, volMusic, volSfx, vowSel;
 let qualityLocked = params.has('quality');
 let currentQuality = 'mid';
@@ -140,6 +173,10 @@ function ensureComposer() {
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
+  // v4.2: motion blur sits before bloom so only real HDR light smears (and it is bypassed at rest)
+  motionBlurPass = new ShaderPass(MotionBlurShader);
+  motionBlurPass.enabled = false;
+  composer.addPass(motionBlurPass);
   bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.5, 0.38, 0.9);
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -173,7 +210,14 @@ function applyQuality(q) {
   if (qualitySelect) qualitySelect.value = q;
   return q;
 }
-function renderFrame() {
+function renderFrame(forceReflect = false) {
+  if (reflection) { reflection.paused = game.paused; reflection.render(camera, forceReflect); }
+  if (motionBlurPass) {
+    const k = game.motionBlur ? game.motionBlur.k : 0;
+    const strength = Math.min(MOTION_BLUR_MAX, Math.max(0, k) * MOTION_BLUR_MAX);
+    motionBlurPass.uniforms.uStrength.value = strength;
+    motionBlurPass.enabled = currentQuality === 'high' && !!composer && strength > 0.0008;
+  }
   if (currentQuality === 'high' && composer) composer.render();
   else renderer.render(scene, camera);
 }
@@ -409,6 +453,9 @@ function loop(now) {
     fpsAcc = 0; fpsFrames = 0;
   }
   if (!game.paused) {
+    // v4.2: adapt the reflection cadence to the measured frame rate — 60 fps GPU: every 3rd frame; a weak GPU
+    // (fps < 40): every 12th; software GL (fps < 15): only the first frame (captures still force it)
+    if (reflection) reflection.frameSkip = (game.fps > 0 && game.fps < 40) ? (game.fps < 15 ? 1000000 : 12) : 3;
     game.update(dt);
     game.render();
     renderFrame();
@@ -439,7 +486,7 @@ window.__SOULS_DEBUG__ = {
   // v3.1: batch fixed steps in one round-trip (same as advance() × n, returns the last state) — keeps long verification runs fast
   advanceN: (n = 1) => { let s = null; const dt = 1 / 60; for (let i = 0; i < n; i++) s = game.step(dt); return s; },
   reset: () => { game.reset(); game.render(); renderFrame(); return game.getState(); },
-  renderOnce: () => { renderFrame(); return true; },
+  renderOnce: () => { renderFrame(true); return true; },
   triggerBossChargeIntoPillar: (i) => game.triggerBossChargeIntoPillar(i),
   triggerBrazierTopple: (i) => game.triggerBrazierTopple(i),
   triggerPillarLeap: (i) => game.triggerPillarLeap(i),
@@ -488,9 +535,26 @@ window.__SOULS_DEBUG__ = {
   // v3 capture hooks
   setQuality: (q) => applyQuality(q),
   getQuality: () => currentQuality,
-  post: () => ({ composer: !!composer, bloom: !!(bloomPass && bloomPass.enabled), quality: currentQuality, locked: qualityLocked }),
+  post: () => ({ composer: !!composer, bloom: !!(bloomPass && bloomPass.enabled), quality: currentQuality, locked: qualityLocked, motionBlurPass: !!motionBlurPass, motionBlurEnabled: !!(motionBlurPass && motionBlurPass.enabled) }),
   bloomPass: () => bloomPass,
   composer: () => composer,
+  motionBlurPass: () => motionBlurPass,
+  // v4.2 graphical / hit-feel readouts
+  v42: () => game.getV42(),
+  reflection: () => reflection.info(),
+  reflectionSetEnabled: (on) => { reflection.enabled = !!on; reflection.mesh.visible = !!on; return reflection.info(); },
+  motionBlur: () => {
+    const k = game.motionBlur ? game.motionBlur.k : 0;
+    const strength = Math.min(MOTION_BLUR_MAX, Math.max(0, k) * MOTION_BLUR_MAX);
+    const enabled = currentQuality === 'high' && !!composer && strength > 0.0008;
+    return {
+      k: +k.toFixed(3), tag: game.motionBlur ? game.motionBlur.tag : '',
+      strength: +strength.toFixed(5), enabled,
+      appliedStrength: motionBlurPass ? +motionBlurPass.uniforms.uStrength.value.toFixed(5) : 0,
+      passEnabled: !!(motionBlurPass && motionBlurPass.enabled),
+      hasPass: !!motionBlurPass, maxStrength: MOTION_BLUR_MAX, taps: 8, quality: currentQuality,
+    };
+  },
   skipIntro: () => game.skipIntro(),
   triggerPhaseShift: () => game.triggerPhaseShift(),
   triggerOathBroken: (i) => game.triggerOathBroken(i),

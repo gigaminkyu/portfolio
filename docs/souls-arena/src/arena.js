@@ -9,6 +9,30 @@ const ARENA_RADIUS = 17.0;
 const OATH_NAMES = ['HOLD', 'WAIT', 'COUNT', 'BURN', 'KNEEL', 'REMAIN'];
 const CHIMNEY_CYCLE = 9.0, CHIMNEY_WARN = 1.0, CHIMNEY_ERUPT = 0.6, CHIMNEY_R = 1.4;
 
+// v4.2 — warm translucent sheen for an erupting fire chimney: an additive fresnel shell whose edges glow like heat
+// bleeding through the flame (subsurface feel). No new pass; only visible during the 0.6 s eruption.
+const CHIMNEY_AURA_VERT = `
+varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main() {
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const CHIMNEY_AURA_FRAG = `
+uniform float uK;
+uniform vec3 uColor;
+varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main() {
+  float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.6);
+  float grad = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.42, vUv.y);
+  float a = (0.14 + 0.86 * fres) * grad * uK * 0.72;
+  gl_FragColor = vec4(uColor * (0.55 + 0.45 * fres) * uK, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
 // ------------------------------------------------------------------ fluted gothic column shaft
 function makeFlutedGeometry(rTop, rBot, h, flutes = 12, segments = 48, depth = 0.085) {
   const geo = new THREE.CylinderGeometry(rTop, rBot, h, segments, 1, false);
@@ -173,6 +197,10 @@ export class Arena {
     this._rubbleOwners = {};
     this._basin = null;
     this.floorCap = null;
+    // v4.2 planar reflection + chimney aura (attached from main.js / created per broken pillar)
+    this.reflection = null;
+    this._lastChimneyErupt = null;
+    this._chimneyAuraGeo = new THREE.CylinderGeometry(1.05, 1.45, 5.6, 20, 1, true);
     // cached colours (v3 P1-0: no per-frame Color allocations)
     this._colHemiP2 = new THREE.Color(0xc98a6a);
     this._colWinP2 = new THREE.Color(0xff5a28);
@@ -1028,6 +1056,23 @@ export class Arena {
 
   setPhase(n) { this.phase = n; }
 
+  /** v4.2: attach the planar reflection overlay (owned by main.js, rendered in renderFrame). */
+  attachReflection(reflection) {
+    this.reflection = reflection || null;
+    if (this.reflection) {
+      this.reflection.setCenterOpen(!this.basinActive);
+      if (this.quality) this.reflection.setQuality(this.quality);
+    }
+    return this.reflection;
+  }
+
+  /** v4.2: warm translucent heat shell readout for verify (visible while a fire chimney erupts). */
+  chimneyAuraInfo() {
+    let visible = 0, maxK = 0;
+    for (const c of this.chimneys) if (c.aura && c.aura.visible) { visible++; maxK = Math.max(maxK, c.auraMat.uniforms.uK.value); }
+    return { total: this.chimneys.length, visible, maxK: +maxK.toFixed(3), lastErupt: this._lastChimneyErupt, shell: 'fresnel-additive' };
+  }
+
   /** v3: quality tier (high | mid | low) — scales ambience particle budgets and brazier point lights. */
   setQuality(q) {
     this.quality = q;
@@ -1037,6 +1082,7 @@ export class Arena {
     if (this.motes) this.motes.geometry.setDrawRange(0, Math.max(1, Math.floor(150 * k)));
     this._brazierLightCap = q === 'high' ? 4 : (q === 'mid' ? 2 : 0);
     if (this.setAtmosphereTier) this.setAtmosphereTier(q);
+    if (this.reflection) this.reflection.setQuality(q);
     return this.quality;
   }
 
@@ -1167,6 +1213,8 @@ export class Arena {
     this.basinActive = true;
     if (this.floorCap) this.floorCap.visible = false;
     if (this._basin) this._basin.group.visible = true;
+    // v4.2: the polished centre slab falls away — the planar reflection closes its centre disc, puddles stay
+    if (this.reflection) this.reflection.setCenterOpen(false);
     // the seal falls into the pit with the floor
     if (this.seal) { this.seal.position.y = -1.13; this.seal.scale.set(0.58, 0.58, 1); }
     if (this.sealInner) { this.sealInner.position.y = -1.12; this.sealInner.scale.set(0.32, 0.32, 1); }
@@ -1203,7 +1251,16 @@ export class Arena {
       const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
       const glow = new THREE.Sprite(glowMat); glow.position.set(p.x, 1.2, p.z); glow.scale.set(2.2, 3.4, 1); glow.visible = false; glow.renderOrder = 5;
       this.scene.add(glow);
-      this.chimneys.push({ index: p.index, x: p.x, z: p.z, warnMesh: warn, warnMat: mat, glow, glowMat, erupted: 0 });
+      // v4.2 warm translucent heat shell (fresnel) wrapped around the eruption
+      const auraMat = new THREE.ShaderMaterial({
+        uniforms: { uK: { value: 0 }, uColor: { value: new THREE.Color(0xff8a3c) } },
+        vertexShader: CHIMNEY_AURA_VERT, fragmentShader: CHIMNEY_AURA_FRAG,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: true, fog: false,
+      });
+      const aura = new THREE.Mesh(this._chimneyAuraGeo, auraMat);
+      aura.position.set(p.x, 2.8, p.z); aura.visible = false; aura.renderOrder = 5; aura.frustumCulled = false;
+      this.scene.add(aura);
+      this.chimneys.push({ index: p.index, x: p.x, z: p.z, warnMesh: warn, warnMat: mat, glow, glowMat, aura, auraMat, erupted: 0 });
       this.chimneyField.add(p.index, p.x, p.z);
     }
   }
@@ -1218,17 +1275,23 @@ export class Arena {
       onTick: (c, k) => {
         const v = vis(c.index); if (!v) return;
         if (c.phase === 'warn') { v.warnMat.opacity = 0.45 + 0.45 * Math.sin(t * 22); v.warnMesh.scale.setScalar(0.6 + 0.4 * k); }
-        else if (c.phase === 'erupt') { v.glow.scale.set(2.2 + 1.2 * Math.sin(k * Math.PI), 3.4 + 4.6 * Math.sin(k * Math.PI), 1); v.glowMat.opacity = 0.95 * Math.sin(k * Math.PI); }
+        else if (c.phase === 'erupt') {
+          const s = Math.sin(k * Math.PI);
+          v.glow.scale.set(2.2 + 1.2 * s, 3.4 + 4.6 * s, 1); v.glowMat.opacity = 0.95 * s;
+          v.aura.visible = true; v.auraMat.uniforms.uK.value = 0.9 * s;
+          v.aura.scale.set(0.72 + 0.36 * s, 0.45 + 0.78 * s, 0.72 + 0.36 * s);
+          this._lastChimneyErupt = { index: c.index, x: v.x, z: v.z, k: +s.toFixed(3) };
+        }
       },
       onErupt: (e) => {
-        const v = vis(e.index); if (v) { v.warnMesh.visible = false; v.glow.visible = true; v.erupted++; }
+        const v = vis(e.index); if (v) { v.warnMesh.visible = false; v.glow.visible = true; v.aura.visible = true; v.erupted++; }
         this.emit('chimney_erupt', { x: e.x, z: e.z, r: e.r, index: e.index });
         this.effects.glow(new THREE.Vector3(e.x, 1.2, e.z), { size: 5.0, life: 0.4, color: 0xff8a3a, o0: 0.9 });
         this.effects.embers(new THREE.Vector3(e.x, 0.6, e.z), { count: 26, spread: 0.9, up: 5.0, size: 0.22, life: 1.0 });
         this.effects.shockwave({ x: e.x, z: e.z, r0: 0.4, r1: 2.4, dur: 0.4, color: 0xff8a3a, opacity: 0.9 });
         this.audio.slam();
       },
-      onEnd: (c) => { const v = vis(c.index); if (v) { v.glow.visible = false; v.glowMat.opacity = 0; } },
+      onEnd: (c) => { const v = vis(c.index); if (v) { v.glow.visible = false; v.glowMat.opacity = 0; v.aura.visible = false; v.auraMat.uniforms.uK.value = 0; } },
     });
   }
 
@@ -1545,11 +1608,14 @@ export class Arena {
     this.basinActive = false;
     if (this.floorCap) this.floorCap.visible = true;
     if (this._basin) this._basin.group.visible = false;
+    if (this.reflection) { this.reflection.setCenterOpen(true); this.reflection.centerK = 1; this.reflection.syncCenter(); }
+    this._lastChimneyErupt = null;
     if (this.seal) { this.seal.position.y = 0.022; this.seal.scale.set(1, 1, 1); }
     if (this.sealInner) { this.sealInner.position.y = 0.027; this.sealInner.scale.set(0.55, 0.55, 1); }
     for (const c of this.chimneys) {
       c.warnMesh.visible = false; c.warnMat.opacity = 0; c.glow.visible = false; c.glowMat.opacity = 0;
       this.scene.remove(c.warnMesh); this.scene.remove(c.glow);
+      if (c.aura) { c.aura.visible = false; this.scene.remove(c.aura); if (c.auraMat) c.auraMat.dispose(); }
     }
     this.chimneys = [];
     this.chimneyField.clear();
@@ -1562,6 +1628,16 @@ export class Arena {
   update(dt, ctx = null) {
     this.time += dt;
     const t = this.time;
+    // v4.2: keep the planar reflection's time + centre mask in step with the basin collapse
+    if (this.reflection) {
+      this.reflection.time = t;
+      const want = this.basinActive ? 0 : 1;
+      if (Math.abs(this.reflection.centerK - want) > 0.001) {
+        this.reflection.centerK = damp(this.reflection.centerK, want, 5, dt);
+        if (Math.abs(this.reflection.centerK - want) < 0.02) this.reflection.centerK = want;
+        this.reflection.syncCenter();
+      }
+    }
     const ppx = ctx ? ctx.px : null, ppz = ctx ? ctx.pz : null;
     const bpx = ctx ? ctx.bx : null, bpz = ctx ? ctx.bz : null;
 

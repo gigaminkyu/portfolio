@@ -61,6 +61,15 @@ const HITSTOP = { light: [0.045, 0.06, 0.075], heavy: 0.095, parry: 0.13, ripost
 // ---- v4.1 affordance pass — the cross glint fires this long before a parryable strike lands, so a press on the glint
 //      lands inside the 0.03–0.20 s parry window (0.16 s lead → hit arrives ≈ 0.15-0.18 s after the press)
 const PARRY_GLINT_LEAD = 0.16;
+// ---- v4.2 graphical / hit-feel pass (steering 2026-12-28): squash & stretch · hit reaction · motion blur
+//   muted souls-like elastic, never cartoonish: body squash ≤ 9.5 % (boss) / 7.5 % (player), ~140 ms decay
+const V42_SQUASH = { playerMax: 0.075, bossMax: 0.095, dur: 0.14, kneelBoss: 0.22 };
+/** Elastic impulse envelope: 1 at the hit → zero-crossing → small stretch rebound (-0.12) → 0 at u = 1. */
+function squashShape(u) {
+  if (u <= 0) return 1;
+  if (u >= 1) return 0;
+  return Math.pow(1 - u, 1.6) * Math.cos(u * Math.PI * 1.35);
+}
 
 const LIGHT_DMG = [14, 16, 24];
 const LIGHT_POSTURE = [9, 10, 15];
@@ -113,6 +122,10 @@ export class Game {
     this.dodgeFovKick = 0; this.afterimageSpawned = 0; this.lastAfterimageAt = 0;
     this.camFxPunchDir = { x: 0, z: 0 };
     this.oneshotSaved = 0;
+    // ---- v4.2: squash & stretch · boss recoil / kneel buckle · motion blur envelope · sheen feedback
+    this.v42 = { squashCount: 0, reelCount: 0, kneelCount: 0, blurPeak: 0 };
+    this.motionBlur = { k: 0, target: 0, hold: 0, holdK: 0, peak: 0, count: 0, activeFrames: 0, tag: '', counted: false };
+    this.bossReelShape = 0; this.bossKneelK = 0;
 
     this.started = false;
     this.paused = false;
@@ -238,6 +251,8 @@ export class Game {
       wave: null, burning: false, burnTickT: 0, burnEmberAcc: 0, burnBannerShown: false,
       hitFlash: 0, walkPhase: 0, moveAmt: 0, chargeLocked: false,
       hitApplied: false, whirlTick: 0, whirlEnvDone: false, whirlEmberAcc: 0,
+      // v4.2 hit reaction: backward reel impulse + forced kneel-buckle overlay (riposte / stagger)
+      reel: 0, reelT: 0, reelDur: 0.42, kneelT: 0, kneelDur: 0, kneelAmp: 0, reelCount: 0, kneelCount: 0,
     };
 
     this.counters = this._zeroCounters();
@@ -328,6 +343,145 @@ export class Game {
     const a = (target - v) * omega * omega - vel * 2 * zeta * omega;
     vel += a * h; v += vel * h;
     return [v, vel];
+  }
+
+  // ================================================================ v4.2 — squash & stretch / hit reaction / sheen
+  /** Impulse a short, muted elastic squash (amount > 0 = compress down & widen, < 0 = stretch up & narrow). */
+  _kickSquash(rig, amount, dur = V42_SQUASH.dur) {
+    if (!rig || !rig.squash) return;
+    const maxAmp = rig === this.bossRig ? V42_SQUASH.bossMax : V42_SQUASH.playerMax;
+    const sq = rig.squash;
+    const amp = clamp(amount, -maxAmp, maxAmp);
+    const cur = sq.t < sq.dur ? sq.k * squashShape(sq.t / sq.dur) : 0;
+    if (Math.abs(amp) >= Math.abs(cur) * 0.85) {
+      sq.k = amp; sq.t = 0; sq.dur = dur; sq.count++; sq.lastAmt = amp; sq.peak = Math.max(sq.peak, Math.abs(amp));
+      this.v42.squashCount++;
+    }
+  }
+
+  /** Advance the elastic envelope and write it onto the mounted GLB (volume preserving: scaleXZ = 1/√scaleY).
+   *  `kneelK` (0..1) adds the static-mesh knee-drop: the whole silhouette compresses downward from the soles (no
+   *  leg rig on a single GLB) with a matching widening — the Warden crouches low without the robe sinking in. */
+  _applySquash(rig, dt, kneelK = 0) {
+    const sq = rig.squash;
+    if (!sq) return;
+    if (sq.t < sq.dur) sq.t = Math.min(sq.dur, sq.t + Math.max(0, dt));
+    const k = sq.k * squashShape(sq.dur > 0 ? sq.t / sq.dur : 1);
+    const kneelComp = rig === this.bossRig ? V42_SQUASH.kneelBoss * clamp(kneelK, 0, 1) : 0;
+    const sy = (1 + k) * (1 - kneelComp);
+    const sxz = 1 / Math.sqrt(Math.max(0.5, sy));
+    sq.y = sy; sq.xz = sxz; sq.kneelComp = kneelComp; sq.totalY = sy;
+    const S = rig.baseScale || rig.scale;
+    if (rig.attached) rig.holder.scale.set(S * sxz, S * sy, S * sxz);
+  }
+
+  /** Boss recoil: the upper body snaps backwards when a heavy blow lands (seconds-decay cosine impulse). */
+  _triggerBossReel(amount, dur = 0.42) {
+    const b = this.boss;
+    if (!amount || b.state === 'dead') return;
+    if (b.state === 'stagger' || b.state === 'stunned' || b.state === 'last_stand' || b.state === 'phase_shift') return;
+    const cur = b.reelT < b.reelDur ? b.reel * Math.exp(-b.reelT * 9.5) : 0;
+    if (Math.abs(amount) >= Math.abs(cur) * 0.8) {
+      b.reel = amount; b.reelT = 0; b.reelDur = dur; b.reelCount = (b.reelCount || 0) + 1;
+      this.v42.reelCount++;
+    }
+  }
+
+  /** Forced kneel-buckle overlay (riposte / phase shift): the Warden drops onto one knee for `dur` seconds. */
+  _bossBuckle(dur = 0.55, amp = 1.0) {
+    const b = this.boss;
+    b.kneelT = 0; b.kneelDur = dur; b.kneelAmp = amp;
+    b.kneelCount = (b.kneelCount || 0) + 1; this.v42.kneelCount++;
+  }
+
+  /** v4.2 floor-clearance clamp: no sample of the static GLB (robe hem, cape, boots, sword tip) may sink below
+   *  `floorY + clearance`. Raises the hip pivot by the measured penetration (the kneel then bottoms out on the floor). */
+  _floorClampRig(rig, floorY, clearance = 0.03) {
+    if (!rig.floorSamples || !rig.model) return 0;
+    rig.root.updateMatrixWorld(true);
+    const e = rig.model.matrixWorld.elements;
+    const s = rig.floorSamples;
+    let minY = 1e9;
+    for (let i = 0; i < s.length; i += 3) {
+      const y = e[1] * s[i] + e[5] * s[i + 1] + e[9] * s[i + 2] + e[13];
+      if (y < minY) minY = y;
+    }
+    rig.floorPenRaw = floorY - minY;
+    const pen = floorY + clearance - minY;
+    if (pen > 0.0005) {
+      rig.body.position.y += pen;
+      rig.root.updateMatrixWorld(true);
+      rig.floorClampRaised = pen;
+      rig.floorClampCount = (rig.floorClampCount || 0) + 1;
+      minY += pen;
+    } else {
+      rig.floorClampRaised = 0;
+    }
+    rig.floorMinY = minY;
+    return pen > 0 ? pen : 0;
+  }
+
+  /** v4.2 warm source for the translucent sheen: nearest upright brazier / floor fire (+ the Warden's core for the player). */
+  _nearestWarmLight(x, z, includeCore = false) {
+    let bx = 0, by = 1.8, bz = 0, bd = 1e9;
+    for (const b of this.arena.braziers) {
+      if (b.state !== 'upright') continue;
+      const d = Math.hypot(b.x0 - x, b.z0 - z);
+      if (d < bd) { bd = d; bx = b.x0; by = 1.55; bz = b.z0; }
+    }
+    const fl = this.arena.fireLight;
+    if (fl) { const d = Math.hypot(fl.position.x - x, fl.position.z - z) * 0.85; if (d < bd) { bd = d; bx = fl.position.x; by = fl.position.y; bz = fl.position.z; } }
+    if (includeCore && this.boss.state !== 'dead') {
+      const d = Math.hypot(this.boss.pos.x - x, this.boss.pos.z - z) * 0.9;
+      if (d < bd) { bd = d; bx = this.boss.pos.x; by = 3.3; bz = this.boss.pos.z; }
+    }
+    return { x: bx, y: by, z: bz, d: bd };
+  }
+
+  /** Push the sheen uniforms (warm back-lit Fresnel rim) onto the compiled knight materials. */
+  _updateSheen(rig, light, k) {
+    if (!rig.sheen) rig.sheen = { compiled: false, power: 2.6, k: 0, light: [0, 0, 0] };
+    if (!rig.sheenList || !rig.sheenList.length) { rig.sheen.compiled = false; rig.sheen.k = 0; return; }
+    rig.sheen.compiled = true;
+    const fk = 0.86 + 0.14 * Math.sin(this.time * 9.5 + light.x * 0.7);
+    const kk = clamp(k, 0, 0.42) * fk;
+    for (const u of rig.sheenList) {
+      u.uSheenK.value = kk;
+      u.uSheenLight.value.set(light.x, light.y, light.z);
+    }
+    rig.sheen.k = kk; rig.sheen.light = [+light.x.toFixed(2), +light.y.toFixed(2), +light.z.toFixed(2)];
+  }
+
+  /** v4.2 motion-blur envelope: only heavy swings, dashes, dodges, perfect dodge and camera punches push it up;
+   *  it is clamped to 1, snaps up fast and decays quickly so the resting view stays crisp. */
+  _updateMotionBlur(dt) {
+    const p = this.player, b = this.boss, mb = this.motionBlur;
+    let target = 0, tag = '';
+    const st = p.state, t = p.stateT, ht = p.hitTime || 0;
+    if (st === 'heavy') { const w = clamp(1 - Math.abs(t - (ht + 0.02)) / 0.16, 0, 1); if (w > 0.1) { target = Math.max(target, 0.72 * w); tag = 'heavy'; } }
+    if (st === 'sunder') { const w = clamp(1 - Math.abs(t - (ht + 0.02)) / 0.16, 0, 1); if (w > 0.1) { target = Math.max(target, 0.78 * w); tag = 'sunder'; } }
+    if (st === 'lance') { const w = clamp(1 - t / 0.34, 0, 1); if (w > 0.1) { target = Math.max(target, 0.92 * w); tag = 'lance'; } }
+    if (st === 'thrust') { const w = clamp(1 - t / 0.4, 0, 1); if (w > 0.1) { target = Math.max(target, 0.65 * w); tag = 'thrust'; } }
+    if (st === 'quickstep') { const w = clamp(1 - t / Math.max(0.05, p.dur * 0.75), 0, 1); if (w > 0.1) { target = Math.max(target, 0.85 * w); tag = 'quickstep'; } }
+    if (st === 'roll') { const w = clamp(1 - t / Math.max(0.05, p.dur * 0.7), 0, 1); if (w > 0.1) { target = Math.max(target, 0.5 * w); tag = 'roll'; } }
+    if (st === 'counter_step') { const w = clamp(1 - t / 0.3, 0, 1); if (w > 0.1) { target = Math.max(target, 0.72 * w); tag = 'counter_step'; } }
+    if (st === 'riposte') { const w = clamp(1 - Math.abs(t - (ht + 0.03)) / 0.22, 0, 1); if (w > 0.1) { target = Math.max(target, 0.8 * w); tag = 'riposte'; } }
+    if (b.state === 'charge_go') { target = Math.max(target, 0.6); tag = tag || 'charge'; }
+    const punch = clamp((this.camPunch - 0.35) / 0.75, 0, 1) * 0.55 + clamp((this.camZoom - 0.25) / 0.8, 0, 1) * 0.35;
+    if (punch > target) { target = punch; tag = tag || 'cam_punch'; }
+    if (mb.hold > 0) {
+      mb.hold = Math.max(0, mb.hold - dt);
+      const hk = mb.holdK * clamp(mb.hold / 0.12, 0, 1);
+      if (hk > target) { target = hk; tag = tag || 'perfect_dodge'; }
+    }
+    target = clamp(target, 0, 1);
+    if (target > mb.k) mb.k = mb.k + (target - mb.k) * Math.min(1, dt * 26);
+    else mb.k = Math.max(target, mb.k - dt * 5.2);
+    if (mb.k < 0.002 && target === 0) mb.k = 0;
+    mb.target = target; mb.tag = mb.k > 0.02 ? tag : '';
+    if (mb.k > mb.peak) { mb.peak = mb.k; this.v42.blurPeak = mb.peak; }
+    if (mb.k > 0.02) { mb.activeFrames++; if (mb.k >= 0.25 && !mb.counted) { mb.counted = true; mb.count++; } }
+    if (mb.k <= 0.02) mb.counted = false;
   }
 
   // ================================================================ warnings
@@ -728,6 +882,16 @@ export class Game {
     this._resetPoseState(this.pPose); this._resetPoseState(this.bPose);
     this.camVel.set(0, 0, 0); this.camLookVel.set(0, 0, 0); this.camFovVel = 0; this.camRollK = 0; this.camRollVel = 0;
     if (this.player) { this.player.gait = 0; this.player.bank = 0; this.player.turnRate = 0; this.player.settleT = 0; this.player.prevGait = 0; }
+    // v4.2 reset: squash & stretch, reel / kneel, motion blur, cloth audit, sheen, floor-clearance counters
+    this.v42 = { squashCount: 0, reelCount: 0, kneelCount: 0, blurPeak: 0 };
+    this.motionBlur = { k: 0, target: 0, hold: 0, holdK: 0, peak: 0, count: 0, activeFrames: 0, tag: '', counted: false };
+    this.bossReelShape = 0; this.bossKneelK = 0;
+    for (const rg of [this.playerRig, this.bossRig]) {
+      if (rg.squash) { rg.squash.k = 0; rg.squash.t = rg.squash.dur; rg.squash.y = 1; rg.squash.xz = 1; rg.squash.peak = 0; rg.squash.count = 0; rg.squash.lastAmt = 0; }
+      if (rg.baseScale) rg.holder.scale.setScalar(rg.baseScale);
+      rg.floorClampRaised = 0; rg.floorClampCount = 0; rg.floorPenRaw = 0; rg.floorMinY = 0;
+    }
+    if (this.playerRig.cape) this.playerRig.cape.resetStats();
   }
 
   _resetPlayer() {
@@ -761,6 +925,7 @@ export class Game {
     b.hitFlash = 0; b.walkPhase = 0; b.moveAmt = 0; b.chargeLocked = false;
     b.hitApplied = false; b.whirlTick = 0; b.whirlEnvDone = false; b.whirlEmberAcc = 0;
     b.slamDelayed = false; b.rubbleStumbled = false; b.glintFired = false;
+    b.reel = 0; b.reelT = 0; b.reelDur = 0.42; b.kneelT = 0; b.kneelDur = 0; b.kneelAmp = 0; b.reelCount = 0; b.kneelCount = 0;
   }
 
   _resetActorTransient() {
@@ -1135,6 +1300,7 @@ export class Game {
     this.audio.quickstep();
     this.dodgeFovKick = Math.max(this.dodgeFovKick, 3.4);
     this._spawnAfterimage(0xd08a40, 0.26, 0.18);
+    this._kickSquash(this.playerRig, -0.04, 0.12);
     this.effects.dust(new THREE.Vector3(p.pos.x, 0.12, p.pos.z), { count: 5, spread: 0.25, up: 0.35, size: 0.7, life: 0.45, alpha: 0.3, dir: p.quickDir, speed: 2.0 });
     this.effects.glow(new THREE.Vector3(p.pos.x, 0.9, p.pos.z), { size: 1.5, life: 0.16, color: 0xffc070, o0: 0.35 });
     return true;
@@ -1157,6 +1323,10 @@ export class Game {
     p.perfectDodgeDone = true;
     p.perfectDodgeT = 0.22; p.perfectFlashT = 0.34;
     p.counterWindow = COUNTER_WINDOW;
+    // v4.2: perfect dodge = the one full-strength motion blur beat (short 0.24 s hold, then decays)
+    this.motionBlur.hold = 0.24; this.motionBlur.holdK = 1.0;
+    this._kickSquash(this.playerRig, -0.05);
+    this._kickSquash(this.bossRig, 0.04);
     this.counters.perfectDodgeCount++;
     this.lastAction = 'perfect_dodge';
     this.slowmoT = Math.max(this.slowmoT, 0.22); this.slowmoScale = 0.35;
@@ -1527,6 +1697,9 @@ export class Game {
       lerp(p.pos.z + fz * Math.min(dist, 3.0), b.pos.z - (dz / dist) * 0.95, 0.5),
     );
     this.damageBoss(d, posture, 'art');
+    this._kickSquash(this.bossRig, 0.075);
+    this._kickSquash(this.playerRig, -0.038);
+    this._triggerBossReel(0.9, 0.4);
     this.effects.sparks(cp, { count: sparks, color: sparkColor, speed: sparkSpeed, life: 0.5, size: sparkSize, gravity: 14, coneDir: { x: fx, z: fz }, coneSpread: 1.1, up: 2.0 });
     this.effects.sparks(cp, { count: Math.round(sparks * 0.4), color: 0xfff2d0, speed: 4.5, life: 0.24, size: sparkSize * 0.8, gravity: 4 });
     this.effects.glow(cp, { size: 0.9 + sparkSize * 1.9, life: 0.13, color: 0xffd590, o0: 0.24 });
@@ -1705,6 +1878,13 @@ export class Game {
     this._registerCombo('RIPOSTE', 1);
     this._addEmber(25);
     this.lastAction = 'riposte_hit';
+    // v4.2 execution reaction: deep compression, backward reel and a knee-drop buckle before the Warden rises
+    if (b.state !== 'dead') {
+      this._kickSquash(this.bossRig, 0.095, 0.16);
+      this._kickSquash(this.playerRig, -0.05);
+      this._triggerBossReel(1.15, 0.5);
+      this._bossBuckle(0.62, 1.0);
+    }
     this.announce('RIPOSTE', '', 'gold', 1.5, false, true);
   }
 
@@ -1774,6 +1954,11 @@ export class Game {
         dmg = Math.round(dmg * this._bossDamageMult());
         const cp = new THREE.Vector3(p.pos.x + fx * Math.min(d, 3.2), 2.0, p.pos.z + fz * Math.min(d, 3.2));
         this.damageBoss(dmg, posture, heavy || index === 3 ? 'heavy' : 'light');
+        // v4.2 squash & stretch + recoil: heavy / finisher compresses the Warden, stretches the knight
+        const strongHit = heavy || index === 3;
+        this._kickSquash(this.bossRig, strongHit ? (chained ? 0.09 : 0.08) : 0.03 + index * 0.004);
+        this._kickSquash(this.playerRig, strongHit ? -0.042 : -0.018);
+        this._triggerBossReel(strongHit ? 1.0 : 0.32, strongHit ? 0.42 : 0.26);
         const sparkCount = heavy ? (chained ? 30 : 22) : 8 + index * 4;
         this.effects.sparks(cp, { count: sparkCount, color: 0xffc46a, speed: heavy ? (chained ? 11 : 9) : 6.5 + index, life: 0.4, size: heavy ? 0.24 : (0.16 + index * 0.015), gravity: 14, coneDir: { x: fx, z: fz }, coneSpread: 1.0, up: 1.6 });
         this.effects.sparks(cp, { count: heavy ? 7 : 2 + index, color: 0xfff4d8, speed: 4, life: 0.22, size: 0.16, gravity: 4 });
@@ -1915,6 +2100,14 @@ export class Game {
     this.effects.dust(new THREE.Vector3(b.pos.x, 1.0, b.pos.z), { count: 12, spread: 1.6, up: 1.0, size: 2.4, life: 1.0, alpha: 0.4, speed: 3.5 });
     this.effects.glow(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { size: 7, life: 0.32, color: 0xffd88a, o0: 0.8 });
     this.effects.shake(0.45);
+    // v4.2: the greatsword slams down onto the flagstones as the Warden's knees give way
+    this._kickSquash(this.bossRig, 0.09, 0.16);
+    this._kickSquash(this.playerRig, -0.02);
+    b.kneelCount = (b.kneelCount || 0) + 1; this.v42.kneelCount++;
+    const tipX = b.pos.x + Math.sin(b.yaw) * 1.45, tipZ = b.pos.z + Math.cos(b.yaw) * 1.45;
+    this.effects.sparks(new THREE.Vector3(tipX, 0.3, tipZ), { count: 14, color: 0xffd27a, speed: 6, life: 0.4, size: 0.18, up: 1.4 });
+    this.effects.dust(new THREE.Vector3(tipX, 0.25, tipZ), { count: 8, spread: 0.5, up: 0.8, size: 1.3, life: 0.7, alpha: 0.3, speed: 2.6 });
+    if (this.audio.hitMaterial) this.audio.hitMaterial('iron');
     this.announce('STAGGER', '', 'gold', 1.6, true, true);
   }
 
@@ -1929,6 +2122,9 @@ export class Game {
     this.doubleStage = 0;
     this.setBossState('phase_shift', 1.6);
     b.wave = null;
+    this._kickSquash(this.bossRig, 0.08, 0.16);
+    this._kickSquash(this.playerRig, -0.03);
+    b.kneelCount = (b.kneelCount || 0) + 1; this.v42.kneelCount++;
     this.hitstop = Math.max(this.hitstop, 0.15);
     this.slowmoT = Math.max(this.slowmoT, 0.4); this.slowmoScale = 0.35;
     this.addCamFx(0.4, 0.4);
@@ -2048,6 +2244,9 @@ export class Game {
     // ---- hit lands
     p.hp = Math.max(0, p.hp - dmg);
     p.flashT = 0.30;
+    // v4.2: the knight's armour compresses under the blow; the Warden's backswing stretches a touch
+    this._kickSquash(this.playerRig, 0.07);
+    this._kickSquash(this.bossRig, -0.022);
     this.hud.hurt(0.9);
     this.audio.playerHurt();
     const l = Math.hypot(dir.x, dir.z) || 1;
@@ -2091,6 +2290,10 @@ export class Game {
       this._updateTutorialDom();
     }
     this.effects.shake(0.28);
+    // v4.2 parry snap: the Warden's blow is thrown back — compress on the recoil, stretch on the knight's rebound
+    this._kickSquash(this.bossRig, 0.068);
+    this._kickSquash(this.playerRig, -0.05);
+    this._triggerBossReel(0.75, 0.34);
     { // directional recoil: the blocked blow bounces back toward the Warden, a gold shock ring blows out from the blades
       const bx = this.boss.pos.x - p.pos.x, bz = this.boss.pos.z - p.pos.z, bl = Math.hypot(bx, bz) || 1;
       this.effects.shakeDir(bx / bl, bz / bl, 0.5, 0.2);
@@ -2262,6 +2465,7 @@ export class Game {
     this.lastAction = 'boss_slam';
     // direct hit
     const dx = p.pos.x - ix, dz = p.pos.z - iz, d = Math.hypot(dx, dz);
+    this._kickSquash(this.bossRig, 0.055);
     if (d < 2.65) {
       this.bossAttackPlayer(this._swordDmg(28), { x: dx / (d || 1), z: dz / (d || 1) }, 0.5, { parryable: true, source: 'slam' });
     }
@@ -2354,11 +2558,13 @@ export class Game {
     rig.root.updateMatrixWorld(true);
     // blade point: 42 % down the greatsword line measured on the GLB (hilt → planted tip), taken through the
     // mounted model's own matrix so it rides every swing / coil; chest point: the ember sigil on the breastplate
+    // (v4.2: `modelHilt/modelTip` are the raw model-space line — localToWorld already adds the footY lift)
     const sl = rig.swordLine || { hilt: [0, 0.5, 0.4], tip: [0, -1, 0.5] };
+    const sh = sl.modelHilt || sl.hilt, st = sl.modelTip || sl.tip;
     const blade = new THREE.Vector3(
-      sl.hilt[0] + (sl.tip[0] - sl.hilt[0]) * 0.42,
-      sl.hilt[1] + (sl.tip[1] - sl.hilt[1]) * 0.42,
-      sl.hilt[2] + (sl.tip[2] - sl.hilt[2]) * 0.42);
+      sh[0] + (st[0] - sh[0]) * 0.42,
+      sh[1] + (st[1] - sh[1]) * 0.42,
+      sh[2] + (st[2] - sh[2]) * 0.42);
     if (rig.model) rig.model.localToWorld(blade); else rig.sword.getWorldPosition(blade);
     const chest = rig.coreGlow.getWorldPosition(new THREE.Vector3());
     // ① sharp cross glint: long cold-white flare on the greatsword blade, gold echo inside it, cool diamond on the chest rune
@@ -2386,6 +2592,9 @@ export class Game {
       return;
     }
     b.stateT += dt;
+    // v4.2 hit-reaction timers: recoil impulse + kneel buckle overlay
+    if (b.reelT < b.reelDur) b.reelT = Math.min(b.reelDur, b.reelT + dt);
+    if (b.kneelT < b.kneelDur) b.kneelT = Math.min(b.kneelDur, b.kneelT + dt);
     if (b.state === 'phase_shift') { this._updatePhaseShift(dt); return; }
     this._updateParryGlint(dt);      // v4.1: pre-strike tell (before the state switch so it uses the telegraph state)
     if (b.state === 'last_stand') {
@@ -3606,8 +3815,18 @@ export class Game {
       if (perfK > 0.8 && p.counterWindow > COUNTER_WINDOW - 0.02 && p.counterWindow > 0) this._spawnAfterimage(0xe0a860, 0.36, 0.3);
     }
 
+    // ---- v4.2: elastic squash & stretch on the mounted knight + floor-clearance clamp (a roll tumble or a
+    //      quickstep lean may never push the helmet / cape through the flagstones) + warm back-lit sheen
+    this._applySquash(rig, this.hitstop > 0 ? 0 : dt);
+    this._floorClampRig(rig, gy, 0.004);
+    {
+      const wl = this._nearestWarmLight(p.pos.x, p.pos.z, true);
+      const prox = clamp(1 - wl.d / 6.5, 0, 1);
+      this._updateSheen(rig, wl, 0.15 + 0.12 * prox + (p.perfectFlashT > 0 ? 0.08 : 0));
+    }
+
     // v2: physics cape, plume lag, glowing visor, blade ribbon trail
-    rig.cape.update(rig, dt, t);
+    rig.cape.update(rig, dt, t, { floorY: gy });
     const rush = (p.state === 'run' ? 0.9 : 0) + (p.state === 'roll' || p.state === 'lance' || p.state === 'thrust' || p.state === 'roll_slash' ? 1.5 : 0) + (p.state === 'leap' ? 1.2 : 0);
     for (let i = 0; i < rig.plumeSegs.length; i++) {
       const seg = rig.plumeSegs[i];
@@ -3765,35 +3984,42 @@ export class Game {
       case 'phase_shift': {
         const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
         const kneel = Math.sin(Math.PI * clamp(k * 1.15, 0, 1));
-        bodyX = 0.18 + 0.44 * kneel; bodyY = 2.15 - 0.78 * kneel; spineX = 0.2 * kneel; spineYpos = 2.45 - 0.15 * kneel;
-        armRx = lerp(-1.0, -0.62, kneel); armRz = lerp(0.22, 0.04, kneel); elbowRx = lerp(-0.22, -0.05, kneel);
+        // v4.2: a full knee-drop — the silhouette compresses down from the soles (see _applySquash kneelComp), bows & tilts
+        bodyX = 0.16 + 0.12 * kneel; bodyY = 2.15; spineX = 0.14 * kneel; spineZ = Math.sin(t * 1.8 + 0.3) * 0.14 * kneel; spineYpos = 2.45 - 0.1 * kneel;
+        bodyRoll = (0.08 + Math.sin(t * 1.5 + 0.7) * 0.05) * kneel;
+        armRx = lerp(-1.0, -0.5, kneel); armRz = lerp(0.22, 0.04, kneel); elbowRx = lerp(-0.22, -0.05, kneel);
         armLx = lerp(-0.06, -0.5, kneel); armLz = lerp(-0.26, -0.05, kneel); elbowLx = lerp(-0.2, -0.1, kneel);
-        legLx = 0.4 * kneel; legRx = -0.3 * kneel; kneeLx = 0.05 + 0.7 * kneel; kneeRx = 0.05 + 0.55 * kneel; headX = 0.3 * kneel;
+        legLx = 0.55 * kneel; legRx = -0.38 * kneel; kneeLx = 0.05 + 1.05 * kneel; kneeRx = 0.05 + 0.8 * kneel; headX = 0.4 * kneel;
         lambda = 14;
         break;
       }
       case 'last_stand': {
         const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
         const sway = Math.sin(t * 1.4) * 0.02;
-        bodyX = 0.66 + sway; bodyY = 2.15 - 1.05; spineX = 0.3; spineYpos = 2.45 - 0.2;
+        bodyX = 0.14 + sway; bodyY = 2.15; spineX = 0.14; spineYpos = 2.45 - 0.12;
+        bodyRoll = 0.075 + Math.sin(t * 1.3) * 0.045;
         armRx = 0.5; armRz = -0.2; elbowRx = 0.1; armLx = 0.45; armLz = 0.25; elbowLx = 0.1;
-        headX = 0.55; legLx = 0.58 * (1 - k * 0.4); legRx = -0.4; kneeLx = 0.9; kneeRx = 0.8;
+        headX = 0.45; legLx = 0.58 * (1 - k * 0.4); legRx = -0.4; kneeLx = 0.9; kneeRx = 0.8;
         lambda = 10;
         break;
       }
       case 'stagger': {
-        const sway = Math.sin(t * 2.4) * 0.03;
-        bodyX = 0.58 + sway; bodyY = 2.15 - 0.5; spineX = 0.24; spineY = Math.sin(t * 1.9) * 0.06; spineYpos = 2.45 - 0.1;
-        armRx = 0.3; armRz = -0.12; elbowRx = 0.05; armLx = 0.35; armLz = 0.18; elbowLx = 0.05;
-        headX = 0.42; legLx = -0.2; legRx = 0.22; kneeLx = 0.5; kneeRx = 0.4;
+        // v4.2 knee-drop: the wide-hemmed static colossus compresses down from its soles (kneelComp 22 %), bows a
+        // little, hangs its head and lets the torso tilt/sway — the hem stays planted on the flagstones
+        const sway = Math.sin(t * 2.4) * 0.022;
+        bodyX = 0.12 + sway; bodyY = 2.15; spineX = 0.14; spineY = Math.sin(t * 1.9) * 0.06; spineZ = Math.sin(t * 1.7 + 0.4) * 0.16; spineYpos = 2.45 - 0.12;
+        bodyRoll = 0.085 + Math.sin(t * 1.7 + 0.4) * 0.06;
+        armRx = 0.55; armRz = -0.15; elbowRx = 0.14; armLx = 0.45; armLz = 0.2; elbowLx = 0.1;
+        headX = 0.45; legLx = 0.62; legRx = -0.42; kneeLx = 1.15; kneeRx = 0.85;
         lambda = 16;
         break;
       }
       case 'stunned': {
-        const sway = Math.sin(t * 1.7) * 0.04;
-        bodyX = 0.62 + sway; bodyY = 2.15 - 0.95; spineX = 0.3; spineY = Math.sin(t * 1.3) * 0.07; spineYpos = 2.45 - 0.18;
-        armRx = 0.55; armRz = -0.2; elbowRx = 0.1; armLx = 0.5; armLz = 0.25; elbowLx = 0.1;
-        headX = 0.55; legLx = 0.55; legRx = -0.35; kneeLx = 0.85; kneeRx = 0.75;
+        const sway = Math.sin(t * 1.7) * 0.028;
+        bodyX = 0.13 + sway; bodyY = 2.15; spineX = 0.14; spineY = Math.sin(t * 1.3) * 0.07; spineZ = Math.sin(t * 1.4 + 1.1) * 0.14; spineYpos = 2.45 - 0.12;
+        bodyRoll = 0.075 + Math.sin(t * 1.4 + 1.1) * 0.055;
+        armRx = 0.6; armRz = -0.22; elbowRx = 0.12; armLx = 0.55; armLz = 0.26; elbowLx = 0.1;
+        headX = 0.48; legLx = 0.6; legRx = -0.45; kneeLx = 1.1; kneeRx = 0.9;
         lambda = 14;
         break;
       }
@@ -3852,6 +4078,43 @@ export class Game {
       rig.modelPivot.rotation.z = rig.spine.rotation.z * 0.9;
       rig.modelPivot.position.y = (rig.spine.position.y - 2.45) * 0.7;
       rig.setFlash(clamp(b.hitFlash, 0, 1) * 0.95, p2 ? 0xffb070 : 0xffd9a6);
+    }
+
+    // ---- v4.2 hit reaction: backward reel impulse (heavy / parry / art) + forced kneel-buckle overlay
+    const rt = Math.min(b.reelT, b.reelDur);
+    const reelK = b.reelDur > 0 && rt < b.reelDur ? b.reel * Math.exp(-rt * 9.5) * Math.cos(rt * 14) : 0;
+    let buckleK = 0;
+    if (b.kneelDur > 0 && b.kneelT < b.kneelDur) {
+      const u = clamp(b.kneelT / b.kneelDur, 0, 1);
+      buckleK = b.kneelAmp * Math.sin(Math.PI * Math.pow(u, 0.72));
+    }
+    const stateKneel = (b.state === 'stagger' || b.state === 'stunned') ? 1
+      : (b.state === 'last_stand' ? 0.92
+      : (b.state === 'phase_shift' ? Math.sin(Math.PI * clamp(b.stateT / Math.max(0.01, b.stateDur) * 1.15, 0, 1)) : 0));
+    this.bossReelShape = reelK; this.bossKneelK = Math.max(stateKneel, buckleK);
+    if (rig.attached) {
+      if (Math.abs(reelK) > 0.001) {
+        // the upper body snaps backwards from the hip and the torso — never from the feet (the robe stays planted)
+        rig.body.rotation.x -= 0.115 * reelK;
+        rig.modelPivot.rotation.x -= 0.135 * reelK;
+        rig.body.position.y += 0.03 * Math.max(0, reelK);
+      }
+      if (buckleK > 0.001) {
+        // knee-buckle: slight bow + torso tilt & sway; the silhouette compression comes from _applySquash(kneelK)
+        const tilt = 0.10 + Math.sin(t * 2.1) * 0.06;
+        rig.body.rotation.x += 0.12 * buckleK;
+        rig.body.rotation.z += tilt * buckleK;
+        rig.modelPivot.rotation.x += 0.06 * buckleK;
+        rig.modelPivot.rotation.z += 0.08 * buckleK * Math.sin(t * 1.6 + 0.5);
+        rig.spine.rotation.x += 0.05 * buckleK;
+        rig.head.rotation.x += 0.10 * buckleK;
+      }
+      // ---- v4.2 elastic squash & stretch + knee compression + floor-clearance clamp (robe hem / sword tip never sink)
+      this._applySquash(rig, this.hitstop > 0 ? 0 : dt, Math.max(stateKneel, buckleK));
+      this._floorClampRig(rig, bgy, 0.004);
+      const wl = this._nearestWarmLight(b.pos.x, b.pos.z, false);
+      const prox = clamp(1 - wl.d / 7.5, 0, 1);
+      this._updateSheen(rig, wl, 0.17 + (p2 ? 0.10 : 0) + (stateKneel > 0.5 ? 0.08 : 0) + 0.08 * prox);
     }
 
     // v3.1 warm rim light hugging the Warden's back (camera-relative) — the silhouette pops out of the haze
@@ -4158,6 +4421,7 @@ export class Game {
     this.effects.updateShake(sdt);
     this.updateCamera(sdt);
     this.updatePoses(sdt);
+    this._updateMotionBlur(sdt);
     this.updateWarnings(sdt);
     this.hud.update(sdt);
     this._updateBarks(dt);
@@ -4225,6 +4489,7 @@ export class Game {
     this._poseBoss(dt);
     this.updateWarnings(dt);
     this.reticle.visible = false;
+    this.motionBlur.k = 0; this.motionBlur.target = 0;
   }
 
   _showEnd(kind) {
@@ -4435,6 +4700,71 @@ export class Game {
       bossGlintFired: !!b.glintFired,
       playerModelTri: this.playerRig.modelMesh ? Math.round((this.playerRig.modelMesh.geometry.index ? this.playerRig.modelMesh.geometry.index.count : this.playerRig.modelMesh.geometry.attributes.position.count) / 3) : 0,
       bossModelAttached: !!this.bossRig.attached, playerModelAttached: !!this.playerRig.attached,
+      // ---- v4.2 graphical / hit-feel telemetry (full readout in getV42 / __SOULS_DEBUG__.v42())
+      motionBlurK: +this.motionBlur.k.toFixed(3), motionBlurTag: this.motionBlur.tag,
+      bossSquashY: +this.bossRig.squash.y.toFixed(4), playerSquashY: +this.playerRig.squash.y.toFixed(4),
+      bossReelShape: +this.bossReelShape.toFixed(3), bossKneelK: +this.bossKneelK.toFixed(3),
+      bossBodyX: +this.bossRig.body.rotation.x.toFixed(3), bossBodyY: +this.bossRig.body.position.y.toFixed(3),
+    };
+  }
+
+  // ================================================================ v4.2 graphical / hit-feel readout
+  /** Squash & stretch, boss hit reaction, motion blur, warm sheen, cloth colliders, floor clamp, sword anchor. */
+  getV42() {
+    const pr = this.playerRig, br = this.bossRig, b = this.boss, mb = this.motionBlur, cape = pr.cape;
+    const sqInfo = (rg) => ({
+      k: +rg.squash.k.toFixed(4), t: +rg.squash.t.toFixed(3), dur: rg.squash.dur,
+      y: +rg.squash.y.toFixed(4), xz: +rg.squash.xz.toFixed(4),
+      kneelComp: +(rg.squash.kneelComp || 0).toFixed(4), totalY: +(rg.squash.totalY ?? rg.squash.y).toFixed(4),
+      scaleY: +rg.holder.scale.y.toFixed(4), scaleXZ: +rg.holder.scale.x.toFixed(4), baseScale: rg.baseScale,
+      count: rg.squash.count, peak: +rg.squash.peak.toFixed(4), lastAmt: +rg.squash.lastAmt.toFixed(4),
+    });
+    const anchorCheck = (rig) => {
+      if (!rig || !rig.model || !rig.swordLine || !rig.sword) return null;
+      const md = rig.swordLine;
+      const want = new THREE.Vector3(md.modelHilt[0], md.modelHilt[1] + md.footY, md.modelHilt[2]);
+      const holderErr = rig.sword.position.distanceTo(want) * rig.scale;
+      const wa = rig.sword.getWorldPosition(new THREE.Vector3());
+      const wb = rig.model.localToWorld(new THREE.Vector3(md.modelHilt[0], md.modelHilt[1], md.modelHilt[2]));
+      return { holderLocalErrM: +holderErr.toFixed(4), worldErrM: +wa.distanceTo(wb).toFixed(4), anchorWorld: [wa.x, wa.y, wa.z].map((v) => +v.toFixed(3)), bladeWorld: [wb.x, wb.y, wb.z].map((v) => +v.toFixed(3)), footY: md.footY };
+    };
+    const capeTipIdx = (cape.count - 1) * 3;
+    return {
+      squash: {
+        boss: sqInfo(br), player: sqInfo(pr),
+        volumeErrBoss: +(br.squash.xz * br.squash.xz * br.squash.y - 1).toFixed(4),
+        volumeErrPlayer: +(pr.squash.xz * pr.squash.xz * pr.squash.y - 1).toFixed(4),
+        maxAmpBoss: V42_SQUASH.bossMax, maxAmpPlayer: V42_SQUASH.playerMax, total: this.v42.squashCount,
+      },
+      reaction: {
+        state: b.state, stateT: +b.stateT.toFixed(3), reel: +b.reel.toFixed(3), reelT: +b.reelT.toFixed(3), reelDur: b.reelDur,
+        reelShape: +this.bossReelShape.toFixed(4), kneelK: +this.bossKneelK.toFixed(3), kneelT: +b.kneelT.toFixed(3), kneelDur: b.kneelDur, kneelAmp: b.kneelAmp,
+        bodyX: +br.body.rotation.x.toFixed(3), bodyY: +br.body.position.y.toFixed(3), bodyZ: +br.body.rotation.z.toFixed(3),
+        modelPivotX: +br.modelPivot.rotation.x.toFixed(3), modelPivotZ: +br.modelPivot.rotation.z.toFixed(3),
+        headX: +br.head.rotation.x.toFixed(3), spineX: +br.spine.rotation.x.toFixed(3), spineZ: +br.spine.rotation.z.toFixed(3),
+        sink: +(2.15 - br.body.position.y).toFixed(3), kneelRaised: +br.floorClampRaised.toFixed(3), kneelPenRaw: +br.floorPenRaw.toFixed(3),
+        hipY: +br.body.position.y.toFixed(3), reelCount: b.reelCount || 0, kneelCount: b.kneelCount || 0, totalReel: this.v42.reelCount, totalKneel: this.v42.kneelCount,
+      },
+      blur: { k: +mb.k.toFixed(3), target: +mb.target.toFixed(3), tag: mb.tag, peak: +mb.peak.toFixed(3), count: mb.count, activeFrames: mb.activeFrames, hold: +mb.hold.toFixed(3) },
+      sheen: {
+        player: { compiled: pr.sheenList.length > 0, shaderMats: pr.sheenList.length, materials: pr.materials.length, k: +pr.sheen.k.toFixed(3), power: pr.sheen.power, light: pr.sheen.light },
+        boss: { compiled: br.sheenList.length > 0, shaderMats: br.sheenList.length, materials: br.materials.length, k: +br.sheen.k.toFixed(3), power: br.sheen.power, light: br.sheen.light },
+      },
+      cloth: {
+        cape: {
+          nodes: cape.count, collide: cape.collide, visible: cape.mesh.visible,
+          stats: cape.stats, totals: cape.totals,
+          tip: [+cape.pos[capeTipIdx].toFixed(2), +cape.pos[capeTipIdx + 1].toFixed(2), +cape.pos[capeTipIdx + 2].toFixed(2)],
+        },
+        floorClamp: {
+          playerRaised: +pr.floorClampRaised.toFixed(3), playerCount: pr.floorClampCount, playerPenRaw: +pr.floorPenRaw.toFixed(3), playerMinY: +pr.floorMinY.toFixed(3),
+          bossRaised: +br.floorClampRaised.toFixed(3), bossCount: br.floorClampCount, bossPenRaw: +br.floorPenRaw.toFixed(3), bossMinY: +br.floorMinY.toFixed(3),
+          playerSamples: pr.floorSamples ? pr.floorSamples.length / 3 : 0, bossSamples: br.floorSamples ? br.floorSamples.length / 3 : 0,
+        },
+      },
+      swordAnchor: { player: anchorCheck(pr), boss: anchorCheck(br) },
+      reflection: this.arena && this.arena.reflection ? this.arena.reflection.info() : null,
+      chimneyAura: this.arena && this.arena.chimneyAuraInfo ? this.arena.chimneyAuraInfo() : null,
     };
   }
 
