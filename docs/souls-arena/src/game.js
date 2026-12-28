@@ -58,6 +58,9 @@ const COUNTER_STEP_DMG = 46;
 const COUNTER_WINDOW = 1.2;
 const ONESHOT_HP_FRAC = 0.15;
 const HITSTOP = { light: [0.045, 0.06, 0.075], heavy: 0.095, parry: 0.13, riposte: 0.15, hurt: 0.065, arts: 0.095 };
+// ---- v4.1 affordance pass — the cross glint fires this long before a parryable strike lands, so a press on the glint
+//      lands inside the 0.03–0.20 s parry window (0.16 s lead → hit arrives ≈ 0.15-0.18 s after the press)
+const PARRY_GLINT_LEAD = 0.16;
 
 const LIGHT_DMG = [14, 16, 24];
 const LIGHT_POSTURE = [9, 10, 15];
@@ -144,6 +147,9 @@ export class Game {
     this.quality = 'mid';
     this.vow = 'none';
     this.playerParryWindow = 0.20;
+    // v4.1 affordance: parry-window glint state (set when the Warden's blade / chest rune flashes before a parryable strike)
+    this.parryGlint = { active: false, t: 0, dur: 0.20, kind: '', stateDur: 0, lead: 0, x: 0, y: 0, z: 0, chest: [0, 0, 0] };
+    this.parryGlintCount = 0;
     // ---- v3 story / endings / killcam state
     this.profile = this.loadProfile();
     this.lastStandUsed = false; this.lastBark = ''; this._barkDone = {}; this._barkQueue = []; this._barkPrio = 0; this._barkT = 0;
@@ -691,6 +697,8 @@ export class Game {
     // v3 reset: story state, killcam, intro
     this.lastStandUsed = false; this.lastBark = ''; this._barkDone = {}; this._barkQueue = []; this._barkPrio = 0; this._barkT = 0;
     this.doubleStage = 0; this._psStunDone = false; this._psCollapseDone = false;
+    this.parryGlint = { active: false, t: 0, dur: 0.20, kind: '', stateDur: 0, lead: 0, x: 0, y: 0, z: 0, chest: [0, 0, 0] };
+    this.parryGlintCount = 0;
     this.epilogueActive = false; this.epilogueT = 0; this.choiceStarted = false; this.choiceActive = false; this.choiceT = 0;
     this.endingShown = ''; this.endingChoice = ''; this.deathCamT = 0;
     this.killcam = { active: false, t: 0, dur: 2.6, kind: '', skipped: false, samples: [] };
@@ -752,7 +760,7 @@ export class Game {
     b.wave = null; b.burning = false; b.burnTickT = 0; b.burnEmberAcc = 0; b.burnBannerShown = false;
     b.hitFlash = 0; b.walkPhase = 0; b.moveAmt = 0; b.chargeLocked = false;
     b.hitApplied = false; b.whirlTick = 0; b.whirlEnvDone = false; b.whirlEmberAcc = 0;
-    b.slamDelayed = false; b.rubbleStumbled = false;
+    b.slamDelayed = false; b.rubbleStumbled = false; b.glintFired = false;
   }
 
   _resetActorTransient() {
@@ -1835,7 +1843,7 @@ export class Game {
   // ================================================================ boss damage / state helpers
   setBossState(s, dur = 0) {
     const b = this.boss;
-    b.state = s; b.stateT = 0; b.stateDur = dur; b.hitApplied = false;
+    b.state = s; b.stateT = 0; b.stateDur = dur; b.hitApplied = false; b.glintFired = false;      // v4.1: one glint per telegraph
     if (s === 'charge_go') { b.chargeDist = 0; b.chargeHitPlayer = false; b.rubbleStumbled = false; }
     if (s === 'whirl_spin') { b.whirlTick = 0; b.whirlEnvDone = false; b.whirlEmberAcc = 0; }
   }
@@ -2087,7 +2095,7 @@ export class Game {
       const bx = this.boss.pos.x - p.pos.x, bz = this.boss.pos.z - p.pos.z, bl = Math.hypot(bx, bz) || 1;
       this.effects.shakeDir(bx / bl, bz / bl, 0.5, 0.2);
       this.addCamFx(0.55, 0.3, -bx / bl, -bz / bl);
-      this.effects.shockwave({ x: p.pos.x + (bx / bl) * 0.8, z: p.pos.z + (bz / bl) * 0.8, r0: 0.3, r1: 3.0, dur: 0.3, color: 0xffe6b0, opacity: 0.95 });
+      this.effects.shockwave({ x: p.pos.x + (bx / bl) * 0.8, z: p.pos.z + (bz / bl) * 0.8, r0: 0.3, r1: 3.0, dur: 0.3, color: 0xffe6b0, opacity: 0.8 });
       p.perfectFlashT = 0.3;                          // gold rim flash on the knight + Warden (applied in _posePlayer)
       if (this.boss && this.boss.hitFlash !== undefined) this.boss.hitFlash = Math.max(this.boss.hitFlash, 0.9);
     }
@@ -2096,10 +2104,14 @@ export class Game {
     // metal sparks at the blade crossing
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     const cp = new THREE.Vector3(p.pos.x + fx * 0.85, 1.35, p.pos.z + fz * 0.85);
-    this.effects.sparks(cp, { count: 34, color: 0xfff0c4, speed: 11, life: 0.5, size: 0.26, gravity: 12, up: 2 });
-    this.effects.sparks(cp, { count: 12, color: 0xffc466, speed: 6, life: 0.36, size: 0.2, gravity: 8 });
-    this.effects.glow(cp, { size: 1.8, life: 0.18, color: 0xfff2cc, o0: 0.42 });
-    this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.3, r1: 2.4, dur: 0.3, color: 0xfff0c0, opacity: 0.9 });
+    // v4.1: the clash flash is a crisp cross star right at the blade crossing plus a tight spark burst — the old
+    // wide soft halo washed the whole knight out through bloom, so only a whisper of glow stays now
+    this.effects.glint(cp, { size: 1.9, life: 0.18, color: 0xfff6dc, o0: 0.9, rot: 0.0 });
+    this.effects.glint(cp, { size: 1.2, life: 0.16, color: 0xffc466, o0: 0.75, rot: Math.PI / 4 });
+    this.effects.sparks(cp, { count: 22, color: 0xfff0c4, speed: 11, life: 0.5, size: 0.19, gravity: 12, up: 2 });
+    this.effects.sparks(cp, { count: 8, color: 0xffc466, speed: 6, life: 0.36, size: 0.15, gravity: 8 });
+    this.effects.glow(cp, { size: 0.8, life: 0.12, color: 0xfff2cc, o0: 0.14 });
+    this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.3, r1: 2.4, dur: 0.3, color: 0xfff0c0, opacity: 0.72 });
     this.audio.parry();
     this._addEmber(24);
     // boss recoils, posture surges (KNEEL oath may cap the posture gain)
@@ -2311,6 +2323,61 @@ export class Game {
     if (w.r >= w.maxR) this.boss.wave = null;
   }
 
+  // ================================================================ v4.1 PARRY-WINDOW GLINT
+  /** Seconds until the Warden's next *parryable* strike actually lands, or -1 when none is coming
+   *  (charge / whirl / shockwave / chimneys are not parryable → no glint, the tell stays honest). */
+  _parryStrikeIn(b) {
+    switch (b.state) {
+      case 'sweep_tele': return b.slamDelayed ? -1 : (b.stateDur - b.stateT) + 0.07;   // sweep_hit lands 0.07 s in
+      case 'sweep2_tele': return (b.stateDur - b.stateT) + 0.07;
+      case 'slam_tele': return b.slamDelayed ? -1 : (b.stateDur - b.stateT);            // delayed slam lands after slam_hold
+      case 'slam_hold': return b.stateDur - b.stateT;
+      default: return -1;
+    }
+  }
+
+  /** Fires the cross glint on the greatsword blade + chest rune once per telegraph, PARRY_GLINT_LEAD before impact. */
+  _updateParryGlint(dt) {
+    const pg = this.parryGlint;
+    if (pg.active) { pg.t += dt; if (pg.t >= pg.dur) pg.active = false; }
+    const b = this.boss;
+    if (b.state === 'dead') return;
+    const rem = this._parryStrikeIn(b);
+    if (b.glintFired || rem < 0 || rem > PARRY_GLINT_LEAD) return;
+    b.glintFired = true;
+    this._fireParryGlint(rem);
+  }
+
+  _fireParryGlint(rem) {
+    const b = this.boss, rig = this.bossRig;
+    if (!rig || !rig.attached) return null;
+    rig.root.updateMatrixWorld(true);
+    // blade point: 42 % down the greatsword line measured on the GLB (hilt → planted tip), taken through the
+    // mounted model's own matrix so it rides every swing / coil; chest point: the ember sigil on the breastplate
+    const sl = rig.swordLine || { hilt: [0, 0.5, 0.4], tip: [0, -1, 0.5] };
+    const blade = new THREE.Vector3(
+      sl.hilt[0] + (sl.tip[0] - sl.hilt[0]) * 0.42,
+      sl.hilt[1] + (sl.tip[1] - sl.hilt[1]) * 0.42,
+      sl.hilt[2] + (sl.tip[2] - sl.hilt[2]) * 0.42);
+    if (rig.model) rig.model.localToWorld(blade); else rig.sword.getWorldPosition(blade);
+    const chest = rig.coreGlow.getWorldPosition(new THREE.Vector3());
+    // ① sharp cross glint: long cold-white flare on the greatsword blade, gold echo inside it, cool diamond on the chest rune
+    this.effects.glint(blade, { size: 3.3, life: 0.20, color: 0xe6f3ff, o0: 0.95, rot: 0.05 });
+    this.effects.glint(blade, { size: 2.0, life: 0.20, color: 0xffd98a, o0: 0.80, rot: -0.18 });
+    this.effects.glint(chest, { size: 1.7, life: 0.18, color: 0xbfe4ff, o0: 0.82, rot: Math.PI / 4 });
+    // ② cold + gold spark flicker (never a wide blob — the silhouette stays readable)
+    this.effects.sparks(blade, { count: 10, color: 0xcfe8ff, speed: 5.5, life: 0.22, size: 0.15, gravity: 4, up: 1.2 });
+    this.effects.sparks(blade, { count: 8, color: 0xffd27a, speed: 4.6, life: 0.24, size: 0.14, gravity: 4, up: 1.0 });
+    this.effects.glow(chest, { size: 0.9, life: 0.14, color: 0xcfe6ff, o0: 0.22 });
+    this.parryGlint = {
+      active: true, t: 0, dur: 0.20, kind: b.state, stateDur: +b.stateDur.toFixed(2), lead: +rem.toFixed(3),
+      x: +blade.x.toFixed(2), y: +blade.y.toFixed(2), z: +blade.z.toFixed(2),
+      chest: [+chest.x.toFixed(2), +chest.y.toFixed(2), +chest.z.toFixed(2)],
+    };
+    this.parryGlintCount++;
+    return this.parryGlint;
+  }
+
   updateBoss(dt) {
     const b = this.boss, p = this.player, arena = this.arena;
     if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 9);
@@ -2320,6 +2387,7 @@ export class Game {
     }
     b.stateT += dt;
     if (b.state === 'phase_shift') { this._updatePhaseShift(dt); return; }
+    this._updateParryGlint(dt);      // v4.1: pre-strike tell (before the state switch so it uses the telegraph state)
     if (b.state === 'last_stand') {
       if (b.stateT >= b.stateDur) {
         b.hp = 120; b.posture = 0;
@@ -3532,7 +3600,7 @@ export class Game {
       rig.modelPivot.position.y = (rig.spine.position.y - 1.04) * 0.5 + (rig.chest.position.y - 1.44) * 0.55;
       const hitK = clamp(p.flashT / 0.30, 0, 1);
       const perfK = clamp(p.perfectFlashT / 0.34, 0, 1);
-      const flK = Math.max(hitK * 0.95, perfK * 0.55);
+      const flK = Math.max(hitK * 0.95, perfK * 0.34);
       rig.setFlash(flK, perfK > hitK ? 0xffd27a : 0xff5a3a);
       // afterimage ghost for the hit frame / perfect dodge flash
       if (perfK > 0.8 && p.counterWindow > COUNTER_WINDOW - 0.02 && p.counterWindow > 0) this._spawnAfterimage(0xe0a860, 0.36, 0.3);
@@ -4083,7 +4151,7 @@ export class Game {
     this.updateBoss(sdt);
     if (this.tutorial.active) this._updateTutorial(sdt);
     if (this.boss.wave) this.updateWave(sdt);
-    this.arena.update(sdt);
+    this.arena.update(sdt, { px: this.player.pos.x, pz: this.player.pos.z, bx: this.boss.pos.x, bz: this.boss.pos.z });
     this._drainArenaEvents();
     this.effects.update(sdt);
     if (this.afterimage) this.afterimage.update(sdt);
@@ -4359,8 +4427,30 @@ export class Game {
       shakeDirNow: [+this.effects.shakeDirX.toFixed(3), +this.effects.shakeDirZ.toFixed(3)],
       lastDuck: this.audio.lastDuck || null, duckCount: this.audio.duckCount || 0,
       playerFlashT: +(p.flashT || 0).toFixed(2), bossFlashK: +b.hitFlash.toFixed(2),
+      // ---- v4.1 affordance telemetry
+      parryGlintActive: !!this.parryGlint.active, parryGlintKind: this.parryGlint.kind || '',
+      parryGlintT: +this.parryGlint.t.toFixed(3), parryGlintLead: this.parryGlint.lead || 0,
+      parryGlintCount: this.parryGlintCount || 0, parryGlintPos: [this.parryGlint.x, this.parryGlint.y, this.parryGlint.z],
+      glintsActive: this.effects.glintActiveCount ? this.effects.glintActiveCount() : 0,
+      bossGlintFired: !!b.glintFired,
       playerModelTri: this.playerRig.modelMesh ? Math.round((this.playerRig.modelMesh.geometry.index ? this.playerRig.modelMesh.geometry.index.count : this.playerRig.modelMesh.geometry.attributes.position.count) / 3) : 0,
       bossModelAttached: !!this.bossRig.attached, playerModelAttached: !!this.playerRig.attached,
+    };
+  }
+
+  // ================================================================ v4.1 affordance readout
+  /** Pillar seam/ring stages, brazier highlight + spill, and the parry glint — all in one snapshot. */
+  getAffordance() {
+    const a = this.arena.affordanceSnapshot ? this.arena.affordanceSnapshot() : { pillars: [], braziers: [] };
+    return {
+      ...a,
+      glint: {
+        active: !!this.parryGlint.active, t: +this.parryGlint.t.toFixed(3), dur: this.parryGlint.dur, kind: this.parryGlint.kind || '',
+        lead: this.parryGlint.lead || 0, count: this.parryGlintCount || 0, sprites: this.effects.glintActiveCount ? this.effects.glintActiveCount() : 0,
+        pos: [this.parryGlint.x, this.parryGlint.y, this.parryGlint.z], chest: this.parryGlint.chest || [0, 0, 0],
+        last: this.effects.lastGlint || null,
+      },
+      parryWindow: { start: 0.03, end: this.playerParryWindow, buffered: INPUT_BUFFER },
     };
   }
 

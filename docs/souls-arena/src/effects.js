@@ -133,6 +133,20 @@ export class Effects {
     this.emberPool = makeSpritePool(scene, tex.spark, 64, THREE.AdditiveBlending);
     this.ghostPool = makeSpritePool(scene, tex.ghost, 14, THREE.AdditiveBlending);
 
+    // v4.1 affordance: parry-window cross glints — sharp four-point star sprites with their own snap-out envelope
+    this.glintPool = [];
+    if (tex.glint) {
+      for (let i = 0; i < 12; i++) {
+        const mat = new THREE.SpriteMaterial({ map: tex.glint, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+        const sp = new THREE.Sprite(mat);
+        sp.visible = false; sp.renderOrder = 7;
+        scene.add(sp);
+        this.glintPool.push({ active: false, sprite: sp, life: 0, maxLife: 0.2, size: 2.4, o0: 0.95, rot: 0 });
+      }
+    }
+    this.glintCount = 0;
+    this.lastGlint = null;
+
     // shockwave rings (flat on floor)
     this.rings = [];
     const ringGeo = new THREE.RingGeometry(0.925, 1.0, 80, 1);
@@ -258,12 +272,24 @@ export class Effects {
     }
   }
 
-  embers(pos, { count = 1, spread = 0.6, up = 1.6, size = 0.14, life = 1.0, color = 0xff8a3c } = {}) {
+  embers(pos, { count = 1, spread = 0.6, up = 1.6, size = 0.14, life = 1.0, color = 0xff8a3c, coneDir = null, coneSpread = 0.5, speed = 3.2 } = {}) {
     count = this._n(count);
     for (let i = 0; i < count; i++) {
+      let vx, vy, vz;
+      if (coneDir) {
+        // v4.1: directional ember spill (toppling braziers pour their coals along the fall vector)
+        const l = Math.hypot(coneDir.x, coneDir.z) || 1;
+        const dx = coneDir.x / l, dz = coneDir.z / l;
+        const a = rand(-coneSpread, coneSpread), sp = rand(0.45, 1) * speed;
+        const c = Math.cos(a), s = Math.sin(a);
+        vx = (dx * c - dz * s) * sp; vz = (dx * s + dz * c) * sp;
+        vy = rand(0.25, 1) * up;
+      } else {
+        vx = rand(-0.4, 0.4); vz = rand(-0.4, 0.4); vy = rand(0.5, 1) * up;
+      }
       this._spawn(this.emberPool, {
         x: pos.x + rand(-spread, spread), y: pos.y + rand(0, 0.2), z: pos.z + rand(-spread, spread),
-        vx: rand(-0.4, 0.4), vy: rand(0.5, 1) * up, vz: rand(-0.4, 0.4), grav: -0.5, drag: 0.7,
+        vx, vy, vz, grav: -0.5, drag: 0.7,
         life: life * rand(0.6, 1.3), s0: size * rand(0.7, 1.4), s1: size * 0.15, o0: 0.95, o1: 0, color,
       });
     }
@@ -274,6 +300,23 @@ export class Effects {
       x: pos.x, y: pos.y, z: pos.z, vx: 0, vy: 0, vz: 0, life, s0: size, s1: s1 ?? size * 1.7, o0, o1: 0, color,
     });
   }
+
+  /** v4.1 affordance: short, sharp cross glint — snaps out to full size in the first ~30 % of its life, then collapses. */
+  glint(pos, { size = 2.4, life = 0.2, color = 0xffffff, o0 = 0.95, rot = 0 } = {}) {
+    if (!this.glintPool.length) return null;
+    let g = this.glintPool[0];
+    for (const q of this.glintPool) { if (!q.active) { g = q; break; } if (q.life / q.maxLife > g.life / g.maxLife) g = q; }
+    g.active = true; g.life = 0; g.maxLife = life; g.size = size; g.o0 = o0; g.rot = rot;
+    const s = g.sprite;
+    s.visible = true; s.position.set(pos.x, pos.y, pos.z);
+    s.material.color.setHex(color); s.material.opacity = o0; s.material.rotation = rot;
+    s.scale.set(size * 0.55, size * 0.55, 1);
+    this.glintCount++;
+    this.lastGlint = { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2), size, life, color };
+    return g;
+  }
+
+  glintActiveCount() { let n = 0; for (const g of this.glintPool) if (g.active) n++; return n; }
 
   ghost(pos, { yaw = 0, life = 0.26, color = 0xe8e0c8, yOffset = 0, scale = 1 } = {}) {
     const p = this._spawn(this.ghostPool, {
@@ -398,6 +441,19 @@ export class Effects {
     this._updatePool(this.emberPool, dt, 1);
     this._updatePool(this.ghostPool, dt, 1);
 
+    // v4.1 glints: fast snap-out then rapid fade (sharp cross, never a soft blob)
+    for (const g of this.glintPool) {
+      if (!g.active) continue;
+      g.life += dt;
+      const k = clamp(g.life / g.maxLife, 0, 1);
+      const pop = easeOutCubic(Math.min(1, k * 3.2));
+      const sc = g.size * (0.55 + 0.6 * pop);
+      g.sprite.scale.set(sc, sc, 1);
+      g.sprite.material.opacity = g.o0 * Math.pow(1 - k, 1.7) * (0.35 + 0.65 * pop);
+      g.sprite.material.rotation = g.rot + k * 0.08;
+      if (k >= 1) { g.active = false; g.sprite.visible = false; }
+    }
+
     for (const r of this.rings) {
       if (!r.active) continue;
       r.life += dt;
@@ -479,7 +535,9 @@ export class Effects {
     for (const r of this.ribbons) { r.active = false; r.mesh.visible = false; }
     for (const b of this.bolts) { b.active = false; b.mesh.visible = false; }
     for (const c of this.cracks) { c.active = false; c.mesh.visible = false; }
+    for (const g of this.glintPool) { g.active = false; g.sprite.visible = false; }
     for (const t of this.trails) t.clear();
     this.dirShakes.length = 0; this.shakeDirX = 0; this.shakeDirZ = 0; this.shakeDirR = 0; this.trauma = 0;
+    this.lastGlint = null;
   }
 }

@@ -510,6 +510,19 @@ export class Arena {
       const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xffb24a, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
       const glow = new THREE.Sprite(glowMat); glow.scale.set(2.8, 3.6, 1); glow.position.set(0, 2.8, 0); group.add(glow);
 
+      // v4.1 affordance ①: gold seam shell (rune-jointed kintsugi seams) stays on an intact column as a restrained
+      // amber whisper of "breakable" — and flares brighter the moment the stone cracks (hp 1).
+      const seamMat = new THREE.MeshBasicMaterial({ map: this.tex.seam, color: 0xffb25a, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide });
+      const seamShell = new THREE.Mesh(crackGeo, seamMat);
+      seamShell.position.y = 0.72 + 2.2; seamShell.renderOrder = 2;
+      group.add(seamShell);
+
+      // v4.1 affordance ①b: thin oath rune ring laid on the flagstones around the plinth (turns slowly, brighter when cracked)
+      const ringGroup = new THREE.Group(); ringGroup.position.set(0, 0.038, 0); group.add(ringGroup);
+      const ringMat = new THREE.MeshBasicMaterial({ map: this.tex.oathRing, color: 0xffb35c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+      const ring = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 3.5), ringMat);
+      ring.rotation.x = -Math.PI / 2; ring.renderOrder = 1; ringGroup.add(ring);
+
       // broken stub (shown after shatter) — sawtooth jagged remnant you can vault over
       const stub = new THREE.Group(); stub.position.set(x, 0, z); stub.visible = false; this.group.add(stub);
       stub.add(this._mesh(plinth1Geo, this._mats.stoneDark, 0, 0.15, 0));
@@ -538,6 +551,8 @@ export class Arena {
       this.pillars.push({
         index: i, x, z, hp: 2, maxHp: 2, intact: true, oath: OATH_NAMES[i],
         group, crackShell, crackMat, glow, glowMat, stub,
+        seamShell, seamMat, seamLevel: 0.20, ringGroup, ringMat, ring,
+        crumbAcc: 0, crumbCount: 0,
         colliderR: 0.95, vaultR: 0.82, vaultH: 0.95, flashT: 0,
         // v2.1 camera occlusion: fade-able material set + fade state (1 = opaque, CAM_FADE_OPACITY = ghost)
         shaftMat, fadeMats: [shaftMat, pm.stone, pm.stoneDark, pm.stoneLight, pm.gold], fadeOp: 1, occluded: false,
@@ -596,7 +611,8 @@ export class Arena {
         }
       }
       // bowl
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.3, 0.36, 12, 1, true), new THREE.MeshStandardMaterial({ color: 0x262a33, side: THREE.DoubleSide, roughness: 0.42, metalness: 0.9, envMapIntensity: 0.9, ...this._mm(0.5) }));
+      const bowlMat = new THREE.MeshStandardMaterial({ color: 0x262a33, side: THREE.DoubleSide, roughness: 0.42, metalness: 0.9, envMapIntensity: 0.9, emissive: 0xff7a2a, emissiveIntensity: 0, ...this._mm(0.5) });
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.3, 0.36, 12, 1, true), bowlMat);
       bowl.position.y = 1.0; inner.add(bowl);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.05, 6, 20), ironL);
       rim.rotation.x = Math.PI / 2; rim.position.y = 1.18; inner.add(rim);
@@ -630,12 +646,22 @@ export class Arena {
       const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending });
       const glow = new THREE.Sprite(glowMat); glow.position.set(0, 1.45, 0); glow.scale.set(2.8, 2.8, 1); inner.add(glow);
 
+      // v4.1 affordance ②: when the player or the Warden steps close, the brazier wakes up — an amber bowl glow
+      // plus a thin ground halo under the tripod ("this can be knocked over"), with a faint teetering sway.
+      const hlMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xffb050, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const hlGlow = new THREE.Sprite(hlMat); hlGlow.position.set(0, 1.22, 0); hlGlow.scale.set(2.2, 2.4, 1); inner.add(hlGlow);
+      const hlRingMat = new THREE.MeshBasicMaterial({ map: this.tex.ring, color: 0xffa94a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+      const hlRing = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.0), hlRingMat);
+      hlRing.rotation.x = -Math.PI / 2; hlRing.position.set(x, 0.046, z); hlRing.renderOrder = 2; this.group.add(hlRing);
+
       this.braziers.push({
         index: idx, x, z, x0: x, z0: z,
-        base, inner, flames, glow, glowMat,
+        base, inner, flames, glow, glowMat, bowlMat, hlGlow, hlMat, hlRing, hlRingMat,
         state: 'upright', t: 0, dur: 0.42,
         dir: new THREE.Vector3(0, 0, 1), zone: null,
         colliderR: 0.55, flashT: 0, emberAcc: idx * 0.03,
+        // v4.1 affordance state: proximity highlight (0..1), teeter sway, directional ember spill counter
+        hl: 0, hlTarget: 0, sway: 0, spillAcc: 0, spillCount: 0,
       });
     });
   }
@@ -1050,6 +1076,9 @@ export class Arena {
     pillar.crackShell.visible = true;
     pillar.crackMat.opacity = 1.0;
     pillar.glowMat.opacity = 0.55;
+    // v4.1: the seam layer flares up the instant the stone cracks (the update loop then holds it at the hot level)
+    pillar.seamLevel = Math.max(pillar.seamLevel, 0.42);
+    pillar.seamMat.opacity = 0.42;
     this.effects.sparks(new THREE.Vector3(pillar.x, 1.6 + rand(0, 1.5), pillar.z), { count: 10, color: 0xffc062, speed: 5, life: 0.4 });
     this.effects.dust(new THREE.Vector3(pillar.x, 0.6, pillar.z), { count: 4, spread: 0.5, size: 0.9, life: 0.6, alpha: 0.3 });
     if (this.audio.hitMaterial) this.audio.hitMaterial('stone'); else this.audio.shatter(false);
@@ -1064,6 +1093,9 @@ export class Arena {
     this._applyPillarFade(pillar, 1);      // v2.1: drop any ghost state so a shatter mid-fade stays clean
     pillar.group.visible = false;
     pillar.crackShell.visible = false;
+    pillar.seamShell.visible = false;
+    pillar.seamLevel = 0; pillar.seamMat.opacity = 0; pillar.crackMat.opacity = 0; pillar.glowMat.opacity = 0;
+    pillar.ringMat.opacity = 0;               // v4.1: the oath rune ring goes dark with the pillar (hidden with its group)
     pillar.stub.visible = true;
     const cx = pillar.x, cz = pillar.z;
     const d = dir ? { x: dir.x, z: dir.z } : { x: 0, z: 0 };
@@ -1305,6 +1337,13 @@ export class Arena {
     brazier.dir.set(dir.x / l, 0, dir.z / l);
     brazier.state = 'toppling'; brazier.t = 0;
     for (const f of brazier.flames) { f.slot.sprite.visible = false; }
+    // v4.1 affordance ②: the moment it tips, the coals start pouring along the fall vector (toward the Warden)
+    brazier.spillAcc = 0; brazier.spillCount = 0;
+    const dx = brazier.dir.x, dz = brazier.dir.z;
+    const rim = new THREE.Vector3(brazier.x0 + dx * 0.32, 1.22, brazier.z0 + dz * 0.32);
+    this.effects.embers(rim, { count: 9, spread: 0.22, up: 1.0, size: 0.19, life: 0.75, color: 0xffa044, coneDir: { x: dx, z: dz }, coneSpread: 0.34, speed: 3.8 });
+    this.effects.sparks(rim, { count: 10, color: 0xffb050, speed: 5.5, life: 0.4, size: 0.16, gravity: 9, up: 0.6, coneDir: { x: dx, z: dz }, coneSpread: 0.32 });
+    brazier.spillCount = 1;
     this.audio.fireIgnite();
     this.emit('brazier_toppling', { brazier });
     return 'toppling';
@@ -1318,7 +1357,12 @@ export class Arena {
     this.addScorch(fx, fz, 5.4);
     this.effects.dust(new THREE.Vector3(fx, 0.3, fz), { count: 8, spread: 0.7, up: 1.0, size: 1.7, life: 0.9, alpha: 0.35, color: 0x6e665a });
     this.effects.embers(new THREE.Vector3(fx, 0.5, fz), { count: 22, spread: 1.2, up: 2.4, size: 0.2, life: 1.1 });
+    // v4.1: the coals keep pouring along the fall line — a bright arrow from the bowl to where the fire will land
+    const dirV = { x: b.dir.x, z: b.dir.z };
+    this.effects.embers(new THREE.Vector3(fx - b.dir.x * 0.8, 0.45, fz - b.dir.z * 0.8), { count: 26, spread: 0.45, up: 1.7, size: 0.23, life: 1.0, color: 0xffa040, coneDir: dirV, coneSpread: 0.30, speed: 4.8 });
+    this.effects.sparks(new THREE.Vector3(fx, 0.35, fz), { count: 18, color: 0xffbe62, speed: 8, life: 0.5, size: 0.2, gravity: 10, up: 1.0, coneDir: dirV, coneSpread: 0.32 });
     this.effects.glow(new THREE.Vector3(fx, 1.2, fz), { size: 5.0, life: 0.35, color: 0xff8a3a, o0: 0.8 });
+    b.spillCount += 1;
     this.audio.fireIgnite();
     this.emit('fire_ignited', { brazier: b, zone });
   }
@@ -1418,6 +1462,26 @@ export class Arena {
   brokenPillarCount() { return this.pillars.filter((p) => !p.intact).length; }
   intactCrateCount() { return this.crates.filter((c) => c.alive).length; }
   uprightBrazierCount() { return this.braziers.filter((b) => b.state === 'upright').length; }
+
+  /** v4.1 affordance readout: pillar seam/ring stages + brazier highlight/spill (verification & capture). */
+  affordanceSnapshot() {
+    return {
+      pillars: this.pillars.map((p) => ({
+        index: p.index, oath: p.oath, intact: p.intact, hp: p.hp,
+        seamLevel: +p.seamLevel.toFixed(3), seamOpacity: +p.seamMat.opacity.toFixed(3),
+        crackOpacity: +p.crackMat.opacity.toFixed(3), glowOpacity: +p.glowMat.opacity.toFixed(3),
+        ringOpacity: +p.ringMat.opacity.toFixed(3), ringVisible: !!(p.ringGroup.visible && p.group.visible),
+        crumbCount: p.crumbCount,
+      })),
+      braziers: this.braziers.map((b) => ({
+        index: b.index, state: b.state, hl: +b.hl.toFixed(3), hlTarget: +b.hlTarget.toFixed(3),
+        hlGlowOpacity: +b.hlMat.opacity.toFixed(3), hlRingOpacity: +b.hlRingMat.opacity.toFixed(3),
+        bowlEmissive: +b.bowlMat.emissiveIntensity.toFixed(3), sway: +b.sway.toFixed(4),
+        innerRotZ: +b.inner.rotation.z.toFixed(4), spillCount: b.spillCount,
+        spillDir: [+b.dir.x.toFixed(3), +b.dir.z.toFixed(3)],
+      })),
+    };
+  }
   activeFireCount() { return this.fireZones.filter((z) => z.active && z.dur > 0).length; }
   debrisCount() { return this.stoneDebris.activeCount + this.woodDebris.activeCount + this.goldDebris.activeCount; }
 
@@ -1444,6 +1508,9 @@ export class Arena {
       p.intact = true; p.hp = p.maxHp;
       p.occluded = false; p.fadeOp = 1; this._applyPillarFade(p, 1);
       p.group.visible = true; p.crackShell.visible = false; p.crackMat.opacity = 0; p.glowMat.opacity = 0; p.flashT = 0;
+      p.seamShell.visible = true; p.seamLevel = 0.20; p.seamMat.opacity = 0.20;
+      p.ringGroup.visible = true; p.ringMat.opacity = 0.30; p.ring.scale.setScalar(1);
+      p.crumbAcc = 0; p.crumbCount = 0;
       p.stub.visible = false;
     }
     for (const o of this.boxOccluders) {
@@ -1454,6 +1521,9 @@ export class Arena {
       b.state = 'upright'; b.t = 0; b.zone = null;
       b.base.quaternion.identity();
       b.base.position.set(b.x0, 0, b.z0);
+      b.inner.rotation.set(0, 0, 0);
+      b.hl = 0; b.hlTarget = 0; b.sway = 0; b.spillAcc = 0; b.spillCount = 0;
+      b.hlMat.opacity = 0; b.hlRingMat.opacity = 0; b.bowlMat.emissiveIntensity = 0;
       for (const f of b.flames) { f.slot.sprite.visible = true; f.slot.owner = 'brazier'; }
     }
     for (const c of this.crates) { c.alive = true; c.mesh.visible = true; }
@@ -1489,9 +1559,11 @@ export class Arena {
   }
 
   // ------------------------------------------------------------ frame update
-  update(dt) {
+  update(dt, ctx = null) {
     this.time += dt;
     const t = this.time;
+    const ppx = ctx ? ctx.px : null, ppz = ctx ? ctx.pz : null;
+    const bpx = ctx ? ctx.bx : null, bpz = ctx ? ctx.bz : null;
 
     // ---- phase blend (EMBER UNBOUND)
     this.phaseK = damp(this.phaseK, this.phase === 2 ? 1 : 0, 2.6, dt);
@@ -1515,12 +1587,39 @@ export class Arena {
       w.mat.opacity = w.base + 0.25 * pk;
     }
 
-    // ---- pillars (crack pulse; v2.1: cracks + glow dim while the column is ghosted for the camera)
+    // ---- pillars (v4.1 affordance ①: restrained amber seams on a whole pillar → hot seams + crack shell +
+    //      heavier falling dust when cracked; oath rune ring on the flagstones stays with the intact column.
+    //      Everything dims while the column is ghosted for the camera, as in v2.1)
     for (const p of this.pillars) {
-      if (p.intact && p.hp === 1) {
-        const fadeK = p.fadeOp;
+      if (!p.intact) { p.seamMat.opacity = 0; p.ringMat.opacity = 0; continue; }
+      const fadeK = p.fadeOp;
+      const hot = p.hp === 1;
+      const target = hot ? 0.42 : 0.20;
+      p.seamLevel = damp(p.seamLevel, target, 6, dt);
+      const pulse = hot ? (0.92 + 0.08 * Math.sin(t * 5 + p.index)) : (0.86 + 0.14 * Math.sin(t * 1.4 + p.index * 1.9));
+      p.seamMat.opacity = p.seamLevel * pulse * (0.35 + 0.65 * fadeK);
+      if (hot) {
         p.crackMat.opacity = (0.82 + 0.18 * Math.sin(t * 5 + p.index)) * (0.45 + 0.55 * fadeK);
         p.glowMat.opacity = (0.42 + 0.14 * Math.sin(t * 4 + p.index * 1.7)) * (0.45 + 0.55 * fadeK);
+      } else {
+        p.glowMat.opacity = (0.06 + 0.03 * Math.sin(t * 1.6 + p.index)) * fadeK;
+      }
+      // oath rune ring turns slowly around the plinth, brightening when the stone cracks
+      p.ringGroup.rotation.y = t * (p.index % 2 ? -0.10 : 0.10) + p.index * 0.7;
+      const ringBase = hot ? 0.52 : 0.30;
+      p.ringMat.opacity = ringBase * (hot ? (0.94 + 0.06 * Math.sin(t * 3.2 + p.index)) : (0.86 + 0.14 * Math.sin(t * 1.4 + p.index))) * fadeK;
+      p.ring.scale.setScalar(1 + 0.012 * Math.sin(t * 1.8 + p.index));
+      // falling dust / grit: a cracked pillar sheds far more than a whole one
+      p.crumbAcc += dt;
+      const interval = hot ? 0.16 : 1.6;
+      if (p.crumbAcc >= interval) {
+        p.crumbAcc = 0; p.crumbCount++;
+        const yy = rand(1.4, 4.9), ang = rand(0, TAU), rr = 0.58 + rand(0, 0.16);
+        this.effects.dust(new THREE.Vector3(p.x + Math.cos(ang) * rr, yy, p.z + Math.sin(ang) * rr),
+          { count: 1, spread: 0.1, up: hot ? -1.7 : -1.0, size: hot ? 0.55 : 0.36, life: hot ? 0.8 : 0.6, alpha: hot ? 0.30 : 0.18, color: 0x8f8a80, speed: 0.1 });
+        if (hot && p.crumbCount % 3 === 0) {
+          this.effects.embers(new THREE.Vector3(p.x + Math.cos(ang) * rr, yy, p.z + Math.sin(ang) * rr), { count: 1, spread: 0.08, up: -0.4, size: 0.11, life: 0.8, color: 0xffb060 });
+        }
       }
     }
 
@@ -1535,23 +1634,44 @@ export class Arena {
     this.woodDebris.update(dt);
     this.goldDebris.update(dt);
 
-    // ---- braziers
+    // ---- braziers (v4.1 affordance ②: an amber highlight + faint teeter sway when the player or the Warden
+    //      steps close — "this can be knocked over"; toppling pours its coals along the fall vector)
     let fireFocus = null, fireCount = 0;
     for (const b of this.braziers) {
       if (b.state === 'upright') {
+        let target = 0;
+        if (ppx !== null) {
+          const dp = Math.hypot(b.x0 - ppx, b.z0 - ppz);
+          const db = Math.hypot(b.x0 - bpx, b.z0 - bpz);
+          const kp = clamp(1 - (dp - 1.4) / 2.8, 0, 1);
+          const kb = 0.9 * clamp(1 - (db - 1.6) / 3.4, 0, 1);
+          target = Math.max(kp, kb);
+        }
+        b.hlTarget = target;
+        b.hl = damp(b.hl, target, 5, dt);
+        if (b.hl < 0.004 && target === 0) b.hl = 0;
+        const hl = b.hl;
+        b.sway = 0.022 * hl;
+        // the tripod teeters in a slow, uneasy wobble as someone closes in
+        b.inner.rotation.z = Math.sin(t * 7.4 + b.index * 1.3) * b.sway;
+        b.inner.rotation.x = Math.cos(t * 6.3 + b.index * 0.9) * b.sway;
+        const lean = Math.sin(t * 5.2 + b.index * 0.7) * 0.10 * hl;      // the flame tongues lean with the teeter
         for (const f of b.flames) {
           const sp = f.slot.sprite;
-          const fl = 0.8 + 0.2 * Math.sin(t * 11 + f.ph) + 0.08 * Math.sin(t * 23.3 + f.ph * 2);
-          const s = f.size * fl;
-          sp.position.set(b.x0 + f.off + Math.sin(t * 3.1 + f.ph) * 0.05, 1.5 + f.size * 0.36, b.z0 + Math.cos(t * 2.7 + f.ph) * 0.05);
+          const fl = 0.8 + 0.2 * Math.sin(t * (11 + 5 * hl) + f.ph) + 0.08 * Math.sin(t * 23.3 + f.ph * 2);
+          const s = f.size * fl * (1 + 0.10 * hl);
+          sp.position.set(b.x0 + f.off * (1 + 0.25 * hl) + Math.sin(t * 3.1 + f.ph) * (0.05 + 0.10 * hl) + lean * 0.45, 1.5 + f.size * 0.36 * (1 + 0.12 * hl), b.z0 + Math.cos(t * 2.7 + f.ph) * (0.05 + 0.10 * hl));
           sp.scale.set(s, s * 1.35, 1);
           sp.material.opacity = (f.inner ? 0.95 : 0.86) * fl;
-          sp.material.rotation = Math.sin(t * 2.3 + f.ph) * 0.16;
+          sp.material.rotation = Math.sin(t * 2.3 + f.ph) * (0.16 + 0.22 * hl) + lean;
         }
-        b.glowMat.opacity = 0.34 + 0.08 * Math.sin(t * 9 + b.index * 2);
-        // rising embers from the coal bed
+        b.glowMat.opacity = 0.34 + 0.08 * Math.sin(t * 9 + b.index * 2) + 0.30 * hl;
+        b.hlMat.opacity = hl * (0.36 + 0.08 * Math.sin(t * 10 + b.index * 2));
+        b.hlRingMat.opacity = hl * (0.62 + 0.14 * Math.sin(t * 8.5 + b.index * 1.7));
+        b.bowlMat.emissiveIntensity = hl * (0.85 + 0.30 * Math.sin(t * 10.5 + b.index * 2.2));
+        // rising embers from the coal bed (a touch livelier when highlighted)
         b.emberAcc += dt;
-        if (b.emberAcc > 0.11) {
+        if (b.emberAcc > (hl > 0.5 ? 0.075 : 0.11)) {
           b.emberAcc = 0;
           this.effects.embers(new THREE.Vector3(b.x0, 1.35, b.z0), { count: 1, spread: 0.24, up: 2.6, size: 0.13, life: 1.1, color: 0xff8a3c });
         }
@@ -1562,7 +1682,21 @@ export class Arena {
         b.base.quaternion.setFromAxisAngle(new THREE.Vector3(b.dir.z, 0, -b.dir.x), angle);
         b.base.position.set(b.x0 + b.dir.x * Math.sin(angle) * 0.35, 0, b.z0 + b.dir.z * Math.sin(angle) * 0.35);
         b.glowMat.opacity = 0.4 * (1 - k * 0.5);
+        b.hl = 0; b.sway = 0; b.hlMat.opacity = 0; b.hlRingMat.opacity = 0; b.bowlMat.emissiveIntensity = 0;
+        b.inner.rotation.x = 0; b.inner.rotation.z = 0;
+        // v4.1: while it tips, coals pour out of the bowl along the fall vector
+        b.spillAcc += dt;
+        if (b.spillAcc >= 0.03) {
+          b.spillAcc = 0; b.spillCount++;
+          const bx = b.x0 + b.dir.x * (0.25 + Math.sin(angle) * 1.15) + rand(-0.08, 0.08);
+          const by = 0.12 + Math.cos(angle) * 1.12;
+          const bz = b.z0 + b.dir.z * (0.25 + Math.sin(angle) * 1.15) + rand(-0.08, 0.08);
+          this.effects.embers(new THREE.Vector3(bx, by, bz), { count: 2, spread: 0.1, up: 1.0, size: 0.18, life: 0.7, color: 0xff9a3c, coneDir: { x: b.dir.x, z: b.dir.z }, coneSpread: 0.28, speed: 3.6 });
+          if (b.spillCount % 2 === 0) this.effects.sparks(new THREE.Vector3(bx, by, bz), { count: 2, color: 0xffb450, speed: 5, life: 0.34, size: 0.14, gravity: 11, up: 0.5, coneDir: { x: b.dir.x, z: b.dir.z }, coneSpread: 0.26 });
+        }
         if (k >= 1) this._finishBrazierTopple(b);
+      } else {
+        b.hl = 0; b.sway = 0; b.hlMat.opacity = 0; b.hlRingMat.opacity = 0; b.bowlMat.emissiveIntensity = 0;
       }
     }
     // brazier point lights flicker

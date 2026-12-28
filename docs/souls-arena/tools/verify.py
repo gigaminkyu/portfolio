@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""The Pillar Warden v4.0 — Playwright verification + evidence capture (PC-only, CC0 GLB remake).
+"""The Pillar Warden v4.1 — Playwright verification + evidence capture (PC-only, CC0 GLB remake + affordance pass).
 
   python3 tools/verify.py           # local static server on /workspace/work/souls-arena
   python3 tools/verify.py --docs    # local static server on .work/portfolio/docs (pre-push check)
   python3 tools/verify.py --live    # https://gigaminkyu.github.io/portfolio/souls-arena/
 
-v4.0 changes vs v3.1:
-  * mobile touch UI removed (no #touchUI / .tbtn / joystick / howto-list-touch) — narrow viewports only get
-    the one-line desktop notice; keyboard+mouse only.
-  * CC0 GLB knights + props + Poly Haven PBR maps load (GLTFLoader), SkinnedMesh-free static meshes driven by
-    the procedural spring rig; polygon count jumps from primitives to 18,594 / 15,585 triangles.
-  * Feel: differentiated hit-stop (45 / 95 / 130 / 150 / 65 ms), directional camera shake + FOV punch,
-    hit flash, material audio + parry duck (-10.5 dB) + bell, 160 ms input buffer, recovery roll-cancel,
-    drift forgiveness, oneshot protection, quickstep vs roll, afterimage ghosts, perfect dodge + counter-step.
+v4.1 changes vs v4.0 (77 checks kept, +16 affordance checks):
+  * OATH PILLARS: a thin gold seam shell (kintsugi seams + rune joints) and a thin oath rune ring around the plinth
+    stay on every intact column (restrained amber); the seam flares hot, the ring brightens and falling dust picks up
+    once the stone cracks (hp 1); the ring goes dark when the pillar shatters.
+  * BRAZIERS: an amber bowl/ground highlight + faint teeter sway when the player (≤4.2 m) or the Warden (≤5.0 m)
+    closes in; toppling pours embers along the fall vector toward the Warden.
+  * PARRY GLINT: a sharp cross glint + cold/gold sparks on the Warden's blade and chest rune, PARRY_GLINT_LEAD (0.16 s)
+    before a *parryable* strike lands only (never on charge/whirl); pressing on the glint parries the blow.
+  * PARry overexposure calmed: the wide soft clash halo is replaced by a crisp cross star + tighter sparks, and the
+    body flash is toned down so the knight's silhouette stays sharp in the parry frame.
 
-Screenshots -> /workspace/reports/evidence-2026-12-28/souls-v40-0{1..6}-*.png   (1280x720)
-Report      -> /workspace/reports/evidence-2026-12-28/souls-arena-v4-verify-{kind}.json
-Audio       -> /workspace/reports/evidence-2026-12-28/souls-arena-v4-audio.json
+Screenshots -> /workspace/reports/evidence-2026-12-28/souls-v40-0{1..6}-*.png + souls-v41-0{1..2}-*.png   (1280x720)
+Report      -> /workspace/reports/evidence-2026-12-28/souls-arena-v41-verify-{kind}.json
+Audio       -> /workspace/reports/evidence-2026-12-28/souls-arena-v41-audio.json
 Exit code 0 only when every check passes.
 """
 import functools, http.server, json, os, pathlib, re, socketserver, sys, threading, time, urllib.request
@@ -110,9 +112,9 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     report = {
-        'mode': MODE, 'url': URL, 'version': 'v4.0', 'started_at': time.strftime('%Y-%m-%d %H:%M:%S KST'),
+        'mode': MODE, 'url': URL, 'version': 'v4.1', 'started_at': time.strftime('%Y-%m-%d %H:%M:%S KST'),
         'screenshots': {}, 'checks': {}, 'failures': [], 'states': {}, 'http': None, 'hangul': {}, 'copy': {}, 'audio': {},
-        'models': {}, 'feel': {},
+        'models': {}, 'feel': {}, 'affordance': {},
     }
 
     def check(name, ok, detail=None):
@@ -291,6 +293,24 @@ def main():
         page.on('request', lambda r: logs['requests'].append(r.url))
         page.on('requestfailed', lambda r: logs['failed_requests'].append(r.url + ' :: ' + str(r.failure)))
         page.on('response', lambda r: logs['failed_requests'].append(f'{r.status} {r.url}') if r.status >= 400 else None)
+
+        def recycle_page():
+            """v4.1: close the software-GL tab (it can die after the offline-audio renders) and boot a clean one."""
+            nonlocal ctx, page
+            try: ctx.close()
+            except Exception: pass
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 720}, device_scale_factor=1)
+            page = ctx.new_page()
+            page.on('console', lambda m: logs['console_error'].append(m.text[:400]) if m.type == 'error' else None)
+            page.on('pageerror', lambda e: logs['pageerror'].append(str(e)[:600]))
+            page.on('request', lambda r: logs['requests'].append(r.url))
+            page.on('requestfailed', lambda r: logs['failed_requests'].append(r.url + ' :: ' + str(r.failure)))
+            page.on('response', lambda r: logs['failed_requests'].append(f'{r.status} {r.url}') if r.status >= 400 else None)
+            page.goto(URL + '?quality=high', wait_until='domcontentloaded')
+            page.wait_for_function('window.__SOULS_DEBUG__ && window.__SOULS_DEBUG__.ready()', timeout=60000)
+            page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.start(); const g = d.game; if (g.introActive) d.skipIntro(); if (g.tutorial.active) d.skipTutorial(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; }")
+            page.wait_for_timeout(350)
+            return page
 
         page.goto(URL + '?quality=high', wait_until='domcontentloaded')
         try:
@@ -578,6 +598,174 @@ def main():
             return out; }""")
         check('v4_keyboard_bindings', kb['j'] == 'attack' and kb['space'] == 'quickstep' and kb['shift'] == 'quickstep' and kb['f'] == 'parry' and kb['e'] == 'cinder' and kb['q'] == 'lance', kb)
 
+        # ==================================================================== v4.1 AFFORDANCE PASS
+        # ① OATH PILLARS: restrained amber seam shell + oath rune ring when whole → hot seams, bright ring, more dust when cracked
+        PILLAR = page.evaluate("""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, a = g.arena, out = {};
+          d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          g.player.pos.set(0, 0, 0); g.boss.pos.set(0, 0, -0.5); g.boss.state = 'stagger'; g.boss.stateDur = 99; g.boss.stateT = 0;
+          for (let i = 0; i < 45; i++) g.step(1/60);
+          const aff0 = d.affordance();
+          out.intact = aff0.pillars[0];
+          out.seamAll = aff0.pillars.map(q => q.seamOpacity);
+          // damage pillar 1 (hp 2 -> 1): seam level, crack shell and ring step up
+          a.damagePillar(a.pillars[1], 1, { x: 0.4, z: 0.9 });
+          for (let i = 0; i < 40; i++) g.step(1/60);
+          out.cracked = d.affordance().pillars[1];
+          const c0 = a.pillars[1].crumbCount; for (let i = 0; i < 60; i++) g.step(1/60); out.crackedDustPerSec = a.pillars[1].crumbCount - c0;
+          const c1 = a.pillars[0].crumbCount; for (let i = 0; i < 60; i++) g.step(1/60); out.intactDustPerSec = a.pillars[0].crumbCount - c1;
+          // shatter pillar 2 -> seam + ring go dark
+          a.damagePillar(a.pillars[2], 2, { x: 0, z: 1 });
+          for (let i = 0; i < 12; i++) g.step(1/60);
+          out.broken = d.affordance().pillars[2];
+          return out;
+        }""")
+        report['affordance']['pillars'] = PILLAR
+        pi, pc, pb = PILLAR['intact'], PILLAR['cracked'], PILLAR['broken']
+        check('v41_pillar_intact_restrained_seam_ring',
+              pi['intact'] is True and pi['hp'] == 2 and 0.12 <= pi['seamOpacity'] <= 0.28 and pi['crackOpacity'] == 0
+              and 0.18 <= pi['ringOpacity'] <= 0.36 and pi['ringVisible'] is True
+              and all(0.1 < q < 0.28 for q in PILLAR['seamAll']), pi)
+        check('v41_pillar_cracked_seam_brightens',
+              pc['intact'] is True and pc['hp'] == 1 and pc['seamLevel'] >= pi['seamLevel'] * 2.0 and pc['seamOpacity'] >= 0.3
+              and pc['seamOpacity'] >= pi['seamOpacity'] * 1.5 and pc['crackOpacity'] > 0.6 and pc['ringOpacity'] >= pi['ringOpacity'] * 1.3, pc)
+        check('v41_pillar_cracked_dust_increase',
+              PILLAR['crackedDustPerSec'] >= 4 and PILLAR['crackedDustPerSec'] > PILLAR['intactDustPerSec'] + 2,
+              {'cracked': PILLAR['crackedDustPerSec'], 'intact': PILLAR['intactDustPerSec']})
+        check('v41_pillar_broken_ring_dark',
+              pb['intact'] is False and pb['ringOpacity'] <= 0.02 and pb['seamOpacity'] <= 0.02 and pb['ringVisible'] is False, pb)
+
+        # ② BRAZIERS: amber highlight + teeter sway near the player OR the Warden; toppling pours embers along the fall vector
+        BRAZ = page.evaluate("""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, a = g.arena, out = {};
+          d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          g.player.pos.set(0, 0, 0); g.boss.pos.set(0, 0, -0.5); g.boss.state = 'stagger'; g.boss.stateDur = 99; g.boss.stateT = 0;
+          for (let i = 0; i < 55; i++) g.step(1/60);
+          out.far = d.affordance().braziers.map(q => q.hl);
+          // player near brazier 2 (4.4,-4.4), Warden parked in the centre
+          g.player.pos.set(3.1, 0, -3.4); g.boss.pos.set(0, 0, 0.4);
+          let pk = 0, sway = 0, ring = 0, bowl = 0, glow = 0;
+          for (let i = 0; i < 90; i++) { g.step(1/60); const q = d.affordance().braziers[2];
+            pk = Math.max(pk, q.hl); sway = Math.max(sway, Math.abs(q.innerRotZ)); ring = Math.max(ring, q.hlRingOpacity);
+            bowl = Math.max(bowl, q.bowlEmissive); glow = Math.max(glow, q.hlGlowOpacity); }
+          out.nearPlayer = { peak: +pk.toFixed(3), sway: +sway.toFixed(4), ring: +ring.toFixed(3), bowl: +bowl.toFixed(3), glow: +glow.toFixed(3),
+                             hl: d.affordance().braziers.map(q => +q.hl.toFixed(2)) };
+          // Warden near brazier 0 (4.4,4.4): boss 1.7 m away, player within 4.6 m of the boss but > 4.2 m from every brazier
+          g.player.pos.set(0.5, 0, 0.5); g.boss.pos.set(3.2, 0, 3.2); g.boss.state = 'stagger'; g.boss.stateDur = 99; g.boss.stateT = 0;
+          let bpk = 0;
+          for (let i = 0; i < 70; i++) { g.step(1/60); bpk = Math.max(bpk, d.affordance().braziers[0].hl); }
+          out.nearBoss = { peak: +bpk.toFixed(3), hl: d.affordance().braziers.map(q => +q.hl.toFixed(2)) };
+          // topple brazier 0 toward the Warden: dir = (3.2-4.4, 3.2-4.4)
+          const bz = a.braziers[0];
+          const dir = { x: 3.2 - bz.x0, z: 3.2 - bz.z0 }; const dl = Math.hypot(dir.x, dir.z); const ux = dir.x / dl, uz = dir.z / dl;
+          const spillBefore = bz.spillCount;
+          a.toppleBrazier(bz, dir);
+          let spillMax = 0, topplingSeen = false, dirSnap = null, toppled = false;
+          let dotSum = 0, nDot = 0;
+          for (let i = 0; i < 40; i++) {
+            g.step(1/60);
+            const q = d.affordance().braziers[0];
+            if (q.state === 'toppling') topplingSeen = true;
+            spillMax = Math.max(spillMax, q.spillCount); dirSnap = q.spillDir;
+            if (i === 7) {
+              for (const em of g.effects.emberPool) { if (!em.active) continue;
+                const dxp = em.sprite.position.x - bz.x0, dzp = em.sprite.position.z - bz.z0;
+                if (Math.hypot(dxp, dzp) > 3.6) continue; const sp = Math.hypot(em.vx, em.vz); if (sp < 0.3) continue;
+                dotSum += (em.vx * ux + em.vz * uz) / sp; nDot++; }
+            }
+            if (q.state === 'toppled') { toppled = true; break; }
+          }
+          out.spill = { before: spillBefore, spillMax, topplingSeen, toppled, dirSnap, wantDir: [+ux.toFixed(3), +uz.toFixed(3)],
+                        fireZones: a.activeFireCount(), emberAlign: nDot ? +(dotSum / nDot).toFixed(2) : 0, emberN: nDot };
+          return out;
+        }""")
+        report['affordance']['braziers'] = BRAZ
+        npv, nbv, spv = BRAZ['nearPlayer'], BRAZ['nearBoss'], BRAZ['spill']
+        check('v41_brazier_far_no_highlight', all(q <= 0.02 for q in BRAZ['far']), BRAZ['far'])
+        check('v41_brazier_highlight_near_player',
+              npv['peak'] >= 0.7 and npv['ring'] >= 0.35 and npv['bowl'] >= 0.5 and npv['glow'] >= 0.15 and npv['sway'] >= 0.008
+              and npv['hl'][2] >= 0.7 and max(npv['hl'][0], npv['hl'][1], npv['hl'][3]) <= 0.05, npv)
+        check('v41_brazier_highlight_near_boss',
+              nbv['peak'] >= 0.7 and nbv['hl'][0] >= 0.7 and max(nbv['hl'][1], nbv['hl'][2], nbv['hl'][3]) <= 0.05, nbv)
+        check('v41_brazier_topple_spill_directional',
+              spv['topplingSeen'] is True and spv['toppled'] is True and spv['spillMax'] >= 8 and spv['fireZones'] >= 1
+              and abs(spv['dirSnap'][0] - spv['wantDir'][0]) < 0.01 and abs(spv['dirSnap'][1] - spv['wantDir'][1]) < 0.01
+              and spv['emberN'] >= 6 and spv['emberAlign'] >= 0.35, spv)
+
+        # ③ PARRY-WINDOW GLINT: sharp cross on blade + chest rune, only PARRY_GLINT_LEAD before a parryable strike;
+        #    pressing on the glint parries the blow; non-parryable charge never glints; delayed slam glints in slam_hold only
+        GLINT = page.evaluate("""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, out = {};
+          d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          g.player.pos.set(0, 0, -1.2); g.player.yaw = Math.PI; g.boss.pos.set(0, 0, -4.2); g.boss.yaw = 0; g.lockOn = true;
+          g.player.hp = g.player.maxHp; g.player.stamina = 100; g.input.x = 0; g.input.y = 0;
+          g.setBossState('sweep_tele', 0.72);
+          let glintFrame = -1, pressFrame = -1, hitFrame = -1, gl = null, early = null;
+          for (let i = 0; i < 90; i++) {
+            g.step(1/60);
+            const s = d.getState(), q = d.affordance();
+            if (i === 9) early = { active: s.parryGlintActive, count: s.parryGlintCount,
+                                  rem: +((g.boss.state === 'sweep_tele' ? (g.boss.stateDur - g.boss.stateT) + 0.07 : -1)).toFixed(3) };
+            if (s.parryGlintActive && glintFrame < 0) {
+              glintFrame = i;
+              gl = { kind: s.parryGlintKind, lead: s.parryGlintLead, count: s.parryGlintCount, sprites: q.glint.sprites,
+                     bladePos: s.parryGlintPos, chest: q.glint.chest, state: g.boss.state, stateT: +g.boss.stateT.toFixed(3), dur: q.glint.dur };
+              d.pressParry(); pressFrame = i;
+            }
+            if (pressFrame >= 0 && g.counters.parryCount > 0 && hitFrame < 0) { hitFrame = i; break; }
+            if (pressFrame >= 0 && (g.player.state === 'hurt' || g.player.state === 'knock')) { hitFrame = i; break; }
+          }
+          // was the glint absent while the strike was still far off? (frame 10 of the 0.72 s telegraph → rem ≈ 0.68)
+          out.sweep = { glintFrame, pressFrame, hitFrame, gapFrames: hitFrame - glintFrame, gl, early, parried: g.counters.parryCount,
+                        playerState: g.player.state, playerHp: g.player.hp, lastAction: g.lastAction };
+          // the glint is short-lived: 45 frames later (hitstop + slow-mo + recovery) no glint remains
+          for (let i = 0; i < 45; i++) g.step(1/60);
+          const sAfter = d.getState();
+          out.afterExpire = { active: sAfter.parryGlintActive, sprites: sAfter.glintsActive };
+          // (b) non-parryable charge → no glint at all
+          d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          g.player.pos.set(0, 0, 4.0); g.boss.pos.set(0, 0, -1.0); g.lockOn = true;
+          const c0 = g.parryGlintCount;
+          g.setBossState('charge_tele', 0.7); g.boss.atkDir.set(0, 0, 1);
+          for (let i = 0; i < 40; i++) g.step(1/60);
+          out.charge = { count0: c0, count1: g.parryGlintCount, state: g.boss.state };
+          // (c) delayed slam: no glint inside slam_tele, glint at the end of slam_hold; a press on it parries the slam
+          d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+          g.player.pos.set(0, 0, -1.0); g.player.yaw = Math.PI; g.boss.pos.set(0, 0, -4.4); g.boss.yaw = 0; g.lockOn = true;
+          g.player.hp = g.player.maxHp; g.player.stamina = 100; g.input.x = 0; g.input.y = 0;
+          g.boss.slamDelayed = true; g.boss.atkPoint.set(0, 0, -1.0);
+          const s0 = g.parryGlintCount;
+          g.setBossState('slam_tele', 0.72);
+          let teleGlint = false, holdGlint = false, holdFireState = '', parriedSlam = false, sawHit = false;
+          for (let i = 0; i < 140; i++) {
+            g.step(1/60);
+            const s = d.getState();
+            if (g.boss.state === 'slam_tele' && s.parryGlintCount > s0) teleGlint = true;
+            if (g.boss.state === 'slam_hold' && s.parryGlintCount > s0 && !holdGlint) { holdGlint = true; holdFireState = g.boss.state; d.pressParry(); }
+            if (holdGlint && g.counters.parryCount > 0) { parriedSlam = true; break; }
+            if (g.player.state === 'hurt' || g.player.state === 'knock' || g.boss.state === 'slam_hit' || g.boss.state === 'recover') { sawHit = true; break; }
+          }
+          out.delayedSlam = { teleGlint, holdGlint, holdFireState, parriedSlam, sawHit, parryCount: g.counters.parryCount, playerHp: g.player.hp,
+                              count: g.parryGlintCount - s0 };
+          return out;
+        }""")
+        report['affordance']['glint'] = GLINT
+        sw, gx, dl_ = GLINT['sweep'], (GLINT['sweep'].get('gl') or {}), GLINT['delayedSlam']
+        ea = sw.get('early') or {}
+        check('v41_parry_glint_fires_before_parryable_strike',
+              bool(gx) and gx.get('kind') == 'sweep_tele' and 0.12 <= gx.get('lead', 0) <= 0.165 and gx.get('count') == 1
+              and gx.get('sprites', 0) >= 3 and 1.0 <= gx.get('bladePos', [0, 0, 0])[1] <= 3.6 and 2.5 <= gx.get('chest', [0, 0, 0])[1] <= 4.2
+              and abs(gx.get('dur', 0) - 0.20) < 0.001 and ea.get('active') is False and ea.get('rem', 0) > 0.5, {'gl': gx, 'early': ea})
+        check('v41_parry_glint_reaction_parries',
+              sw['parried'] == 1 and sw['playerState'] == 'parry_success' and sw['playerHp'] == 100 and 6 <= sw['gapFrames'] <= 13, sw)
+        check('v41_parry_glint_short_lived',
+              GLINT['afterExpire']['active'] is False and GLINT['afterExpire']['sprites'] == 0, GLINT['afterExpire'])
+        check('v41_parry_glint_not_on_unparryable',
+              GLINT['charge']['count1'] == GLINT['charge']['count0'] and GLINT['charge']['state'] in ('charge_tele', 'charge_go'), GLINT['charge'])
+        check('v41_parry_glint_delayed_slam_only_in_hold',
+              dl_['teleGlint'] is False and dl_['holdGlint'] is True and dl_['holdFireState'] == 'slam_hold'
+              and dl_['parriedSlam'] is True and dl_['parryCount'] == 1, dl_)
+
         # ==================================================================== AUDIO — CHOIR OF ASH (offline renders incl. v4 sfx)
         audio_ok = page.evaluate('window.__SOULS_DEBUG__.getState().audioReady')
         check('v4_audio_ready', audio_ok is True, audio_ok)
@@ -590,17 +778,27 @@ def main():
             ['p2', 8, ['counterstep', 'armor']], ['p2', 8, ['slam']], ['p1', 8, ['wood', 'iron', 'parry']], ['p2', 8, ['parry', 'riposte']],
             ['p1', 8, ['drum', 'drum']], ['p2', 8, ['sunder', 'armor']],
         ]
-        # batched (4 at a time) to keep the software-GL renderer's memory low while OfflineAudioContexts allocate
+        # batched (2 at a time) to keep the software-GL renderer's memory low while OfflineAudioContexts allocate
         audio_runs = []
-        for b0 in range(0, len(audio_plan), 4):
-            batch = audio_plan[b0:b0 + 4]
-            runs = page.evaluate("""async (plan) => {
-                const d = window.__SOULS_DEBUG__; const out = [];
-                for (const [state, sec, sfx] of plan) out.push(await d.playAudioState(state, sec, sfx));
-                return out;
-            }""", batch)
+        for b0 in range(0, len(audio_plan), 2):
+            batch = audio_plan[b0:b0 + 2]
+            try:
+                runs = page.evaluate("""async (plan) => {
+                    const d = window.__SOULS_DEBUG__; const out = [];
+                    for (const [state, sec, sfx] of plan) out.push(await d.playAudioState(state, sec, sfx));
+                    return out;
+                }""", batch)
+            except Exception as e:
+                # v4.1: the SwiftShader tab can die mid-render under load — swap in a fresh page and retry this batch once
+                print('  audio batch retry after page crash:', str(e)[:80])
+                recycle_page()
+                runs = page.evaluate("""async (plan) => {
+                    const d = window.__SOULS_DEBUG__; const out = [];
+                    for (const [state, sec, sfx] of plan) out.push(await d.playAudioState(state, sec, sfx));
+                    return out;
+                }""", batch)
             audio_runs.extend(runs)
-            page.wait_for_timeout(120)
+            page.wait_for_timeout(160)
         report['audio']['renders'] = audio_runs
         clip_total = sum(r['clipped'] for r in audio_runs)
         worst_peak = max(r['peakDb'] for r in audio_runs)
@@ -613,7 +811,11 @@ def main():
         mix_keys = page.evaluate("async () => await window.__SOULS_DEBUG__.playAudioConfig()")
         report['audio']['config'] = mix_keys
         check('v4_audio_mix_table_72_84', mix_keys['mix']['p1']['bpm'] == 72 and mix_keys['mix']['p2']['bpm'] == 84 and all(k in mix_keys['mix'] for k in ['title', 'intro', 'p1', 'p2', 'last_stand', 'low_hp', 'ending_a', 'ending_b', 'defeat']), sorted(mix_keys['mix'].keys()))
-        (OUT / 'souls-arena-v4-audio.json').write_text(json.dumps({'summary': report['audio']['summary'], 'config': mix_keys, 'renders': audio_runs}, ensure_ascii=False, indent=1))
+        (OUT / 'souls-arena-v41-audio.json').write_text(json.dumps({'summary': report['audio']['summary'], 'config': mix_keys, 'renders': audio_runs}, ensure_ascii=False, indent=1))
+
+        # v4.1: the offline renders allocate many OfflineAudioContexts in the software-GL tab → recycle the page so the
+        # capture pass runs on a clean renderer (prevents intermittent 'Page crashed' during the evidence shots)
+        recycle_page()
 
         # ==================================================================== EVIDENCE SCREENSHOTS (1280x720, HIGH PBR)
         page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.setQuality('high'); d.setPaused(false); d.reset(); d.pause(); d.hideBanner(); const g = d.game; g.bannerCd = 99; g.boss.cooldown = 999; }")
@@ -671,19 +873,66 @@ def main():
         s_dodge = st(page)
         report['states']['dodge_shot'] = {k: s_dodge.get(k) for k in ['playerState', 'dodgeKind', 'quickstepCount', 'afterimagesActive', 'afterimagesSpawned', 'dodgeFovKick', 'camFov', 'playerInvuln', 'playerPos']}
 
-        # 06 — parry: blade clash, shock ring, gold flash, sparks burst
+        # 06 — parry: blade clash — crisp cross star + gold shock ring + tight sparks, silhouette reads (v4.1 glare calm)
         page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
             d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp; g.boss.posture = 40;
-            g.player.pos.set(1.0, 0, 1.2); g.player.yaw = Math.PI; g.boss.pos.set(-0.4, 0, -2.6); g.lockOn = false; g.camYaw = 0.85; g.camPitch = 0.12; g.camDistOverride = 6.2; g._camInit = false;
+            g.player.pos.set(1.2, 0, 0.6); g.boss.pos.set(-0.3, 0, -2.2);
+            g.player.yaw = Math.atan2(g.boss.pos.x - g.player.pos.x, g.boss.pos.z - g.player.pos.z);
+            g.lockOn = false; g.camYaw = 1.05; g.camPitch = 0.12; g.camDistOverride = 6.0; g._camInit = false;
             g.player.stamina = 100;
             d.advanceN(50);
             d.pressParry(); g.step(1/60); g.step(1/60);
-            g.bossAttackPlayer(22, { x: -0.4, z: -1 }, 0.3, { parryable: true, source: 'sweep' });
+            g.bossAttackPlayer(22, { x: g.boss.pos.x - g.player.pos.x, z: g.boss.pos.z - g.player.pos.z }, 0.3, { parryable: true, source: 'sweep' });
             let pg = 0; while (g.hitstop > 0 && pg++ < 20) g.step(1/60);
             g.step(1/60); g.step(1/60); d.hideBanner(); d.renderOnce(); }""")
         shot(page, 'souls-v40-06-parry.png', settle_ms=300)
         s_parry = st(page)
         report['states']['parry_shot'] = {k: s_parry.get(k) for k in ['playerState', 'parryCount', 'hitstop', 'slowmo', 'bossPosture', 'camPunch']}
+        glare = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, e = g.effects;
+            const glows = e.glowPool.filter(q => q.active && Math.hypot(q.sprite.position.x - g.player.pos.x, q.sprite.position.z - g.player.pos.z) < 1.6)
+                               .map(q => ({ op: +q.sprite.material.opacity.toFixed(3), sc: +q.sprite.scale.x.toFixed(2) }));
+            return { flashK: +g.playerRig.flashK.toFixed(3), glows: glows, glints: e.glintActiveCount(), perfectFlashT: +g.player.perfectFlashT.toFixed(2) }; }""")
+        report['affordance']['parry_glare'] = glare
+        check('v41_parry_glare_calmed', glare['flashK'] <= 0.32 and all(q['op'] <= 0.16 for q in glare['glows']) and glare['glints'] >= 1, glare)
+
+        # v4.1 EVIDENCE ① — oath pillar affordance (gold seams + base rune ring, cracked hot, dust falling) & highlighted brazier
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, a = g.arena;
+            d.setQuality('high'); d.setPaused(false); d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.boss.pos.set(-7.5, 0, -7.5); g.boss.state = 'recover'; g.boss.stateDur = 99; g.boss.stateT = 0;   // parked far clear of the camera
+            a.damagePillar(a.pillars[0], 1, { x: -0.5, z: -0.86 });          // HOLD pillar cracks: seams flare, ring brightens, grit falls
+            g.player.pos.set(3.55, 0, 5.35); g.player.yaw = Math.atan2(4.5 - 3.55, 7.79 - 5.35);
+            g.lockOn = false; g.camYaw = Math.atan2(-0.72, -0.62); g.camPitch = 0.10; g.camDistOverride = 5.4; g._camInit = false;
+            g.player.stamina = 100; g.player.hp = g.player.maxHp;
+            d.advanceN(72);
+            const pr = document.getElementById('prompt'); if (pr) pr.hidden = true;
+            d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v41-01-pillar-affordance.png', settle_ms=360)
+        pa_st = st(page)
+        pa_aff = page.evaluate('window.__SOULS_DEBUG__.affordance()')
+        report['states']['v41_pillar_shot'] = {
+            'pillar0': pa_aff['pillars'][0], 'brazier0': pa_aff['braziers'][0], 'brazierHighlights': [q['hl'] for q in pa_aff['braziers']],
+            'camPos': pa_st.get('camPos'), 'playerPos': pa_st.get('playerPos'),
+        }
+        check('v41_pillar_shot_state', pa_aff['pillars'][0]['hp'] == 1 and pa_aff['pillars'][0]['seamOpacity'] > 0.3
+              and pa_aff['pillars'][0]['ringOpacity'] > 0.3 and pa_aff['braziers'][0]['hl'] >= 0.4, report['states']['v41_pillar_shot'])
+
+        # v4.1 EVIDENCE ② — parry-window cross glint on the Warden's greatsword + chest rune (clean silhouette, no blow-out)
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp; g.boss.posture = 40;
+            g.player.pos.set(0.9, 0, -0.6); g.player.yaw = Math.PI; g.boss.pos.set(-0.25, 0, -2.9); g.boss.yaw = 0;
+            g.lockOn = false; g.camYaw = 0.6; g.camPitch = 0.10; g.camDistOverride = 6.3; g._camInit = false;
+            g.player.stamina = 100; g.input.x = 0; g.input.y = 0;
+            d.advanceN(45);
+            g.setBossState('sweep_tele', 0.72);
+            let guard = 0; while (!g.parryGlint.active && guard++ < 80) g.step(1/60);
+            g.step(1/60);                    // one frame into the glint — cross at full flare
+            d.hideBanner(); d.renderOnce(); }""")
+        shot(page, 'souls-v41-02-parry-glint.png', settle_ms=300)
+        s_glint = st(page)
+        gl_aff = page.evaluate('window.__SOULS_DEBUG__.affordance().glint')
+        report['states']['v41_glint_shot'] = {**{k: s_glint.get(k) for k in ['bossState', 'parryGlintActive', 'parryGlintT', 'parryGlintLead', 'parryGlintCount', 'glintsActive', 'parryGlintPos']}, 'aff': gl_aff}
+        check('v41_glint_shot_state', s_glint.get('parryGlintActive') is True and s_glint.get('glintsActive', 0) >= 3
+              and s_glint.get('bossState') == 'sweep_tele' and gl_aff['kind'] == 'sweep_tele', report['states']['v41_glint_shot'])
 
         # in-game console / requests audit
         report['console'] = {k: v[:6] for k, v in logs.items() if k != 'requests'}
@@ -694,13 +943,17 @@ def main():
         # evidence screenshots exist & are 1280x720 PNG
         try:
             from PIL import Image
-            for fn in ['souls-v40-01-start.png', 'souls-v40-02-faceoff.png', 'souls-v40-03-combat.png', 'souls-v40-04-phase2.png', 'souls-v40-05-dodge.png', 'souls-v40-06-parry.png']:
+            for cname, fn in [('v4_evidence_01-start', 'souls-v40-01-start.png'), ('v4_evidence_02-faceoff', 'souls-v40-02-faceoff.png'),
+                              ('v4_evidence_03-combat', 'souls-v40-03-combat.png'), ('v4_evidence_04-phase2', 'souls-v40-04-phase2.png'),
+                              ('v4_evidence_05-dodge', 'souls-v40-05-dodge.png'), ('v4_evidence_06-parry', 'souls-v40-06-parry.png'),
+                              ('v41_evidence_01-pillar-affordance', 'souls-v41-01-pillar-affordance.png'),
+                              ('v41_evidence_02-parry-glint', 'souls-v41-02-parry-glint.png')]:
                 fp = OUT / fn
                 ok = fp.exists() and fp.stat().st_size > 60000
                 size = None
                 if ok:
                     with Image.open(fp) as im: size = im.size
-                check('v4_evidence_' + fn.replace('souls-v40-', '').replace('.png', ''), ok and size == (1280, 720), {'bytes': fp.stat().st_size if fp.exists() else 0, 'size': size})
+                check(cname, ok and size == (1280, 720), {'bytes': fp.stat().st_size if fp.exists() else 0, 'size': size})
         except Exception as e:
             check('v4_evidence_shot_files', False, str(e)[:120])
 
@@ -713,7 +966,7 @@ def main():
     total = len(report['checks'])
     passed = sum(1 for c in report['checks'].values() if c['ok'])
     report['summary'] = {'total': total, 'passed': passed, 'failed': total - passed}
-    out_json = OUT / f'souls-arena-v4-verify-{MODE}.json'
+    out_json = OUT / f'souls-arena-v41-verify-{MODE}.json'
     out_json.write_text(json.dumps(report, ensure_ascii=False, indent=1))
     print(f'\nSUMMARY [{MODE}] {passed}/{total} passed, {total - passed} failed -> {out_json}')
     print('FEEL', json.dumps({k: (v.get('hitstop') if isinstance(v, dict) else v) for k, v in report.get('feel', {}).items()}))

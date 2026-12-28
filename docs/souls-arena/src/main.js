@@ -40,6 +40,10 @@ const tex = {
   wall: TEX.wallTexture(),
   pillar: TEX.pillarTexture(),
   crack: TEX.crackTexture(77),
+  // v4.1 affordance textures: pillar seam shell, pillar-base oath ring, parry-window cross glint
+  seam: TEX.seamTexture(),
+  oathRing: TEX.oathRingTexture(),
+  glint: TEX.glintTexture(),
   seal: TEX.sealTexture(),
   scorch: TEX.scorchTexture(),
   glow: TEX.glowTexture(),
@@ -505,6 +509,8 @@ window.__SOULS_DEBUG__ = {
     return { mix: mod.MUSIC_MIX, bus: mod.BUS_BASE, send: mod.REVERB_SEND };
   },
   getState: () => game.getState(),
+  // v4.1 affordance readout: pillar seam/ring stages, brazier highlight + spill, parry glint state
+  affordance: () => game.getAffordance(),
 };
 
 // (?autostart=1 is handled inside assetBoot once the GLBs are mounted)

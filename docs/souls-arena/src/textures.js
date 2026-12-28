@@ -206,6 +206,94 @@ export function crackTexture(seed = 77) {
   return finalize(c, { srgb: true });
 }
 
+// ---------------------------------------------------------------- v4.1 pillar seam (thin rune-jointed kintsugi seams)
+/** Delicate gold seams + tiny rune joints laid over an intact column: restrained amber at full health,
+ *  so a standing pillar already whispers "this stone can be broken" before a single hit lands. */
+export function seamTexture(seed = 421) {
+  const W = 256, H = 512, c = makeCanvas(W, H), x = c.getContext('2d'), rng = mulberry32(seed);
+  x.clearRect(0, 0, W, H);
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  function vein(sx, sy, len, width, hue) {
+    let px = sx, py = sy, ang = -0.3 + rng() * 0.6 + Math.PI / 2;
+    const pts = [[px, py]];
+    for (let i = 0; i < len; i++) {
+      ang += (rng() - 0.5) * 0.9;
+      ang = ang * 0.88 + (Math.PI / 2 + (rng() - 0.5) * 1.0) * 0.12;
+      px += Math.cos(ang) * 10; py += Math.sin(ang) * 13;
+      if (px < 4) px = 4 + rng() * 6; if (px > W - 4) px = W - 4 - rng() * 6;
+      pts.push([px, py]);
+      if (rng() < 0.18 && width > 1.3) vein(px, py, Math.max(2, (len - i) >> 1), width * 0.55, hue);
+    }
+    x.beginPath(); x.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) x.lineTo(pts[i][0], pts[i][1]);
+    x.shadowColor = hue; x.shadowBlur = 9;
+    x.strokeStyle = hue; x.lineWidth = width + 1.6; x.globalAlpha = 0.42; x.stroke();
+    x.strokeStyle = '#ffe6ad'; x.lineWidth = width; x.globalAlpha = 0.95; x.shadowBlur = 2; x.stroke();
+  }
+  vein(66, 18, 30, 2.6, '#ffb454');
+  vein(196, 70, 24, 2.1, '#ff9c3e');
+  vein(36, 210, 22, 1.9, '#ffc266');
+  vein(168, 248, 24, 2.2, '#ffac48');
+  vein(96, 380, 20, 2.0, '#ffb958');
+  vein(226, 430, 18, 1.8, '#ffa548');
+  // rune joints: small diamond / ring nodes set along the seams
+  const nodes = [[70, 130], [192, 160], [44, 310], [150, 360], [104, 470], [224, 472]];
+  for (const [nx, ny] of nodes) {
+    x.save(); x.translate(nx, ny);
+    x.strokeStyle = '#ffe2a6'; x.fillStyle = '#ffe9bc'; x.shadowColor = '#ffb040'; x.shadowBlur = 7; x.lineWidth = 1.8;
+    x.beginPath(); x.moveTo(0, -8); x.lineTo(6, 0); x.lineTo(0, 8); x.lineTo(-6, 0); x.closePath(); x.stroke();
+    x.beginPath(); x.arc(0, 0, 2.1, 0, TAU); x.fill();
+    x.restore();
+  }
+  x.globalAlpha = 1; x.shadowBlur = 0;
+  return finalize(c, { srgb: true });
+}
+
+// ---------------------------------------------------------------- v4.1 oath rune ring (floor ring around a pillar base)
+/** One thin, elegant oath ring: double hairline rings, 24 rune ticks, 12 small oath glyphs and 6 diamonds —
+ *  drawn in warm white so the mesh material tints it amber. Laid flat around each pillar's plinth. */
+export function oathRingTexture() {
+  const S = 512, c = makeCanvas(S, S), x = c.getContext('2d'), rng = mulberry32(616);
+  x.clearRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2;
+  const gold = (a) => `rgba(255,224,170,${a})`;
+  x.strokeStyle = gold(0.9); x.lineWidth = 3.4; x.shadowColor = 'rgba(255,170,70,0.9)'; x.shadowBlur = 6;
+  x.beginPath(); x.arc(cx, cy, 238, 0, TAU); x.stroke();
+  x.shadowBlur = 0;
+  x.strokeStyle = gold(0.5); x.lineWidth = 1.4;
+  x.beginPath(); x.arc(cx, cy, 214, 0, TAU); x.stroke();
+  x.beginPath(); x.arc(cx, cy, 196, 0, TAU); x.stroke();
+  // rune ticks between the two hairlines (24, every third longer)
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * TAU;
+    const r0 = i % 3 === 0 ? 198 : 208, r1 = 236;
+    x.beginPath(); x.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    x.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    x.strokeStyle = gold(0.55 + rng() * 0.3); x.lineWidth = i % 3 === 0 ? 3 : 1.4; x.stroke();
+  }
+  // 12 abstract oath glyphs around the inner ring (stacked strokes, not readable text)
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU + 0.12;
+    x.save(); x.translate(cx + Math.cos(a) * 172, cy + Math.sin(a) * 172); x.rotate(a + Math.PI / 2);
+    x.strokeStyle = gold(0.78); x.lineWidth = 2.0;
+    x.beginPath();
+    x.moveTo(-6, -9); x.lineTo(-6, 9); x.moveTo(-6, -4); x.lineTo(6, -7); x.moveTo(-6, 5); x.lineTo(5, 8);
+    if (i % 4 === 0) { x.moveTo(2, -9); x.lineTo(2, 9); }
+    x.stroke(); x.restore();
+  }
+  // six diamonds on the main ring — one per oath
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU + Math.PI / 6;
+    x.save(); x.translate(cx + Math.cos(a) * 238, cy + Math.sin(a) * 238); x.rotate(a + Math.PI / 2);
+    x.strokeStyle = gold(0.95); x.lineWidth = 2.2;
+    x.beginPath(); x.moveTo(0, -10); x.lineTo(7, 0); x.lineTo(0, 10); x.lineTo(-7, 0); x.closePath(); x.stroke();
+    x.restore();
+  }
+  const t = finalize(c, { srgb: true });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
 // ---------------------------------------------------------------- centre seal
 export function sealTexture() {
   const S = 1024, c = makeCanvas(S, S), x = c.getContext('2d'), rng = mulberry32(2026);
@@ -370,6 +458,45 @@ export function sparkTexture() {
   g.addColorStop(1, 'rgba(255,120,30,0)');
   x.fillStyle = g; x.fillRect(0, 0, S, S);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- v4.1 parry-window cross glint (sharp four-point star)
+/** A razor-thin four-point star: two long orthogonal flares, two short diagonals and a hot core.
+ *  Used (tinted cold white / gold) as the parry-timing affordance on the Warden's blade and chest rune. */
+export function glintTexture() {
+  const S = 256, c = makeCanvas(S, S), x = c.getContext('2d');
+  const cx = S / 2, cy = S / 2;
+  x.clearRect(0, 0, S, S);
+  x.globalCompositeOperation = 'lighter';
+  const spike = (len, halfW, rot, alpha) => {
+    x.save(); x.translate(cx, cy); x.rotate(rot);
+    const g = x.createLinearGradient(-len, 0, len, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.32, `rgba(255,248,225,${0.55 * alpha})`);
+    g.addColorStop(0.5, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.68, `rgba(255,248,225,${0.55 * alpha})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g;
+    x.beginPath();
+    x.moveTo(-len, 0);
+    x.quadraticCurveTo(0, -halfW * 2.2, len, 0);
+    x.quadraticCurveTo(0, halfW * 2.2, -len, 0);
+    x.fill();
+    x.restore();
+  };
+  spike(124, 2.6, 0, 1.0);
+  spike(112, 2.4, Math.PI / 2, 0.95);
+  spike(56, 2.0, Math.PI / 4, 0.65);
+  spike(56, 2.0, -Math.PI / 4, 0.65);
+  const cg = x.createRadialGradient(cx, cy, 0, cx, cy, 30);
+  cg.addColorStop(0, 'rgba(255,255,255,1)');
+  cg.addColorStop(0.35, 'rgba(255,246,220,0.85)');
+  cg.addColorStop(1, 'rgba(255,220,160,0)');
+  x.fillStyle = cg; x.beginPath(); x.arc(cx, cy, 30, 0, TAU); x.fill();
+  x.globalCompositeOperation = 'source-over';
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
 }
 
 export function ringTexture() {
