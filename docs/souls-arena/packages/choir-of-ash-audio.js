@@ -270,6 +270,9 @@ export class ChoirOfAsh {
     if (!this.ready || this.offline) return;
     const g = this.nodes.music; if (!g) return;
     const t = this.ctx.currentTime;
+    // v4 telemetry: last duck depth / hold / time (verified by tools/verify.py)
+    this.lastDuck = { amount, hold, at: t, db: 20 * Math.log10(Math.max(0.01, amount)) };
+    this.duckCount = (this.duckCount || 0) + 1;
     try {
       g.gain.cancelScheduledValues(t);
       g.gain.setValueAtTime(BUS_BASE.music * this.musicDuckFactor(), t);
@@ -505,6 +508,7 @@ export class ChoirOfAsh {
   // ------------------------------------------------------------------ material impacts (3-layer: contact / body / follow-through)
   /** hitMaterial(kind, { heavy, pitch, comboStep }) — kind: armor | stone | wood | iron | hurt */
   hitMaterial(kind = 'armor', opts = {}) {
+    this.lastHit = { kind, heavy: !!opts.heavy, pitch: opts.pitch || 1, at: this.ctx ? this.ctx.currentTime : 0 };
     if (!this._ok()) return;
     const heavy = !!opts.heavy;
     const jitter = 1 + (Math.random() - 0.5) * 0.08;            // +-4%
@@ -617,6 +621,7 @@ export class ChoirOfAsh {
     this._tone({ type: 'sine', freq: 1320, dur: 0.45, gain: 0.07, delay: 0.04 });
   }
   parry() {
+    this.lastBell = { freq: 1568, at: this.ctx ? this.ctx.currentTime : 0 };
     if (!this._ok()) return;
     const partials = [1180, 1870, 2640, 3410, 4720];
     partials.forEach((f, i) => {
@@ -625,10 +630,35 @@ export class ChoirOfAsh {
     });
     this._noise({ dur: 0.045, type: 'highpass', freq: 2400, q: 0.6, gain: 0.5, attack: 0.001 });
     this._tone({ type: 'sine', freq: 130, freqEnd: 60, dur: 0.12, gain: 0.3 });
-    this.duck(0.35, 0.12);
+    // v4: sharp bell over the chord + a ~-10.5 dB choir duck (0.30) for 0.16 s
+    this._tone({ type: 'sine', freq: 1568, dur: 0.55, gain: 0.14, attack: 0.001, send: true });
+    this._tone({ type: 'triangle', freq: 2349, dur: 0.3, gain: 0.06, attack: 0.001, send: true });
+    this.duck(0.30, 0.16);
   }
   parryFail() { this._tone({ type: 'triangle', freq: 320, freqEnd: 140, dur: 0.12, gain: 0.25 }); this._noise({ dur: 0.08, type: 'lowpass', freq: 700, gain: 0.25 }); }
   roll() { this._noise({ dur: 0.26, type: 'bandpass', freq: 620, freqEnd: 130, q: 1.1, gain: 0.3, attack: 0.03 }); this._tone({ type: 'sine', freq: 90, freqEnd: 50, dur: 0.12, gain: 0.22 }); }
+  /** v4 dodge: low cloth-and-stone snap — short air cut + boot scuff, no tumble rumble. */
+  quickstep() {
+    this._noise({ dur: 0.14, type: 'bandpass', freq: 1400, freqEnd: 420, q: 1.8, gain: 0.3, attack: 0.006 });
+    this._noise({ dur: 0.2, type: 'bandpass', freq: 520, freqEnd: 180, q: 1.0, gain: 0.2, attack: 0.02, delay: 0.03 });
+    this._tone({ type: 'sine', freq: 96, freqEnd: 48, dur: 0.1, gain: 0.26 });
+  }
+  /** v4 perfect dodge: the hall holds its breath — breath/wind snap + choir duck. */
+  perfectDodge() {
+    this.duck(0.25, 0.2);
+    this._noise({ dur: 0.32, type: 'highpass', freq: 2800, freqEnd: 900, q: 0.7, gain: 0.34, attack: 0.01 });
+    this._noise({ dur: 0.5, type: 'bandpass', freq: 380, freqEnd: 120, q: 1.2, gain: 0.22, attack: 0.06, delay: 0.02 });
+    this._tone({ type: 'sine', freq: 1320, dur: 0.42, gain: 0.12, attack: 0.002, send: true });
+    this._tone({ type: 'sine', freq: 1760, dur: 0.36, gain: 0.08, delay: 0.03, send: true });
+    this._tone({ type: 'sine', freq: 70, freqEnd: 40, dur: 0.18, gain: 0.3 });
+  }
+  /** v4 counter-step slash: riposte-lite — sharp steel cut, low thump and a short ring. */
+  counterStep() {
+    this._noise({ dur: 0.24, type: 'bandpass', freq: 3000, freqEnd: 500, q: 1.5, gain: 0.45, attack: 0.004 });
+    this._tone({ type: 'sine', freq: 120, freqEnd: 42, dur: 0.3, gain: 0.55 });
+    [1180, 1870, 2640].forEach((f, i) => this._tone({ type: i % 2 ? 'triangle' : 'sine', freq: f, dur: 0.34 - i * 0.05, gain: 0.16 - i * 0.03, attack: 0.001 }));
+    this.duck(0.35, 0.12);
+  }
   step() { this._noise({ dur: 0.05, type: 'lowpass', freq: 240, q: 0.5, gain: 0.07, dest: this.nodes.amb }); }
   leap() { this._noise({ dur: 0.22, type: 'bandpass', freq: 500, freqEnd: 1600, q: 1.4, gain: 0.3, attack: 0.015 }); this._tone({ type: 'sine', freq: 110, freqEnd: 55, dur: 0.14, gain: 0.32 }); }
   plunge() {
@@ -768,6 +798,10 @@ export async function renderState(state, seconds = 8, sfxCalls = [], sampleRate 
     else if (call === 'roar') eng.roar();
     else if (call === 'drum') { eng._drum(ctx.currentTime, 1); }
     else if (call === 'bell') eng.playBell(440, 0.3);
+    else if (call === 'quickstep') eng.quickstep();
+    else if (call === 'perfectdodge') eng.perfectDodge();
+    else if (call === 'counterstep') eng.counterStep();
+    else if (call === 'slam') eng.slam();
   }
   const rendered = await ctx.startRendering();
   const m = measureBuffer(rendered);

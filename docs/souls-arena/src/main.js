@@ -12,6 +12,7 @@ import { Game } from './game.js';
 import { clamp } from './util.js';
 import { createEnvironmentMap, applyRenderTier } from './pbr.js';
 import { BUS_BASE } from '../packages/choir-of-ash-audio.js';
+import { loadModels, loadPbrTextures } from './models.js';
 
 const canvas = document.getElementById('stage');
 const params = new URLSearchParams(location.search);
@@ -28,8 +29,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x05070d);
-scene.fog = new THREE.Fog(0x070a13, 27, 64);
+scene.background = new THREE.Color(0x060a12);
+scene.fog = new THREE.Fog(0x08111d, 27, 64);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 240);
 
@@ -81,18 +82,36 @@ try {
 const hud = new Hud();
 const audio = new AudioEngine();
 const game = new Game({ scene, camera, hud, audio, tex });
-// v3.1 floor art slot: swap the stone-relief albedo onto the arena floor when the file exists (silent fallback keeps
-// the procedural texture), and re-derive its normal / roughness / AO maps so the relief catches raking light.
-new THREE.TextureLoader().load('./assets/art/stone-relief-albedo-512.webp', (t) => {
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4); t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  let maps = null;
+// ---------------------------------------------------------------- v4 asset bootstrap (CC0 GLB knights, props, PBR maps)
+// The procedural canvas floor/wall stay as instant fallbacks; Poly Haven maps + the CC0 GLB props swap in when
+// loaded. The title button unlocks only once the two character GLBs are mounted (no box-robot fallback).
+let modelsReady = false;
+const loadLine = document.getElementById('loadLine');
+const startHintEl = document.getElementById('startHint');
+function setLoad(msg, err = false) {
+  if (!loadLine) return;
+  loadLine.textContent = msg || '';
+  loadLine.classList.toggle('error', !!err);
+}
+setLoad('SUMMONING THE HALL…');
+const assetBoot = (async () => {
   try {
-    const m = TEX.deriveSurfaceMaps(t.image, { repeat: [4, 4], strength: 2.8, aoStrength: 1.6 });
-    maps = { normalMap: m.normalMap, roughnessMap: m.roughnessMap, aoMap: m.aoMap };
-  } catch (err) { maps = null; }
-  game.arena.setFloorTexture(t, maps);
-}, undefined, () => {});
+    const pbrPromise = loadPbrTextures();
+    const models = await loadModels((p) => setLoad(`SUMMONING THE HALL · ${Math.round(p * 100)}%`));
+    game.attachModels(models);
+    modelsReady = true; game.modelsReady = true;
+    setLoad('');
+    if (startHintEl) startHintEl.textContent = 'CLICK OR PRESS ENTER';
+    const pbr = await pbrPromise;
+    if (game.arena.applyPbrTextures) game.arena.applyPbrTextures(pbr);
+    if (params.has('autostart') && !game.started) { audio.init(); game.start(); }
+    return models;
+  } catch (err) {
+    console.warn('[v4] asset bootstrap failed:', err && err.message);
+    setLoad('ASSET LOAD FAILED — ' + (err && err.message ? err.message : 'unknown error'), true);
+    return null;
+  }
+})();
 game.touchMode = false;
 game.onGamepadStart = () => { setPaused(!game.uiPaused); };
 const profile = game.profile;
@@ -100,7 +119,7 @@ hud.setProfile(profile);
 
 // ---------------------------------------------------------------- quality tiers + bloom
 let composer = null, bloomPass = null;
-let pauseOverlay, qualitySelect = null, resumeBtn, restartBtn, controlsBtn, muteBtn, volMaster, volMusic, volSfx, vowSel, pauseBtn;
+let pauseOverlay, qualitySelect = null, resumeBtn, restartBtn, controlsBtn, muteBtn, volMaster, volMusic, volSfx, vowSel;
 let qualityLocked = params.has('quality');
 let currentQuality = 'mid';
 function qualityTier() {
@@ -109,9 +128,7 @@ function qualityTier() {
     if (['low', 'mid', 'high'].includes(q)) return q;
   }
   if (profile.quality && ['low', 'mid', 'high'].includes(profile.quality)) return profile.quality;
-  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  if (coarse || window.innerWidth <= 700) return 'low';
-  return 'mid';
+  return 'mid';                       // v4: desktop-only — LOW only when asked for (?quality=low)
 }
 function ensureComposer() {
   if (composer) return composer;
@@ -119,7 +136,7 @@ function ensureComposer() {
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.55, 0.4, 0.82);
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.5, 0.38, 0.9);
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
   return composer;
@@ -145,8 +162,8 @@ function applyQuality(q) {
   // ---- v3.1 Wukong-style PBR realism tier: HIGH full · MID compromise (IBL + maps, no shadow pass) · LOW safe fallback
   const env = q === 'low' ? null : ensureEnv();
   scene.environment = env;
-  const fogDensity = q === 'high' ? 0.0165 : (q === 'mid' ? 0.0175 : 0.011);
-  if (!(scene.fog && scene.fog.isFogExp2) || Math.abs((scene.fog.density || 0) - fogDensity) > 1e-4) scene.fog = new THREE.FogExp2(0x070a13, fogDensity);
+  const fogDensity = q === 'high' ? 0.0148 : (q === 'mid' ? 0.016 : 0.011);
+  if (!(scene.fog && scene.fog.isFogExp2) || Math.abs((scene.fog.density || 0) - fogDensity) > 1e-4) scene.fog = new THREE.FogExp2(0x08111d, fogDensity);
   const tier = applyRenderTier(renderer, game.arena, q);
   renderTier = { ...tier, env: !!env, fogDensity };
   if (qualitySelect) qualitySelect.value = q;
@@ -157,29 +174,6 @@ function renderFrame() {
   else renderer.render(scene, camera);
 }
 
-// ---------------------------------------------------------------- touch mode
-// v3.1: PC and mobile are fully separated. A device with a fine pointer and no coarse touch (desktop/laptop with
-// a mouse) is always PC mode — the touch UI stays display:none. ?touch / ?notouch override for testing.
-function isTouchDevice() {
-  if (params.has('touch')) return true;
-  if (params.has('notouch')) return false;
-  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  const fine = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
-  if (fine && !coarse) return false;
-  return !!coarse || (navigator.maxTouchPoints > 0) || window.innerWidth <= 700;
-}
-function applyTouchMode() {
-  const t = isTouchDevice();
-  document.body.classList.toggle('touch', t);
-  game.touchMode = t;
-  if (t) game.lockOn = true;
-  const lockBtn = document.querySelector('.tbtn[data-act="lock"]');
-  if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
-  // v3.1 mobile polish: the title hint names the touch gesture instead of a keyboard key
-  const startHint = document.getElementById('startHint');
-  if (startHint) startHint.textContent = t ? 'TAP TO ENTER THE HALL' : 'CLICK OR PRESS ENTER';
-}
-applyTouchMode();
 applyQuality(qualityTier());
 
 // ---------------------------------------------------------------- profile-driven volumes
@@ -325,133 +319,6 @@ window.addEventListener('mousemove', (e) => {
   }
 });
 
-// ---------------------------------------------------------------- input: touch (mobile)
-// v3.1 ergonomic touch kit:
-//   · FLOATING joystick — touch anywhere in the lower-left zone and that point becomes the stick centre
-//     (dead zone 0.12, max radius 56 px, pointer-id tracked so a second thumb never steals the stick).
-//   · right-thumb ARC buttons — LIGHT/HEAVY/ROLL/PARRY big on the thumb arc, skills on the inner column.
-//   · CAMERA drag — drag anywhere outside the controls (the open right/top play area) to orbit the camera;
-//     touching the buttons never rotates the camera (buttons stop propagation).
-const joyEl = document.getElementById('joystick');
-const knobEl = document.getElementById('joyKnob');
-const joyZone = document.getElementById('joyZone');
-let joyId = null, joyCx = 0, joyCy = 0;
-const JOY_R = 56, JOY_DEAD = 0.12;
-
-function joyPlace(cx, cy) {
-  // the stick lives inside #joyZone (position:absolute) → convert viewport coords into the zone's space
-  const size = joyEl.offsetWidth || 104;
-  const zr = joyZone.getBoundingClientRect();
-  joyEl.style.left = (cx - zr.left - size / 2) + 'px';
-  joyEl.style.top = (cy - zr.top - size / 2) + 'px';
-  joyEl.style.bottom = 'auto';
-  joyEl.classList.add('active');
-}
-function joyReset() {
-  joyEl.classList.remove('active');
-  joyEl.style.left = ''; joyEl.style.top = ''; joyEl.style.bottom = '';
-  knobEl.style.transform = 'translate(0px, 0px)';
-  game.input.x = 0; game.input.y = 0;
-}
-function joyStart(e) {
-  if (joyId !== null) return;
-  joyId = e.pointerId;
-  joyCx = e.clientX; joyCy = e.clientY;
-  joyPlace(joyCx, joyCy);
-  try { joyZone.setPointerCapture(e.pointerId); } catch (err) { /* */ }
-  if (e.cancelable) e.preventDefault();
-  game.input.joyActive = true;
-}
-function joyMove(e) {
-  if (e.pointerId !== joyId) return;
-  let dx = e.clientX - joyCx, dy = e.clientY - joyCy;
-  const l = Math.hypot(dx, dy);
-  if (l > JOY_R) { dx *= JOY_R / l; dy *= JOY_R / l; }
-  knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-  // analog response curve: small dead zone, then a smooth (slightly eased) ramp to 1.0
-  let nx = dx / JOY_R, ny = -dy / JOY_R;
-  const mag = Math.hypot(nx, ny);
-  if (mag < JOY_DEAD) { nx = 0; ny = 0; }
-  else { const k = Math.min(1, (mag - JOY_DEAD) / (1 - JOY_DEAD) / Math.max(mag, 1e-4)); nx *= k; ny *= k; }
-  game.input.x = nx; game.input.y = ny;
-  if (e.cancelable) e.preventDefault();
-}
-function joyEnd(e) {
-  if (e.pointerId !== joyId) return;
-  joyId = null;
-  game.input.joyActive = false;
-  joyReset();
-}
-if (joyZone) {
-  joyZone.addEventListener('pointerdown', joyStart);
-  joyZone.addEventListener('pointermove', joyMove);
-  joyZone.addEventListener('pointerup', joyEnd);
-  joyZone.addEventListener('pointercancel', joyEnd);
-  joyZone.addEventListener('lostpointercapture', joyEnd);
-}
-
-// camera drag on the open play area (touch): only on the canvas itself, never on the control layer
-let camDragId = null, camDragX = 0, camDragY = 0;
-canvas.addEventListener('pointerdown', (e) => {
-  if (!game.touchMode || e.pointerType === 'mouse' || camDragId !== null) return;
-  camDragId = e.pointerId; camDragX = e.clientX; camDragY = e.clientY;
-  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* */ }
-});
-canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== camDragId) return;
-  const dx = e.clientX - camDragX, dy = e.clientY - camDragY;
-  camDragX = e.clientX; camDragY = e.clientY;
-  if (!game.started || game.paused || game.overview) return;
-  if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
-  if (game.lockOn) { game.lockOn = false; const lb = document.querySelector('.tbtn[data-act="lock"]'); if (lb) lb.classList.remove('on'); }
-  game.camYaw -= dx * 0.0065;
-  game.camPitch = clamp(game.camPitch + dy * 0.004, 0.08, 0.9);
-});
-function camDragEnd(e) { if (e.pointerId === camDragId) camDragId = null; }
-canvas.addEventListener('pointerup', camDragEnd);
-canvas.addEventListener('pointercancel', camDragEnd);
-
-function pressFeedback(btn) {
-  try { if (navigator.vibrate) navigator.vibrate(6); } catch (err) { /* */ }
-  btn.classList.add('down');
-  setTimeout(() => btn.classList.remove('down'), 110);
-}
-document.querySelectorAll('.tbtn').forEach((btn) => {
-  const act = btn.dataset.act;
-  btn.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    pressFeedback(btn);
-    if (e.pointerId !== undefined) { try { btn.setPointerCapture(e.pointerId); } catch (err) { /* */ } }
-    if (!game.started) { startGame(); return; }
-    if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
-    if (game.introActive) { game.skipIntro(); return; }
-    if (game.endShown) { restart(); return; }
-    if (game.uiPaused) return;
-    switch (act) {
-      case 'light': game.tryLight(); break;
-      case 'heavy': game.tryHeavy(); break;
-      case 'cinder': game.tryCinder(); break;
-      case 'lance': game.tryLance(); break;
-      case 'parry': game.tryParry(); break;
-      case 'context': game.tryContext(); break;
-      case 'estus': game.tryEstus(); break;
-      case 'lock':
-        game.toggleLock();
-        btn.classList.toggle('on', game.lockOn);
-        break;
-      default: break;
-    }
-  });
-  const up = () => btn.classList.remove('down');
-  btn.addEventListener('pointerup', up);
-  btn.addEventListener('pointercancel', up);
-  btn.addEventListener('lostpointercapture', up);
-});
-
-// stop iOS double-tap zoom / scrolling on the canvas
-canvas.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
-canvas.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
-
 // ---------------------------------------------------------------- start / end / pause buttons
 const startBtn = document.getElementById('startBtn');
 const endBtn = document.getElementById('endBtn');
@@ -465,23 +332,20 @@ volMusic = document.getElementById('volMusic');
 volSfx = document.getElementById('volSfx');
 qualitySelect = document.getElementById('qualitySel');
 vowSel = document.getElementById('vowSel');
-pauseBtn = document.getElementById('pauseBtn');
 
 function startGame(forceTutorial = false) {
-  if (game.started) return;
+  if (game.started || !modelsReady) return;            // v4: wait for the GLB knights
   if (forceTutorial) game.pendingTutorial = true;
   audio.init();
   applyVolumes();
   game.start();
-  if (!game.touchMode) requestLock();
+  requestLock();
 }
 function restart() {
   game.reset();
   game.resume();
   audio.setMusicState('p1');
   hud.setEnd(null);
-  const lockBtn = document.querySelector('.tbtn[data-act="lock"]');
-  if (lockBtn) lockBtn.classList.toggle('on', game.lockOn);
 }
 startBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
 // v3.1: title TRAINING button starts the hall straight into Practice Beats (?tutorial=1 also forces it)
@@ -490,7 +354,6 @@ if (trainBtn) trainBtn.addEventListener('click', (e) => { e.stopPropagation(); s
 const tutSkip = document.getElementById('tutSkip');
 if (tutSkip) tutSkip.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); game.skipTutorial(); });
 endBtn.addEventListener('click', (e) => { e.stopPropagation(); restart(); });
-if (pauseBtn) pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setPaused(!game.uiPaused); });
 if (resumeBtn) resumeBtn.addEventListener('click', () => setPaused(false));
 if (restartBtn) restartBtn.addEventListener('click', () => { setPaused(false); restart(); });
 if (controlsBtn) controlsBtn.addEventListener('click', () => { hud.toggleLegend(); const on = !hud.el.legend.classList.contains('hidden'); controlsBtn.textContent = on ? 'HIDE' : 'SHOW'; });
@@ -515,7 +378,6 @@ function onResize() {
   if (composer) composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  applyTouchMode();
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', onResize);
@@ -561,6 +423,9 @@ requestAnimationFrame(loop);
 // ---------------------------------------------------------------- debug / shorts capture hook
 window.__SOULS_DEBUG__ = {
   game, scene, camera, renderer, hud, audio, tex, profile,
+  ready: () => modelsReady,
+  waitReady: () => assetBoot,
+  modelInfo: () => game.getModelInfo(),
   start: () => { startGame(); return game.getState(); },
   pause: () => { game.paused = true; return true; },
   resume: () => { game.paused = false; return false; },
@@ -584,6 +449,14 @@ window.__SOULS_DEBUG__ = {
   setEmber: (v) => game.setEmber(v),
   pressParry: () => game.tryParry(),
   roll: () => game.tryContext(),
+  dodge: () => game.tryContext(),
+  quickstep: (x = 0, z = -1) => game.startQuickstep({ x, z }),
+  perfectDodge: () => { game.triggerPerfectDodge(); return game.getState(); },
+  counterStep: () => game.startCounterStep(),
+  setLock: (v) => { game.lockOn = !!v; return game.lockOn; },
+  setCamDist: (v) => { game.camDistOverride = v || null; return game.camDistOverride; },
+  setFlash: (k) => { game.playerRig.setFlash(k, 0xffd27a); game.bossRig.setFlash(k, 0xffd9a6); return k; },
+  spawnAfterimage: () => !!game._spawnAfterimage(),
   estus: () => game.tryEstus(),
   toggleLock: () => game.toggleLock(),
   // v2.1 camera occlusion
@@ -634,7 +507,4 @@ window.__SOULS_DEBUG__ = {
   getState: () => game.getState(),
 };
 
-// optional autostart for capture pipelines (?autostart=1)
-if (params.has('autostart')) {
-  setTimeout(() => { if (!game.started) { audio.init(); game.start(); } }, 60);
-}
+// (?autostart=1 is handled inside assetBoot once the GLBs are mounted)

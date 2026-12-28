@@ -160,6 +160,9 @@ export class Arena {
     this.phaseK = 0;
     this.quality = 'mid';
     this.basinActive = false;
+    this.wallTorches = [];
+    this.glbProps = {};
+    this.pbrApplied = false;
     this.group = new THREE.Group();
     scene.add(this.group);
     // v3 CARD 05 rubble mounds + CARD 02 fire chimneys
@@ -174,7 +177,7 @@ export class Arena {
     this._colHemiP2 = new THREE.Color(0xc98a6a);
     this._colWinP2 = new THREE.Color(0xff5a28);
     this._colRayP2 = new THREE.Color(0xff9a70);
-    this._colWinCool = new THREE.Color(0x7f9fd8);
+    this._colWinCool = new THREE.Color(0x4768ff);
     this._colRayCool = new THREE.Color(0x9db9ee);
 
     // v3.1 PBR skins (MeshStandardMaterial + PMREM environment): stone carries the procedural masonry normal
@@ -255,6 +258,7 @@ export class Arena {
     const wallTex = this.tex.wall;
     wallTex.repeat.set(1, 1);
     const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.2, ...(this.tex.stoneN ? { normalMap: this.tex.stoneN, normalScale: new THREE.Vector2(0.8, 0.8) } : {}) });
+    this._wallMat = wallMat;   // v4: Poly Haven dark_brick_wall PBR maps swap in here
     const gaps = new Set([3, 10, 16]);
     const SEG = 20;
     this.wallSegments = [];
@@ -280,7 +284,7 @@ export class Arena {
           const arch = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.9, 4), wmat);
           arch.position.set(Math.sin(a) * (r - 0.65), h * 0.56 + h * 0.26 + 0.3, Math.cos(a) * (r - 0.65));
           arch.rotation.y = a + Math.PI / 4; arch.scale.set(1, 1, 0.06); g.add(arch);
-          this.windowGlows.push({ mat: wmat, base: 0.42 });
+          this.windowGlows.push({ mat: wmat, base: 0.42, mesh: win, arch });
         }
       }
       // buttress between segments + gothic spire cap
@@ -731,9 +735,9 @@ export class Arena {
 
   // ------------------------------------------------------------ lights
   _buildLights() {
-    const hemi = new THREE.HemisphereLight(0x6f86ba, 0x1f1814, 0.62);
+    const hemi = new THREE.HemisphereLight(0x5872a8, 0x241a12, 0.5);
     this.scene.add(hemi);
-    const moon = new THREE.DirectionalLight(0xa9c2ee, 1.6);
+    const moon = new THREE.DirectionalLight(0x9ab6ea, 1.3);
     moon.position.set(-14, 26, -12);
     // v3.1: PCF soft shadow key light (enabled on the HIGH tier by pbr.applyRenderTier; off otherwise)
     moon.castShadow = false;
@@ -742,11 +746,11 @@ export class Arena {
     moon.shadow.camera.near = 2; moon.shadow.camera.far = 70; moon.shadow.bias = -0.0009; moon.shadow.normalBias = 0.035;
     this.scene.add(moon);
     // cool back rim — pulls the gothic silhouettes out of the dark
-    const rimCool = new THREE.DirectionalLight(0x9cc0ff, 0.85);
+    const rimCool = new THREE.DirectionalLight(0x8fb6ff, 1.15);
     rimCool.position.set(9, 11, -16);
     this.scene.add(rimCool);
     // warm front-right rim
-    const rim = new THREE.DirectionalLight(0xffb070, 0.62);
+    const rim = new THREE.DirectionalLight(0xffb070, 0.95);
     rim.position.set(12, 8, 16);
     this.scene.add(rim);
     // four brazier point lights (warm pools around the iron bowls)
@@ -784,6 +788,216 @@ export class Arena {
     }
     this._floorMat.needsUpdate = true;
     return true;
+  }
+
+
+  // ============================================================ v4.0 — Poly Haven PBR maps (CC0)
+  /** Swap the dark-fantasy Photo-scan masonry + cobblestone onto the procedural floor/wall slots. */
+  applyPbrTextures(pbr) {
+    if (!pbr) return false;
+    let used = 0;
+    if (this._floorMat && pbr.floorDiff) {
+      const f = pbr.floorDiff, n = pbr.floorNor, a = pbr.floorArm;
+      const rep = 13;
+      for (const t of [f, n, a]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = 8; }
+      this._floorMat.map = f;
+      this._floorMat.color.setHex(0x6a7182);
+      this._floorMat.envMapIntensity = 0.32;
+      this._floorMat.roughness = 1.0; this._floorMat.metalness = 0.08;
+      if (n) { this._floorMat.normalMap = n; this._floorMat.normalScale.set(1.15, 1.15); }
+      if (a) {
+        this._floorMat.roughnessMap = a; this._floorMat.metalnessMap = a;
+        this._floorMat.aoMap = a; this._floorMat.aoMapIntensity = 0.85;
+      }
+      this._floorMat.needsUpdate = true;
+      this._floorPbrDerived = false;
+      used++;
+    }
+    if (this._wallMat && pbr.wallDiff) {
+      const d = pbr.wallDiff, n = pbr.wallNor, a = pbr.wallArm;
+      for (const t of [d, n, a]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1.9, 1.35); t.anisotropy = 8; }
+      this._wallMat.map = d;
+      this._wallMat.color.setHex(0x7e8699);
+      this._wallMat.roughness = 1.0; this._wallMat.metalness = 0.05;
+      if (n) { this._wallMat.normalMap = n; this._wallMat.normalScale.set(1.25, 1.25); }
+      if (a) { this._wallMat.roughnessMap = a; this._wallMat.metalnessMap = a; }
+      this._wallMat.needsUpdate = true;
+      used++;
+    }
+    // v4: carry the Photo-scan masonry onto the gothic stone mats (pillars / buttresses / curbs) and calm the gold trim
+    if (pbr.wallDiff && this._mats) {
+      const d = pbr.wallDiff, n = pbr.wallNor, a = pbr.wallArm;
+      const stoneTints = { stone: 0x727c96, stoneDark: 0x3d455a, stoneDarker: 0x262b39, stoneLight: 0x8b96b0 };
+      for (const k of Object.keys(stoneTints)) {
+        const m = this._mats[k]; if (!m) continue;
+        m.map = d; m.color.setHex(stoneTints[k]);
+        if (n) { m.normalMap = n; m.normalScale.set(1.1, 1.1); }
+        if (a) { m.roughnessMap = a; m.metalnessMap = a; }
+        m.roughness = 1.0; m.metalness = 0.04; m.envMapIntensity = 0.3; m.needsUpdate = true;
+      }
+      const g = this._mats.gold;
+      if (g) { g.color.setHex(0x9c7c3e); g.roughness = 0.34; g.emissive.setHex(0x241905); g.envMapIntensity = 0.9; g.needsUpdate = true; }
+      // per-pillar cloned mats (for occlusion fades) + fluted shaft map
+      for (const pl of this.pillars || []) {
+        if (pl.shaftMat) {
+          pl.shaftMat.map = d; pl.shaftMat.color.setHex(0x5f6a84);
+          if (n) { pl.shaftMat.normalMap = n; pl.shaftMat.normalScale.set(1.4, 1.4); }
+          if (a) { pl.shaftMat.roughnessMap = a; pl.shaftMat.metalnessMap = a; }
+          pl.shaftMat.roughness = 1.0; pl.shaftMat.metalness = 0.05; pl.shaftMat.envMapIntensity = 0.3; pl.shaftMat.needsUpdate = true;
+        }
+        for (const m of pl.fadeMats || []) {
+          if (!m || m === pl.shaftMat) continue;
+          if (m === pl.fadeMats[4] || m.color.getHex() === 0x9c7c3e) { m.color.setHex(0x9c7c3e); m.roughness = 0.34; m.emissive.setHex(0x241905); m.envMapIntensity = 0.9; m.needsUpdate = true; continue; }
+          m.map = d; m.color.setHex(0x5e6680);
+          if (n) { m.normalMap = n; m.normalScale.set(1.1, 1.1); }
+          if (a) { m.roughnessMap = a; m.metalnessMap = a; }
+          m.roughness = 1.0; m.metalness = 0.04; m.envMapIntensity = 0.28; m.needsUpdate = true;
+        }
+      }
+    }
+    this.pbrApplied = used > 0;
+    this.pbrStats = { floor: !!pbr.floorDiff, wall: !!pbr.wallDiff, stoneMats: !!pbr.wallDiff };
+    return this.pbrApplied;
+  }
+
+  // ============================================================ v4.0 — CC0 GLB props (dark gothic set dressing)
+  /** Places the Stuffin3D CC0 props: stained windows, hanging wall braziers, petrified knight statues,
+   *  crimson lion banners, the tomb greatsword and the Throne of Shadows. Each prop is one cloned scene
+   *  sharing its geometry/material with the loaded GLB. */
+  attachProps(models) {
+    if (!models) return 0;
+    const g = this.group;
+    let placed = 0;
+    const R_WALL = 19.0;
+    const segH = (i) => [6.6, 5.4, 4.4, 6.2, 6.9][i % 5];
+    const ang = (i) => (i / 20) * TAU;
+
+    // ---- gothic stained windows (replace the flat additive lancet glows)
+    if (models.window) {
+      for (const w of this.windowGlows) { if (w.mesh) w.mesh.visible = false; if (w.arch) w.arch.visible = false; }
+      const winIdx = [0, 6, 9, 12, 15, 18];
+      this.glbWindows = [];
+      for (const i of winIdx) {
+        const a = ang(i), h = segH(i);
+        const win = models.window.scene.clone(true);
+        const S = 2.55;
+        win.scale.setScalar(S);
+        win.position.set(Math.sin(a) * (R_WALL - 0.62), h * 0.52 - 1.0 * S, Math.cos(a) * (R_WALL - 0.62));
+        win.rotation.y = a + Math.PI;
+        win.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = false; o.receiveShadow = false;
+          const m = o.material;
+          if (m && m.isMeshStandardMaterial) {
+            m.emissiveMap = m.map;                       // backlit stained glass
+            m.color.setHex(0x2f3654);
+            m.emissive = new THREE.Color(0x4768ff);
+            m.emissiveIntensity = 1.6;
+            m.envMapIntensity = 0.6;
+            m.userData._winMat = true;
+          }
+        });
+        g.add(win);
+        this.glbWindows.push({ root: win, mat: win.children[0] && win.children[0].material, a });
+        placed++;
+      }
+    }
+
+    // ---- hanging wall braziers on every other buttress + flame sprites + 2 warm point lights
+    if (models.brazier) {
+      const idx = [1, 5, 8, 12, 15, 19];
+      for (const i of idx) {
+        const a2 = ang(i + 0.5);
+        const r = 17.9, y = 4.05;
+        const x = Math.sin(a2) * r, z = Math.cos(a2) * r;
+        const br = models.brazier.scene.clone(true);
+        const S = 2.7;
+        br.scale.setScalar(S);
+        br.position.set(x, y, z);
+        br.rotation.y = a2 + Math.PI;
+        br.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.8; } });
+        g.add(br);
+        // twin-layer flames + glow
+        const fy = y + 0.42 * S + 0.05;
+        const flames = [];
+        for (const [size, ph, col] of [[1.05, 0.0, 0xffffff], [0.86, 1.9, 0xffffff], [0.62, 3.3, 0xfff0c0], [0.48, 4.7, 0xfff0c0]]) {
+          const mat = new THREE.SpriteMaterial({ map: this.tex.flame, color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+          const sp = new THREE.Sprite(mat); sp.position.set(x, fy, z); sp.scale.set(size, size * 1.35, 1); sp.renderOrder = 4; sp.visible = false;
+          this.scene.add(sp);
+          flames.push({ sprite: sp, mat, size, ph, inner: col === 0xfff0c0 });
+        }
+        const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending });
+        const glow = new THREE.Sprite(glowMat); glow.position.set(x, fy + 0.2, z); glow.scale.set(2.6, 2.6, 1); this.scene.add(glow);
+        this.wallTorches.push({ x, z, y: fy, flames, glow, glowMat, ph: i * 1.37, a: a2 });
+        placed++;
+      }
+      // two extra warm point lights at the north-west / north-east torches (pick the two closest to the boss side)
+      this.torchLights = [];
+      for (const k of [1, 4]) {
+        const tor = this.wallTorches[k];
+        if (!tor) continue;
+        const pl = new THREE.PointLight(0xff8a3c, 5.5, 13, 1.8);
+        pl.position.set(tor.x * 0.94, tor.y, tor.z * 0.94);
+        this.scene.add(pl);
+        this.torchLights.push({ light: pl, torch: tor });
+      }
+    }
+
+    // ---- petrified knight statues flanking the broken north door
+    if (models.statue) {
+      for (const sx of [-4.7, 4.7]) {
+        const st = models.statue.scene.clone(true);
+        const S = 2.85;
+        st.scale.setScalar(S);
+        st.position.set(sx, 0, -15.9);
+        st.rotation.y = Math.atan2(-sx, 15.9) + 0.0;
+        st.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) { o.material.envMapIntensity = 0.75; o.material.color.multiplyScalar(0.82); } } });
+        g.add(st);
+        placed++;
+      }
+    }
+
+    // ---- crimson lion banners between the windows
+    if (models.banner) {
+      for (const i of [2, 4, 7, 13, 17]) {
+        const a = ang(i), h = segH(i);
+        const bn = models.banner.scene.clone(true);
+        const S = 2.3;
+        bn.scale.setScalar(S);
+        bn.position.set(Math.sin(a) * (R_WALL - 0.70), h * 0.52 - 1.2 * S + 0.5, Math.cos(a) * (R_WALL - 0.70));
+        bn.rotation.y = a + Math.PI;
+        bn.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.7; } });
+        g.add(bn);
+        placed++;
+      }
+    }
+
+    // ---- the order's tomb greatsword planted in the north-east floor
+    if (models.greatsword) {
+      const gs = models.greatsword.scene.clone(true);
+      const S = 3.1;
+      gs.scale.setScalar(S);
+      gs.position.set(8.4, -0.35, -8.4);
+      gs.rotation.set(0.06, -0.8, 0.3);
+      gs.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.85; } });
+      g.add(gs);
+      placed++;
+    }
+
+    // ---- Throne of Shadows, off-axis in the north-west
+    if (models.throne) {
+      const th = models.throne.scene.clone(true);
+      const S = 2.7;
+      th.scale.setScalar(S);
+      th.position.set(-11.4, 0, -12.2);
+      th.rotation.y = Math.atan2(11.4, 12.2);
+      th.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) o.material.envMapIntensity = 0.7; } });
+      g.add(th);
+      placed++;
+    }
+
+    this.glbProps = { placed };
+    return placed;
   }
 
   setPhase(n) { this.phase = n; }
@@ -1359,6 +1573,34 @@ export class Arena {
       pl.intensity = damp(pl.intensity, target, 4, dt) * (0.86 + 0.1 * Math.sin(t * 12 + i * 2.1) + 0.06 * Math.sin(t * 27 + i));
       pl.position.x = b.x0; pl.position.z = b.z0;
       pl.intensity += pk * 2.0 * (alive ? 1 : 0.3);
+    }
+
+    // ---- v4: hanging wall braziers flicker + their point lights breathe
+    for (const tor of this.wallTorches) {
+      const fl = 0.82 + 0.18 * Math.sin(t * 10.5 + tor.ph) + 0.08 * Math.sin(t * 24.1 + tor.ph * 2);
+      for (const f of tor.flames) {
+        const s = f.size * fl;
+        f.sprite.visible = true;
+        f.sprite.position.set(tor.x + Math.sin(t * 2.9 + f.ph) * 0.05, tor.y + f.size * 0.3, tor.z + Math.cos(t * 2.3 + f.ph) * 0.05);
+        f.sprite.scale.set(s, s * 1.35, 1);
+        f.mat.opacity = (f.inner ? 0.9 : 0.78) * fl;
+        f.mat.rotation = Math.sin(t * 2.1 + f.ph) * 0.14;
+      }
+      tor.glowMat.opacity = (0.3 + 0.08 * Math.sin(t * 9 + tor.ph)) * (1 + pk * 0.3);
+    }
+    if (this.torchLights) {
+      for (const tl of this.torchLights) {
+        const k = this.quality === 'low' ? 0 : 1;
+        tl.light.intensity = k * (5.0 + 0.9 * pk) * (0.86 + 0.12 * Math.sin(t * 11 + tl.torch.ph) + 0.06 * Math.sin(t * 26 + tl.torch.ph));
+      }
+    }
+    if (this.glbWindows) {
+      for (const w of this.glbWindows) {
+        if (w.mat && w.mat.isMeshStandardMaterial) {
+          w.mat.emissive.copy(this._colWinCool).lerp(this._colWinP2, pk);
+          w.mat.emissiveIntensity = 1.5 + 0.45 * pk + 0.08 * Math.sin(t * 2.2 + w.a * 3);
+        }
+      }
     }
 
     // ---- fire zones

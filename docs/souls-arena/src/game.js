@@ -6,7 +6,7 @@ import {
 } from './util.js';
 import { Arena } from './arena.js';
 import { Effects } from './effects.js';
-import { createPlayerRig, createBossRig, createPlayerSilhouette } from './rigs.js';
+import { createPlayerRig, createBossRig, createPlayerSilhouette, attachPlayerModel, attachBossModel, createAfterimagePool } from './rigs.js';
 import { KillcamRecorder, KillcamDirector, snapshotOf } from '../packages/last-breath-killcam.js';
 
 // ---- v3 SIX OATHS (CARD 01): six pillars, six vows. Index = arena.js angle formula (i*60+30).
@@ -49,6 +49,15 @@ const LIGHT_COST = 12;
 const HEAVY_COST = 26;
 const PARRY_COST = 14;
 const VAULT_COST = 8;
+
+// ---- v4.0 feel tuning (steering 2026-12-28): input buffer 160 ms · dodge / counter-step / oneshot guard
+const INPUT_BUFFER = 0.16;
+const QUICKSTEP_COST = 16;
+const QUICKSTEP_DUR = 0.34;
+const COUNTER_STEP_DMG = 46;
+const COUNTER_WINDOW = 1.2;
+const ONESHOT_HP_FRAC = 0.15;
+const HITSTOP = { light: [0.045, 0.06, 0.075], heavy: 0.095, parry: 0.13, riposte: 0.15, hurt: 0.065, arts: 0.095 };
 
 const LIGHT_DMG = [14, 16, 24];
 const LIGHT_POSTURE = [9, 10, 15];
@@ -95,6 +104,12 @@ export class Game {
     scene.add(this.bossRig.root, this.bossRig.shadow);
     // v2.1 camera occlusion: amber x-ray echo of the Fallen, shown only while the sight line is blocked
     this.silhouette = createPlayerSilhouette(this.playerRig);
+    // v4: GLB knights mount asynchronously (Game.attachModels); dodge afterimage pool + camera feel state
+    this.models = null; this.modelsReady = false;
+    this.afterimage = createAfterimagePool(scene, 12);
+    this.dodgeFovKick = 0; this.afterimageSpawned = 0; this.lastAfterimageAt = 0;
+    this.camFxPunchDir = { x: 0, z: 0 };
+    this.oneshotSaved = 0;
 
     this.started = false;
     this.paused = false;
@@ -112,7 +127,7 @@ export class Game {
     this.lockOn = true;
     this.overview = false;
     this.camYaw = 0;
-    this.camPitch = 0.24;
+    this.camPitch = 0.19;
     this.camPos = new THREE.Vector3(0, 5, 19);
     this.camLook = new THREE.Vector3(0, 2, 5);
     this._camInit = false;
@@ -187,6 +202,9 @@ export class Game {
       lastParryT: -9, parryWindow: 0.20, parrySpam: false, lastAttackT: -9,
       // v3.1 motion physics: gait blend (0 idle … 1 sprint), stride phase, banking roll, settle timer
       gait: 0, gaitPhase: 0, bank: 0, turnRate: 0, settleT: 0, prevGait: 0, sprintT: 0,
+      // v4.0 dodge / feel: quickstep vs roll, perfect dodge, counter-step window, oneshot guard, drift assist
+      dodgeKind: 'roll', dodgeDir: { x: 0, z: -1 }, perfectDodgeDone: false, perfectDodgeT: 0, perfectFlashT: 0,
+      counterWindow: 0, counterStepT: 0, oneshotUsed: false, driftAssist: false, lastAimAssist: false, rollCancelAt: 0,
     };
     // v3.1 pose-blending chains: each joint is a damped spring; omegas fall along the chain
     // (hips → spine → shoulder → elbow → wrist) so every swing whips with real follow-through.
@@ -224,6 +242,47 @@ export class Game {
     this.updateCamera(0.016);
   }
 
+  // ================================================================ v4.0 — GLB model mount (called by main.js once loaded)
+  attachModels(models) {
+    if (!models || !models.player || !models.boss) return false;
+    this.models = models;
+    attachPlayerModel(this.playerRig, models.player);
+    attachBossModel(this.bossRig, models.boss);
+    // rebuild the X-ray echo so it copies the mounted GLB knight mesh
+    this.silhouette = createPlayerSilhouette(this.playerRig);
+    if (this.arena && this.arena.attachProps) this.arena.attachProps(models);
+    this.modelsReady = true;
+    this.updatePoses(0.016);
+    this.updateCamera(0.016);
+    return true;
+  }
+
+  /** Telemetry for verify.py: mounted models, triangle counts, sword anchors. */
+  getModelInfo() {
+    const info = (rig) => {
+      if (!rig || !rig.model) return { attached: false };
+      let tris = 0, meshes = 0, texMaps = 0;
+      const mats = new Set();
+      rig.model.traverse((o) => {
+        if (!o.isMesh || !o.geometry || o.userData.noSilhouette) return;
+        meshes++;
+        const g = o.geometry;
+        tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+        const m = o.material;
+        if (m && !mats.has(m)) { mats.add(m); texMaps += (m.map ? 1 : 0) + (m.normalMap ? 1 : 0) + (m.roughnessMap ? 1 : 0); }
+      });
+      return { attached: rig.attached, meshes, triangles: Math.round(tris), textureMaps: texMaps, height: rig.height, scale: rig.scale, swordLine: rig.swordLine };
+    };
+    return {
+      ready: this.modelsReady,
+      player: info(this.playerRig),
+      boss: info(this.bossRig),
+      props: this.arena && this.arena.glbProps ? this.arena.glbProps : { placed: 0 },
+      pbr: this.arena && this.arena.pbrStats ? this.arena.pbrStats : null,
+      silhouetteMeshes: this.silhouette ? this.silhouette.total : 0,
+    };
+  }
+
   _zeroCounters() {
     return {
       parryCount: 0, parryAttempts: 0, leapCount: 0, plungeCount: 0, vaultCount: 0, rollCount: 0,
@@ -233,6 +292,8 @@ export class Game {
       // v2 arts
       thrustCount: 0, sunderCount: 0, rollSlashCount: 0, riposteCount: 0,
       cinderCount: 0, lanceCount: 0, chainCount: 0, vaultCleaveCount: 0, lanceGhostCount: 0,
+      // v4 feel counters
+      quickstepCount: 0, perfectDodgeCount: 0, counterStepCount: 0, driftAssistCount: 0, cancelRollCount: 0, oneshotSavedCount: 0, afterimageCount: 0,
     };
   }
 
@@ -626,6 +687,7 @@ export class Game {
     this._hideWarnings();
     this.time = 0; this.hitstop = 0; this.autoParryT = 0; this.bannerCd = 0;
     this.camPunch = 0; this.camZoom = 0; this.slowmoT = 0; this.slowmoScale = 0.35; this.letterboxT = 0; this._lowHpK = 0;
+    this.dodgeFovKick = 0; if (this.afterimage) this.afterimage.clear();
     // v3 reset: story state, killcam, intro
     this.lastStandUsed = false; this.lastBark = ''; this._barkDone = {}; this._barkQueue = []; this._barkPrio = 0; this._barkT = 0;
     this.doubleStage = 0; this._psStunDone = false; this._psCollapseDone = false;
@@ -644,7 +706,7 @@ export class Game {
     this.counters = this._zeroCounters();
     this.lastAction = 'reset';
     this.lockOn = true;
-    this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.24;
+    this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.19;
     this._camInit = false;
     this.input.x = 0; this.input.y = 0;
     for (const k in this.input.keys) this.input.keys[k] = false;
@@ -677,6 +739,8 @@ export class Game {
     p.attackMult = 1; p.dashDir = { x: 0, z: -1 }; p.dashDist = 0;
     p.chainFrom = null; p.chainT = 0; p.ripStep = null; p.ghostN = 0;
     p.lastParryT = -9; p.lastAttackT = -9; p.parryWindow = 0.20; p.parrySpam = false;
+    p.dodgeKind = 'roll'; p.perfectDodgeDone = false; p.perfectDodgeT = 0; p.perfectFlashT = 0;
+    p.counterWindow = 0; p.counterStepT = 0; p.oneshotUsed = false; p.driftAssist = false; p.lastAimAssist = false; p.rollCancelAt = 0;
   }
 
   _resetBoss() {
@@ -772,13 +836,36 @@ export class Game {
     return s === 'stagger' ? 1.5 : (s === 'stunned' ? 1.25 : 1);
   }
 
+  /** v4 drift forgiveness: with lock-on released, a slightly off-line attack/dodge direction is bent back
+   *  toward the Warden (max ±0.62 rad, 70 % of the error corrected — never a full snap). Returns the corrected
+   *  unit direction and records whether the assist fired. */
+  _aimAssist(dx, dz, maxAngle = 0.62, correction = 0.7) {
+    const p = this.player, b = this.boss;
+    p.driftAssist = false;
+    if (this.lockOn || b.state === 'dead') return { x: dx, z: dz };
+    const bx = b.pos.x - p.pos.x, bz = b.pos.z - p.pos.z;
+    const bd = Math.hypot(bx, bz);
+    if (bd > 15) return { x: dx, z: dz };
+    const dl = Math.hypot(dx, dz);
+    const ang = Math.atan2(dx, dz), target = Math.atan2(bx, bz);
+    const err = angleDelta(target, ang);
+    if (Math.abs(err) > maxAngle || (dl > 0.01 && err === 0)) return { x: dx, z: dz };
+    const fixed = ang + err * correction;
+    p.driftAssist = true; p.lastAimAssist = true;
+    this.counters.driftAssistCount++;
+    return { x: Math.sin(fixed), z: Math.cos(fixed) };
+  }
+
   _faceBossOrMove() {
     const p = this.player, b = this.boss;
     if (this.lockOn && b.state !== 'dead') {
       p.yaw = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
     } else {
       const mv = this._moveVector();
-      if (Math.hypot(mv.x, mv.z) > 0.1) p.yaw = Math.atan2(mv.x, mv.z);
+      if (Math.hypot(mv.x, mv.z) > 0.1) {
+        const d = this._aimAssist(mv.x, mv.z);
+        p.yaw = Math.atan2(d.x, d.z);
+      }
     }
   }
 
@@ -938,7 +1025,7 @@ export class Game {
     const p = this.player;
     if (p.dead || p.state === 'dead') return false;
     if (!(p.state === 'idle' || p.state === 'run')) {
-      if (['attack', 'heavy', 'thrust', 'sunder', 'roll_slash', 'recover'].includes(p.state)) { p.buffer = { type: 'cinder' }; p.bufferT = 0.2; return true; }
+      if (['attack', 'heavy', 'thrust', 'sunder', 'roll_slash', 'recover'].includes(p.state)) { p.buffer = { type: 'cinder' }; p.bufferT = INPUT_BUFFER; return true; }
       return false;
     }
     if (p.cdE > 0 || p.ember < CINDER_COST) { this.audio.noStamina(); this.lastAction = p.ember < CINDER_COST ? 'cinder_no_ember' : 'cinder_cd'; return false; }
@@ -964,7 +1051,7 @@ export class Game {
     const p = this.player;
     if (p.dead || p.state === 'dead') return false;
     if (!(p.state === 'idle' || p.state === 'run')) {
-      if (['attack', 'heavy', 'thrust', 'sunder', 'roll_slash', 'recover'].includes(p.state)) { p.buffer = { type: 'lance' }; p.bufferT = 0.2; return true; }
+      if (['attack', 'heavy', 'thrust', 'sunder', 'roll_slash', 'recover'].includes(p.state)) { p.buffer = { type: 'lance' }; p.bufferT = INPUT_BUFFER; return true; }
       return false;
     }
     if (p.cdQ > 0 || p.ember < LANCE_COST) { this.audio.noStamina(); this.lastAction = p.ember < LANCE_COST ? 'lance_no_ember' : 'lance_cd'; return false; }
@@ -1009,13 +1096,99 @@ export class Game {
     if (!this._stamina(ROLL_COST)) return false;
     const l = Math.hypot(dir.x, dir.z) || 1;
     p.rollDir = { x: dir.x / l, z: dir.z / l };
+    p.dodgeDir = { x: dir.x / l, z: dir.z / l };
+    p.dodgeKind = 'roll';
     p.state = 'roll'; p.stateT = 0; p.dur = 0.42; p.y = 0; p.vy = 0;
-    p.buffer = null; p.bufferT = 0; p.ghostT = 0;
+    p.buffer = null; p.bufferT = 0; p.ghostT = 0; p.perfectDodgeDone = false;
     p.yaw = Math.atan2(p.rollDir.x, p.rollDir.z);
     this.counters.rollCount++;
     this.lastAction = 'roll';
     this.audio.roll();
-    this.effects.dust(new THREE.Vector3(p.pos.x, 0.15, p.pos.z), { count: 4, spread: 0.3, up: 0.5, size: 0.8, life: 0.5, alpha: 0.25, dir: p.rollDir, speed: 1.2 });
+    this.dodgeFovKick = Math.max(this.dodgeFovKick, 2.6);      // +2.6° lens snap that eases back
+    this._spawnAfterimage(0xb9a480, 0.26, 0.15);
+    this.effects.dust(new THREE.Vector3(p.pos.x, 0.15, p.pos.z), { count: 5, spread: 0.3, up: 0.55, size: 0.85, life: 0.5, alpha: 0.28, dir: p.rollDir, speed: 1.4 });
+    return true;
+  }
+
+  /** v4 SNAP QUICKSTEP (Bloodborne / Wukong dodge): low sliding dash, instant accel → long ease-out, strong lean.
+   *  Costs 16 stamina · 0.34 s · i-frames 0.03–0.24 s · leaves 3–4 amber afterimages + a dust puff trail. */
+  startQuickstep(dir) {
+    const p = this.player;
+    if (!this._stamina(QUICKSTEP_COST)) return false;
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    const dx = dir.x / l, dz = dir.z / l;
+    p.quickDir = { x: dx, z: dz }; p.dodgeDir = { x: dx, z: dz };
+    p.dodgeKind = 'quickstep'; p.rollDir = { x: dx, z: dz };
+    p.state = 'quickstep'; p.stateT = 0; p.dur = QUICKSTEP_DUR; p.y = 0; p.vy = 0;
+    p.buffer = null; p.bufferT = 0; p.ghostT = 0; p.ghostN = 0; p.dashDist = 0; p.perfectDodgeDone = false;
+    p.yaw = Math.atan2(dx, dz);
+    this.counters.dodgeCount++; this.counters.quickstepCount++;
+    this.lastAction = 'quickstep';
+    this.audio.quickstep();
+    this.dodgeFovKick = Math.max(this.dodgeFovKick, 3.4);
+    this._spawnAfterimage(0xd08a40, 0.26, 0.18);
+    this.effects.dust(new THREE.Vector3(p.pos.x, 0.12, p.pos.z), { count: 5, spread: 0.25, up: 0.35, size: 0.7, life: 0.45, alpha: 0.3, dir: p.quickDir, speed: 2.0 });
+    this.effects.glow(new THREE.Vector3(p.pos.x, 0.9, p.pos.z), { size: 1.5, life: 0.16, color: 0xffc070, o0: 0.35 });
+    return true;
+  }
+
+  /** Spawns one translucent amber/ash afterimage of the mounted GLB knight at its current pose. */
+  _spawnAfterimage(color = 0xc98a3a, life = 0.26, opacity = 0.16) {
+    const rig = this.playerRig;
+    if (!this.afterimage || !rig || !rig.modelMesh) return null;
+    rig.root.updateMatrixWorld(true);
+    const g = this.afterimage.spawn(rig.modelMesh.geometry, rig.modelMesh.matrixWorld, { color, life, opacity });
+    if (g) { this.afterimageSpawned++; this.counters.afterimageCount++; this.lastAfterimageAt = this.time; }
+    return g;
+  }
+
+  /** v4 PERFECT DODGE — the Warden's blow passed through i-frames: 0.22 s slow-mo (0.35×), gold flash,
+   *  doubled afterimages, choir duck + breath/wind snap, and a 1.2 s COUNTER-STEP window. */
+  triggerPerfectDodge() {
+    const p = this.player, b = this.boss;
+    p.perfectDodgeDone = true;
+    p.perfectDodgeT = 0.22; p.perfectFlashT = 0.34;
+    p.counterWindow = COUNTER_WINDOW;
+    this.counters.perfectDodgeCount++;
+    this.lastAction = 'perfect_dodge';
+    this.slowmoT = Math.max(this.slowmoT, 0.22); this.slowmoScale = 0.35;
+    this.addCamFx(0.35, 0.28);
+    this.audio.perfectDodge();
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    this.effects.glow(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { size: 3.6, life: 0.24, color: 0xffd27a, o0: 0.85 });
+    this.effects.shockwave({ x: p.pos.x, z: p.pos.z, r0: 0.4, r1: 2.8, dur: 0.32, color: 0xffd27a, opacity: 0.85 });
+    this.effects.sparks(new THREE.Vector3(p.pos.x, 1.1, p.pos.z), { count: 16, color: 0xffe2a0, speed: 5, life: 0.4, size: 0.18, up: 1.6, gravity: 4 });
+    // doubled afterimages: three bright gold echoes fanned behind the dodge direction
+    const dd = p.dodgeDir || { x: fx, z: fz };
+    for (let i = 0; i < 2; i++) {
+      this._spawnAfterimage(i === 0 ? 0xe0a860 : 0xc07a38, 0.34 + i * 0.06, 0.24);
+    }
+    if (b && b.state !== 'dead') this.effects.glow(new THREE.Vector3(b.pos.x, 2.4, b.pos.z), { size: 2.6, life: 0.2, color: 0xffc070, o0: 0.5 });
+    this.announce('PERFECT DODGE', 'COUNTER-STEP OPEN · J', 'gold', 1.15, true, true);
+  }
+
+  /** v4 COUNTER-STEP SLASH — the retaliation unlocked by a perfect dodge: a lunging golden cut at the Warden. */
+  startCounterStep() {
+    const p = this.player, b = this.boss;
+    if (p.counterWindow <= 0 || p.dead) return false;
+    if (p.stamina < 6) { this.audio.noStamina(); return false; }
+    this._stamina(14);
+    p.counterWindow = 0;
+    p.lastParryT = -9; p.lastAttackT = this.time;
+    // lock onto the Warden's flank
+    const dx = b.pos.x - p.pos.x, dz = b.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1;
+    p.yaw = Math.atan2(dx / d, dz / d);
+    const reach = Math.max(0, d - (BOSS_R + 1.15));
+    p.ripStep = { sx: p.pos.x, sz: p.pos.z, tx: p.pos.x + (dx / d) * reach, tz: p.pos.z + (dz / d) * reach };
+    p.state = 'counter_step'; p.stateT = 0; p.attackKind = 'counter_step'; p.attackMult = 1;
+    p.dur = 0.52; p.hitTime = 0.12; p.attackHitDone = false;
+    p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0; p.chainFrom = null; p.chainT = 0;
+    this.counters.counterStepCount++;
+    this.lastAction = 'counter_step_start';
+    this.audio.counterStep();
+    p.dashDir = { x: dx / d, z: dz / d }; p.ghostT = 0;
+    this.effects.slashArc({ x: p.pos.x, y: 1.15, z: p.pos.z, yaw: p.yaw, radius: 3.4, color: 0xffe0a0, dur: 0.24, tilt: 0.1, sweep: 1.2, w: 0.9, grow: 0.34, opacity: 0.95 });
+    this.effects.glow(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { size: 2.2, life: 0.18, color: 0xffe2ac, o0: 0.7 });
     return true;
   }
 
@@ -1083,14 +1256,18 @@ export class Game {
       || p.state === 'sunder' || p.state === 'riposte' || p.state === 'thrust' || p.state === 'lance' || p.state === 'cinder') return false;
     // ★ RIPOSTE — J while the warden is posture-broken / stunned and in reach
     if (this._canRiposteNow() && (p.state === 'idle' || p.state === 'run' || p.state === 'parry_success' || p.state === 'roll_slash')) return this.startRiposte();
-    // roll → J: Roll Slash (can cut the roll short once it is already tumbling)
-    if (p.state === 'roll') {
+    // ★ v4 COUNTER-STEP — J inside the 1.2 s window opened by a perfect dodge
+    if (p.counterWindow > 0 && (p.state === 'idle' || p.state === 'run' || p.state === 'quickstep' || p.state === 'roll' || p.state === 'parry_success')) {
+      if (p.state !== 'roll' || p.stateT >= 0.08) return this.startCounterStep();
+    }
+    // roll / quickstep → J: Roll Slash (can cut the dodge short once it is already moving)
+    if (p.state === 'roll' || p.state === 'quickstep') {
       if (p.stateT >= 0.1) return this.startRollSlash();
-      p.buffer = { type: 'light' }; p.bufferT = 0.32;
+      p.buffer = { type: 'light' }; p.bufferT = INPUT_BUFFER;
       return true;
     }
-    if (p.state === 'roll_slash') { p.buffer = { type: 'light' }; p.bufferT = 0.3; return true; }
-    p.buffer = { type: 'light' }; p.bufferT = 0.32;
+    if (p.state === 'roll_slash') { p.buffer = { type: 'light' }; p.bufferT = INPUT_BUFFER; return true; }
+    p.buffer = { type: 'light' }; p.bufferT = INPUT_BUFFER;
     if (p.state === 'attack') {
       const canChain = p.attackIndex < 3 && p.stateT >= p.hitTime + 0.04 && p.stateT < p.dur - 0.03;
       if (canChain) { return this.startLight(p.attackIndex + 1); }
@@ -1116,17 +1293,17 @@ export class Game {
         if (p.attackIndex >= 3) return this.startSunder();
         return this.startThrust();
       }
-      p.buffer = { type: 'heavy' }; p.bufferT = 0.32;
+      p.buffer = { type: 'heavy' }; p.bufferT = INPUT_BUFFER;
       return true;
     }
     if (p.state === 'roll_slash') {
       if (p.stateT >= p.hitTime + 0.04) return this.startThrust();
-      p.buffer = { type: 'heavy' }; p.bufferT = 0.32;
+      p.buffer = { type: 'heavy' }; p.bufferT = INPUT_BUFFER;
       return true;
     }
     if (p.state !== 'idle' && p.state !== 'run') {
       if (p.state !== 'roll' && p.state !== 'parry') return false;
-      p.buffer = { type: 'heavy' }; p.bufferT = 0.32;
+      p.buffer = { type: 'heavy' }; p.bufferT = INPUT_BUFFER;
       return true;
     }
     return this.startHeavy();
@@ -1145,7 +1322,7 @@ export class Game {
       return this.startParry();
     }
     if (p.state !== 'idle' && p.state !== 'run') {
-      if (p.state === 'roll' || p.state === 'attack') { p.buffer = { type: 'parry' }; p.bufferT = 0.3; return true; }
+      if (p.state === 'roll' || p.state === 'attack') { p.buffer = { type: 'parry' }; p.bufferT = INPUT_BUFFER; return true; }
       return false;
     }
     return this.startParry();
@@ -1157,27 +1334,55 @@ export class Game {
     const p = this.player;
     if (p.dead || p.state === 'dead') return false;
     if (p.state === 'leap') return this.doPlunge();
-    // v3: attack -> roll cancel after hitTime + 0.04 (extra stamina 8)
-    if (p.state === 'attack' && p.stateT >= p.hitTime + 0.04) {
-      if (!this._stamina(CANCEL_STAMINA)) return false;
-      p.state = 'idle'; p.stateT = 0; p.attackHitDone = true;
-      return this._doContext();
+    // v3/v4: attack → dodge/parry cancel after hitTime + 0.04, and always through the back half of recovery
+    const cancelable = ['attack', 'heavy', 'thrust', 'sunder', 'roll_slash', 'cinder', 'lance', 'recover', 'counter_step'];
+    if (cancelable.includes(p.state) && p.hitTime > 0) {
+      // v3 rule: a light swing can be cancelled 40 ms after the hit lands; every other art opens on the
+      // back half of its recovery (hitTime + 50 % of the remaining animation) — the dodge always wins over recovery.
+      const backHalf = p.hitTime + Math.max(0.01, (p.dur - p.hitTime) * 0.5);
+      const open = p.state === 'attack' ? p.stateT >= p.hitTime + 0.04 : p.stateT >= backHalf;
+      if (open) {
+        if (!this._stamina(CANCEL_STAMINA)) return false;
+        this.counters.cancelRollCount++;
+        p.state = 'idle'; p.stateT = 0; p.attackHitDone = true;
+        return this._doContext();
+      }
+      p.buffer = { type: 'context' }; p.bufferT = INPUT_BUFFER;
+      return true;
     }
     if (p.state !== 'idle' && p.state !== 'run') {
-      if (p.state === 'roll' && p.stateT > 0.28) { p.buffer = { type: 'context' }; p.bufferT = 0.22; }
+      if ((p.state === 'roll' || p.state === 'quickstep') && p.stateT > p.dur * 0.68) { p.buffer = { type: 'context' }; p.bufferT = INPUT_BUFFER; }
       return false;
     }
     return this._doContext();
   }
 
   _doContext() {
-    const p = this.player;
+    const p = this.player, b = this.boss;
     const ctx = this.getContextAction();
     if (ctx.type === 'leap') return this.startLeap(ctx.pillar);
     if (ctx.type === 'vault') return this.startVault(ctx.obs);
     const mv = this._moveVector();
-    let dir = { x: mv.x, z: mv.z };
-    if (Math.hypot(dir.x, dir.z) < 0.1) dir = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+    const hasInput = Math.hypot(mv.x, mv.z) >= 0.1;
+    let dir = hasInput ? { x: mv.x, z: mv.z } : { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+    if (!hasInput && this.lockOn && b.state !== 'dead') {
+      // locked on with no stick: backstep away from the Warden (Bloodborne-style quick backstep)
+      const dx = p.pos.x - b.pos.x, dz = p.pos.z - b.pos.z, l = Math.hypot(dx, dz) || 1;
+      dir = { x: dx / l, z: dz / l };
+    } else if (hasInput && !this.lockOn) {
+      dir = this._aimAssist(dir.x, dir.z, 0.62, 0.6);       // drift forgiveness on the dodge vector too
+    }
+    // v4 dodge choice: lock-on ON = snap quickstep · lock-on OFF or a huge escape away from the boss = tactical roll
+    let awayK = 0;
+    if (this.lockOn && b.state !== 'dead') {
+      const bx = b.pos.x - p.pos.x, bz = b.pos.z - p.pos.z, bl = Math.hypot(bx, bz) || 1;
+      const dl = Math.hypot(dir.x, dir.z) || 1;
+      awayK = (dir.x / dl) * (bx / bl) + (dir.z / dl) * (bz / bl);   // -1 = straight away from the Warden
+    }
+    // locked-on backstep (no stick) and any locked-on sideways/forward dodge = quickstep;
+    // releasing lock-on, or holding a direction sharply away from the Warden, keeps the heavy tactical roll
+    const quick = this.lockOn && b.state !== 'dead' && (!hasInput || awayK > -0.35);
+    if (quick) return this.startQuickstep(dir);
     return this.startRoll(dir);
   }
 
@@ -1291,13 +1496,17 @@ export class Game {
   }
 
   // ================================================================ v2 art resolution
-  addCamFx(punch = 0, zoom = 0) {
+  addCamFx(punch = 0, zoom = 0, dx = 0, dz = 0) {
     this.camPunch = Math.max(this.camPunch, punch);
     this.camZoom = Math.max(this.camZoom, zoom);
+    if (dx || dz) {
+      const l = Math.hypot(dx, dz) || 1;
+      this.camFxPunchDir = { x: dx / l, z: dz / l };
+    }
   }
 
   /** Generic boss hit resolver for the v2 arts: damage, ember, hitstop, sparks, camera, combo label. */
-  _hitBossArt({ dmg, posture = 0, label = '', sound = 'heavy', hitstop = 0.075, shake = 0.3, camPunch = 0.5, camZoom = 0.25, sparks = 18, sparkColor = 0xffc46a, sparkSpeed = 9, sparkSize = 0.22, slowmo = 0, noStaggerMult = false }) {
+  _hitBossArt({ dmg, posture = 0, label = '', sound = 'heavy', hitstop = HITSTOP.arts, shake = 0.3, camPunch = 0.5, camZoom = 0.25, sparks = 18, sparkColor = 0xffc46a, sparkSpeed = 9, sparkSize = 0.22, slowmo = 0, noStaggerMult = false, ring = 0 }) {
     const b = this.boss, p = this.player;
     if (b.state === 'dead') return 0;
     let d = dmg;
@@ -1312,11 +1521,13 @@ export class Game {
     this.damageBoss(d, posture, 'art');
     this.effects.sparks(cp, { count: sparks, color: sparkColor, speed: sparkSpeed, life: 0.5, size: sparkSize, gravity: 14, coneDir: { x: fx, z: fz }, coneSpread: 1.1, up: 2.0 });
     this.effects.sparks(cp, { count: Math.round(sparks * 0.4), color: 0xfff2d0, speed: 4.5, life: 0.24, size: sparkSize * 0.8, gravity: 4 });
-    this.effects.glow(cp, { size: 1.7 + sparkSize * 4.2, life: 0.18, color: 0xffd590, o0: 0.58 });
+    this.effects.glow(cp, { size: 0.9 + sparkSize * 1.9, life: 0.13, color: 0xffd590, o0: 0.24 });
     if (sound === 'heavy') this.audio.heavyHit(1.02); else this.audio.hit(false, 1.1);
     this.hitstop = Math.max(this.hitstop, hitstop);
     this.effects.shake(shake);
-    this.addCamFx(camPunch, camZoom);
+    this.effects.shakeDir(fx, fz, shake * 1.6, 0.2);
+    this.addCamFx(camPunch, camZoom, fx, fz);
+    this.effects.shockwave({ x: cp.x, z: cp.z, r0: 0.35, r1: ring > 0 ? ring : 2.2 + camPunch, dur: 0.3, color: sparkColor, opacity: 0.8 });
     if (slowmo > 0) this.slowmoT = Math.max(this.slowmoT, slowmo);
     this.counters.hitCount++;
     if (label) this._registerCombo(label, 1);
@@ -1406,6 +1617,27 @@ export class Game {
     if (!hit) this.lastAction = 'roll_slash';
   }
 
+  /** v4 COUNTER-STEP hit: a wide golden crescent with a ground ring — the perfect-dodge payoff. */
+  _resolveCounterStep() {
+    const p = this.player, b = this.boss;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    this.effects.slashArc({ x: p.pos.x, y: 1.15, z: p.pos.z, yaw: p.yaw, radius: 4.0, color: 0xffe0a0, dur: 0.28, tilt: 0.08, sweep: 1.35, w: 1.15, grow: 0.3, opacity: 1 });
+    this.effects.slashArc({ x: p.pos.x, y: 1.35, z: p.pos.z, yaw: p.yaw, radius: 3.2, color: 0xffb45a, dur: 0.34, tilt: -0.18, sweep: 1.2, flip: true, w: 0.95, grow: 0.34, opacity: 0.9 });
+    this.effects.shockwave({ x: p.pos.x + fx * 1.0, z: p.pos.z + fz * 1.0, r0: 0.4, r1: 3.4, dur: 0.36, color: 0xffd27a, opacity: 0.9 });
+    this.effects.glow(new THREE.Vector3(p.pos.x + fx * 1.6, 1.2, p.pos.z + fz * 1.6), { size: 3.0, life: 0.2, color: 0xffe2a8, o0: 0.8 });
+    let hit = false;
+    if (b.state !== 'dead') {
+      const dx = b.pos.x - p.pos.x, dz = b.pos.z - p.pos.z, d = Math.hypot(dx, dz);
+      if (d < 3.6 + BOSS_R) {
+        this._hitBossArt({ dmg: COUNTER_STEP_DMG, posture: 28, label: 'COUNTER STEP', sound: 'heavy', hitstop: 0.11, shake: 0.5, camPunch: 0.95, camZoom: 0.45, sparks: 34, sparkColor: 0xffd88a, sparkSpeed: 12, sparkSize: 0.27, slowmo: 0.1 });
+        this._addEmber(16);
+        hit = true;
+      }
+    }
+    this._artEnvHit(p, p.pos.x + fx * 1.4, p.pos.z + fz * 1.4, 2.2, { pillarDmg: 1 });
+    this.lastAction = hit ? 'counter_step_hit' : 'counter_step';
+  }
+
   /** Sunder Slam impact: lightning, golden fissure ring, AoE that shatters cracked pillars & nearby props. */
   _resolveSunder() {
     const p = this.player, b = this.boss, arena = this.arena;
@@ -1449,7 +1681,7 @@ export class Game {
       this.effects.groundCrack({ x: b.pos.x, z: b.pos.z, r: 4.2, color: 0xffd27a, dur: 1.2, opacity: 0.85 });
       this.audio.riposte();
       // C-01: the one place Impact-Lab DNA is allowed in full — 160 ms hitstop, 0.42 s slow-mo, letterbox, one gold number
-      this.hitstop = Math.max(this.hitstop, 0.16);
+      this.hitstop = Math.max(this.hitstop, HITSTOP.riposte);      // v4: 150 ms execution freeze
       this.slowmoT = Math.max(this.slowmoT, 0.42); this.slowmoScale = 0.3;
       this.letterboxT = 0.4;
       this.addCamFx(1.2, 1.0);
@@ -1521,7 +1753,6 @@ export class Game {
       radius: size * 0.98, color: col, dur: heavy ? 0.26 : 0.22,
       tilt, sweep: index === 2 ? 0.95 : 0.9, flip: index === 2, w: heavy ? 1.0 : (index === 3 ? 1.05 : 0.92), grow: 0.22, opacity: 0.95,
     });
-    this.effects.glow(new THREE.Vector3(p.pos.x + fx * 1.4, 1.15, p.pos.z + fz * 1.4), { size: heavy ? 2.6 : 1.8, life: 0.16, color: 0xffe2ac, o0: 0.45 });
     let hitSomething = false;
 
     // ---- boss
@@ -1539,12 +1770,18 @@ export class Game {
         this.effects.sparks(cp, { count: sparkCount, color: 0xffc46a, speed: heavy ? (chained ? 11 : 9) : 6.5 + index, life: 0.4, size: heavy ? 0.24 : (0.16 + index * 0.015), gravity: 14, coneDir: { x: fx, z: fz }, coneSpread: 1.0, up: 1.6 });
         this.effects.sparks(cp, { count: heavy ? 7 : 2 + index, color: 0xfff4d8, speed: 4, life: 0.22, size: 0.16, gravity: 4 });
         this.effects.glow(cp, { size: heavy ? 2.4 : 1.7 + index * 0.25, life: 0.16, color: 0xffd590, o0: 0.62 });
-        // escalating hitstop: 45 → 60 → 75 ms (+ chain / heavy)
-        const hs = heavy ? 0.075 : [0.045, 0.06, 0.075][index - 1];
+        // v4 hit-stop tiers: LIGHT 45 / 60 / 75 ms · HEAVY 95 ms (chain heavier still)
+        const hs = heavy ? HITSTOP.heavy : HITSTOP.light[index - 1];
         if (heavy) this.audio.heavyHit(1 + (chained ? 0.08 : 0)); else this.audio.hit(index === 3, 1 + 0.07 * (index - 1));
         this.hitstop = Math.max(this.hitstop, hs);
-        this.effects.shake(heavy ? 0.32 : 0.12 + index * 0.03);
-        this.addCamFx(0.22 + index * 0.08 + (heavy ? 0.25 : 0), 0.08 + index * 0.035 + (heavy ? 0.15 : 0));
+        this.effects.shake(heavy ? 0.3 : 0.12 + index * 0.03);
+        this.effects.shakeDir(fx, fz, heavy ? 0.55 : 0.26 + index * 0.05, heavy ? 0.22 : 0.16);
+        this.addCamFx(0.22 + index * 0.08 + (heavy ? 0.3 : 0), 0.08 + index * 0.035 + (heavy ? 0.18 : 0), fx, fz);
+        if (heavy || index === 3) {
+          // heavy / finisher: a ground shock ring + kicked-up dust at the Warden's feet (3rd feedback layer)
+          this.effects.shockwave({ x: cp.x, z: cp.z, r0: 0.4, r1: heavy ? 3.0 : 2.2, dur: 0.34, color: 0xffd08a, opacity: 0.85 });
+          this.effects.dust(new THREE.Vector3(cp.x, 0.25, cp.z), { count: heavy ? 8 : 5, spread: 0.6, up: 0.8, size: 1.2, life: 0.6, alpha: 0.32, speed: 2.4 });
+        }
         this.counters.hitCount++;
         this._addEmber(heavy ? 10 : [5, 6, 8][index - 1]);
         if (chained) this.chainFlashT = 1.8;
@@ -1780,30 +2017,53 @@ export class Game {
       dmg = Math.max(1, Math.round(dmg * 0.4));
       this.lastAction = 'parry_chip';
     } else
-    // i-frames during roll (and airborne leap/plunge)
+    // i-frames during roll / quickstep (and airborne leap/plunge)
     if (p.iframe || p.state === 'leap' || p.state === 'plunge') {
       this.counters.dodgeCount++;
+      // v4 PERFECT DODGE: a real boss blow swept through the dodge i-frames
+      if (p.iframe && (p.state === 'quickstep' || p.state === 'roll') && !p.perfectDodgeDone) {
+        this.triggerPerfectDodge();
+        return 'dodged';
+      }
       this.lastAction = 'dodge';
       return 'dodged';
     }
+    // ---- v4 ONESHOT PROTECTION: above 15 % HP a single blow can never kill outright — it leaves 1 % HP, once
+    let savedByGuard = false;
+    if (dmg >= p.hp && p.hp > p.maxHp * ONESHOT_HP_FRAC && !p.oneshotUsed) {
+      p.oneshotUsed = true; savedByGuard = true;
+      const floor = Math.max(1, Math.round(p.maxHp * 0.01));
+      dmg = Math.max(1, p.hp - floor);
+      this.counters.oneshotSavedCount++; this.oneshotSaved++;
+      this.lastAction = 'oneshot_saved';
+    }
     // ---- hit lands
     p.hp = Math.max(0, p.hp - dmg);
-    p.flashT = 0.25;
+    p.flashT = 0.30;
     this.hud.hurt(0.9);
     this.audio.playerHurt();
-    this.effects.shake(0.45);
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    this.effects.shake(0.4);
+    this.effects.shakeDir(dir.x / l, dir.z / l, 0.55, 0.22);       // directional kick along the blow
+    this.addCamFx(0.35, 0.12, dir.x / l, dir.z / l);
     this.effects.sparks(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { count: 12, color: 0xd94a3a, speed: 6, life: 0.4, size: 0.2, up: 2 });
     this.effects.dust(new THREE.Vector3(p.pos.x, 0.4, p.pos.z), { count: 4, spread: 0.4, up: 0.6, size: 0.9, life: 0.5, alpha: 0.3 });
-    const l = Math.hypot(dir.x, dir.z) || 1;
+    if (savedByGuard) {
+      // the blow that should have killed: a red-amber heartbeat pulse, the knight staggers back onto 1 HP
+      this.effects.glow(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { size: 3.2, life: 0.3, color: 0xffa24a, o0: 0.85 });
+      this.effects.shockwave({ x: p.pos.x, z: p.pos.z, r0: 0.3, r1: 2.4, dur: 0.34, color: 0xffa24a, opacity: 0.85 });
+      this.announce('NOT YET', 'THE HALL DOES NOT TAKE YOU', 'red', 1.35, true, true);
+    }
     p.knockDir = { x: dir.x / l, z: dir.z / l };
-    if (opts.heavyKnock) {
-      p.state = 'knock'; p.stateT = 0; p.dur = 0.7; p.knockSpeed = 9; p.y = 0; p.vy = 0;
+    if (opts.heavyKnock || savedByGuard) {
+      p.state = 'knock'; p.stateT = 0; p.dur = 0.7; p.knockSpeed = savedByGuard ? 7 : 9; p.y = 0; p.vy = 0;
     } else {
       p.state = 'hurt'; p.stateT = 0; p.dur = 0.34; p.knockSpeed = knock * 7;
     }
     p.buffer = null; p.bufferT = 0; p.iframe = false; p.parryActive = false; p.vault = null;
-    this.lastAction = 'player_hit';
-    this.hitstop = Math.max(this.hitstop, 0.03);
+    p.perfectDodgeDone = false; p.counterWindow = 0;
+    if (!savedByGuard) this.lastAction = 'player_hit';
+    this.hitstop = Math.max(this.hitstop, HITSTOP.hurt);            // v4: 65 ms hurt freeze
     if (p.hp <= 0) this.playerDie();
     return 'hit';
   }
@@ -1812,9 +2072,9 @@ export class Game {
     const p = this.player, b = this.boss;
     this.counters.parryCount++;
     this.lastAction = 'parry';
-    // C-06 / C-01: parry hitstop 140 ms, 0.12 s slow-mo at 0.5x, 120 ms music duck, EMBER +24
-    this.hitstop = Math.max(this.hitstop, 0.14);
-    this.slowmoT = Math.max(this.slowmoT, 0.12); this.slowmoScale = 0.5;
+    // v4 parry beat: 130 ms hit-stop, 0.25 s slow-mo at 0.35×, choir ducked ~-10.5 dB + bell (audio.parry), EMBER +24
+    this.hitstop = Math.max(this.hitstop, HITSTOP.parry);
+    this.slowmoT = Math.max(this.slowmoT, 0.25); this.slowmoScale = 0.35;
     // v3.1 Practice Beats: a tutorial parry pays out with a longer 0.3 s slow-motion beat
     if (this.tutorial.active && this.tutorial.step === 3 && !this.tutorial.parryDone) {
       this.tutorial.parryDone = true; this.tutorial.doneT = 0;
@@ -1823,6 +2083,14 @@ export class Game {
       this._updateTutorialDom();
     }
     this.effects.shake(0.28);
+    { // directional recoil: the blocked blow bounces back toward the Warden, a gold shock ring blows out from the blades
+      const bx = this.boss.pos.x - p.pos.x, bz = this.boss.pos.z - p.pos.z, bl = Math.hypot(bx, bz) || 1;
+      this.effects.shakeDir(bx / bl, bz / bl, 0.5, 0.2);
+      this.addCamFx(0.55, 0.3, -bx / bl, -bz / bl);
+      this.effects.shockwave({ x: p.pos.x + (bx / bl) * 0.8, z: p.pos.z + (bz / bl) * 0.8, r0: 0.3, r1: 3.0, dur: 0.3, color: 0xffe6b0, opacity: 0.95 });
+      p.perfectFlashT = 0.3;                          // gold rim flash on the knight + Warden (applied in _posePlayer)
+      if (this.boss && this.boss.hitFlash !== undefined) this.boss.hitFlash = Math.max(this.boss.hitFlash, 0.9);
+    }
     p.state = 'parry_success'; p.stateT = 0; p.dur = 0.45; p.parryActive = false; p.parryDone = true; p.iframe = false;
     p.stamina = Math.min(p.maxStamina, p.stamina + 14);
     // metal sparks at the blade crossing
@@ -1830,8 +2098,8 @@ export class Game {
     const cp = new THREE.Vector3(p.pos.x + fx * 0.85, 1.35, p.pos.z + fz * 0.85);
     this.effects.sparks(cp, { count: 34, color: 0xfff0c4, speed: 11, life: 0.5, size: 0.26, gravity: 12, up: 2 });
     this.effects.sparks(cp, { count: 12, color: 0xffc466, speed: 6, life: 0.36, size: 0.2, gravity: 8 });
-    this.effects.glow(cp, { size: 4.2, life: 0.22, color: 0xfff2cc, o0: 1 });
-    this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.3, r1: 2.0, dur: 0.28, color: 0xfff0c0, opacity: 0.85 });
+    this.effects.glow(cp, { size: 1.8, life: 0.18, color: 0xfff2cc, o0: 0.42 });
+    this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.3, r1: 2.4, dur: 0.3, color: 0xfff0c0, opacity: 0.9 });
     this.audio.parry();
     this._addEmber(24);
     // boss recoils, posture surges (KNEEL oath may cap the posture gain)
@@ -2331,6 +2599,10 @@ export class Game {
     if (p.cdQ > 0) p.cdQ = Math.max(0, p.cdQ - dt);
     if (p.rollSlashWindow > 0) p.rollSlashWindow = Math.max(0, p.rollSlashWindow - dt);
     if (p.chainT > 0) { p.chainT -= dt; if (p.chainT <= 0) { p.chainT = 0; p.chainFrom = null; } }
+    // v4 timers: perfect-dodge window / flash / counter-step window
+    if (p.counterWindow > 0) { p.counterWindow = Math.max(0, p.counterWindow - dt); if (p.counterWindow === 0) p.lastAction = p.lastAction === 'perfect_dodge' ? 'counter_expired' : p.lastAction; }
+    if (p.perfectDodgeT > 0) p.perfectDodgeT = Math.max(0, p.perfectDodgeT - dt);
+    if (p.perfectFlashT > 0) p.perfectFlashT = Math.max(0, p.perfectFlashT - dt);
     // stamina regen
     if (p.staminaDelay > 0) p.staminaDelay -= dt;
     else if (p.stamina < p.maxStamina && p.state !== 'dead') p.stamina = Math.min(p.maxStamina, p.stamina + 34 * dt);
@@ -2369,15 +2641,40 @@ export class Game {
         this._tryConsumeBuffer();
         break;
       }
+      case 'quickstep': {
+        // snap accel → long ease-out slide (integral ≈ 4.3 m over 0.34 s)
+        const k = clamp(p.stateT / p.dur, 0, 1);
+        const sp = 34.0 * Math.exp(-3.2 * k);      // initial burst 34 m/s → ∫ ≈ 3.47 m over 0.34 s
+        p.pos.x += p.quickDir.x * sp * dt; p.pos.z += p.quickDir.z * sp * dt;
+        p.dashDist += sp * dt;
+        p.iframe = p.stateT >= 0.03 && p.stateT <= 0.24;
+        p.ghostT += dt;
+        if (p.ghostT >= 0.055 && p.ghostN < 5) {
+          p.ghostT = 0;
+          p.ghostN++;
+          this._spawnAfterimage(0xc98038, 0.28, 0.24);
+          this.effects.dust(new THREE.Vector3(p.pos.x - p.quickDir.x * 0.3, 0.1, p.pos.z - p.quickDir.z * 0.3), { count: 2, spread: 0.18, up: 0.28, size: 0.62, life: 0.42, alpha: 0.26, dir: p.quickDir, speed: 1.6 });
+        }
+        for (const c of arena.crates) {
+          if (c.alive && Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < c.colliderR + 0.5) arena.breakCrate(c, p.quickDir);
+        }
+        if (p.stateT >= p.dur) {
+          p.state = 'idle'; p.stateT = 0; p.y = 0;
+          p.rollSlashWindow = ROLL_SLASH_WINDOW;
+          this._tryConsumeBuffer();
+        }
+        break;
+      }
       case 'roll': {
         const k = clamp(p.stateT / p.dur, 0, 1);
         const sp = 9.0 * (1 - 0.55 * k);
         p.pos.x += p.rollDir.x * sp * dt; p.pos.z += p.rollDir.z * sp * dt;
         p.iframe = p.stateT >= 0.05 && p.stateT <= 0.30;
         p.ghostT += dt;
-        if (p.ghostT > 0.065) {
+        if (p.ghostT >= 0.04 && p.stateT < 0.30) {
           p.ghostT = 0;
-          this.effects.ghost({ x: p.pos.x, z: p.pos.z, life: 0.26, color: 0xe8e0c8 });
+          this._spawnAfterimage(p.dodgeKind === 'roll' ? 0xa89878 : 0xc98038, 0.28, 0.2);
+          this.effects.dust(new THREE.Vector3(p.pos.x - p.rollDir.x * 0.25, 0.1, p.pos.z - p.rollDir.z * 0.25), { count: 2, spread: 0.2, up: 0.32, size: 0.66, life: 0.45, alpha: 0.26, dir: p.rollDir, speed: 1.3 });
         }
         // rolling smashes crates/barrels and knocks braziers over
         for (const c of arena.crates) {
@@ -2543,10 +2840,27 @@ export class Game {
         const sp = 15 * (1 - 0.65 * k);
         if (p.stateT <= 0.26) { p.pos.x += p.dashDir.x * sp * dt; p.pos.z += p.dashDir.z * sp * dt; p.dashDist += sp * dt; }
         p.ghostT += dt;
-        if (p.ghostT > 0.05) { p.ghostT = 0; this.effects.ghost({ x: p.pos.x, z: p.pos.z, life: 0.22, color: 0xffe6b8 }); }
+        if (p.ghostT > 0.045) { p.ghostT = 0; this._spawnAfterimage(0xd8b070, 0.22, 0.15); }
         if (!p.attackHitDone && p.stateT >= p.hitTime) { p.attackHitDone = true; this._resolveRollSlash(); }
         if (p.buffer && p.buffer.type === 'light' && p.stateT >= p.hitTime + 0.08) { this.startLight(1); break; }
         if (p.buffer && p.buffer.type === 'heavy' && p.stateT >= p.hitTime + 0.08) { this.startThrust(); break; }
+        if (p.stateT >= p.dur) { p.state = 'idle'; p.stateT = 0; p.combo = 0; this._tryConsumeBuffer(); }
+        break;
+      }
+      case 'counter_step': {
+        // COUNTER-STEP SLASH: glide to the Warden's flank, then the golden cut lands at hitTime
+        const rs = p.ripStep;
+        if (rs && p.stateT < p.hitTime) {
+          const k = easeOutCubic(clamp(p.stateT / p.hitTime, 0, 1));
+          p.pos.x = lerp(rs.sx, rs.tx, k); p.pos.z = lerp(rs.sz, rs.tz, k);
+          p.iframe = p.stateT <= 0.16;
+          p.ghostT += dt;
+          if (p.ghostT >= 0.04) { p.ghostT = 0; this._spawnAfterimage(0xd09040, 0.24, 0.18); }
+        }
+        if (!p.attackHitDone && p.stateT >= p.hitTime) {
+          p.attackHitDone = true;
+          this._resolveCounterStep();
+        }
         if (p.stateT >= p.dur) { p.state = 'idle'; p.stateT = 0; p.combo = 0; this._tryConsumeBuffer(); }
         break;
       }
@@ -2579,7 +2893,7 @@ export class Game {
         if (p.ghostT > 0.05 && p.ghostN < 6) {
           p.ghostT = 0; p.ghostN++;
           this.counters.lanceGhostCount++;
-          this.effects.ghost({ x: p.pos.x, z: p.pos.z, life: 0.3, color: 0xffb066, scale: 1.1 });
+          this._spawnAfterimage(0xc98a3a, 0.26, 0.18);
           this.effects.glow(new THREE.Vector3(p.pos.x, 1.15, p.pos.z), { size: 1.8, life: 0.18, color: 0xffb066, o0: 0.5 });
         }
         if (!p.attackHitDone && p.stateT >= 0.04 && p.stateT <= 0.32) this._lanceSweep();
@@ -2717,6 +3031,8 @@ export class Game {
     // v2 camera FX decay (runs even during hitstop so punches settle smoothly)
     if (this.camPunch > 0) this.camPunch = Math.max(0, this.camPunch - dt * 4.2);
     if (this.camZoom > 0) this.camZoom = Math.max(0, this.camZoom - dt * 2.2);
+    // v4: dodge FOV snap decays fast (+2.6°..+3.4° kick that springs back)
+    if (this.dodgeFovKick > 0) this.dodgeFovKick = Math.max(0, this.dodgeFovKick - dt * 13);
 
     if (this.overview) {
       // wide establishing shot: shows all six pillars, four braziers and the warden
@@ -2738,8 +3054,8 @@ export class Game {
     this._lowHpK = damp(this._lowHpK || 0, lowHpK, 3, dt);
     // v3.1: sprint stretches the lens slightly, a dodge tucks it in — every change runs through a spring (no FOV snap)
     const sprintK = portrait ? 0 : p.gait * 1.6;
-    const dodgeK = (p.state === 'roll' || p.state === 'lance' || p.state === 'thrust') ? 1 : 0;
-    const fovTarget = wantFov + sprintK - dodgeK * 1.4 - this.camZoom * 9 + this.camPunch * 3.5 - psK * 7 - this._lowHpK * 3;
+    const dodgeK = (p.state === 'roll' || p.state === 'quickstep' || p.state === 'lance' || p.state === 'thrust' || p.state === 'counter_step') ? 1 : 0;
+    const fovTarget = wantFov + sprintK - dodgeK * 1.4 + this.dodgeFovKick - this.camZoom * 9 + this.camPunch * 3.5 - psK * 7 - this._lowHpK * 3;
     if (this._camInit) {
       [this.camFov, this.camFovVel] = this._spring2(this.camFov, this.camFovVel, fovTarget, 9, 0.85, dt);
     }
@@ -2754,12 +3070,12 @@ export class Game {
     const pgy = this._floorY(p.pos.x, p.pos.z);
     const bgy = this._floorY(b.pos.x, b.pos.z);
     const ax = p.pos.x, az = p.pos.z, ay = 1.55 + p.y * 0.7 + pgy * 0.6;
-    const dist = (portrait ? 11.4 : 8.6) * (1 - this._lowHpK * 0.10) + p.y * 0.55 + psK * (portrait ? 4.6 : 3.9);
+    const dist = (this.camDistOverride || (portrait ? 11.4 : 7.9)) * (1 - this._lowHpK * 0.10) + p.y * 0.55 + psK * (portrait ? 4.6 : 3.9);
     let lx = p.pos.x, lz = p.pos.z, ly = 2.1 + p.y * 0.55 + pgy * 0.6;
     if (locked) {
       lx = p.pos.x + (b.pos.x - p.pos.x) * 0.22;
       lz = p.pos.z + (b.pos.z - p.pos.z) * 0.22;
-      ly = 2.05 + p.y * 0.5 + (pgy * 0.78 + bgy * 0.22);
+      ly = 2.25 + p.y * 0.5 + (pgy * 0.78 + bgy * 0.22);
     }
     const cp = clamp(this.camPitch, 0.08, 0.9);
     const hd = Math.cos(cp) * dist;
@@ -2794,9 +3110,10 @@ export class Game {
     const fx = this.camPos.x + (this.camLook.x - this.camPos.x) * zk;
     const fy = this.camPos.y + (this.camLook.y - this.camPos.y) * zk;
     const fz = this.camPos.z + (this.camLook.z - this.camPos.z) * zk;
-    cam.position.set(fx + this.effects.shakeX * 1.15, fy + this.effects.shakeY * 1.15, fz + this.effects.shakeX * 0.5);
-    cam.lookAt(this.camLook.x, this.camLook.y, this.camLook.z);
-    cam.rotation.z += this.camRollK + this.effects.shakeR;
+    const sdx = this.effects.shakeDirX, sdz = this.effects.shakeDirZ;
+    cam.position.set(fx + this.effects.shakeX * 1.15 + sdx * 1.25, fy + this.effects.shakeY * 1.15 + this.effects.shakeDirR * 6, fz + this.effects.shakeX * 0.5 + sdz * 1.25);
+    cam.lookAt(this.camLook.x + sdx * 0.4, this.camLook.y, this.camLook.z + sdz * 0.4);
+    cam.rotation.z += this.camRollK + this.effects.shakeR + this.effects.shakeDirR;
 
     // v2.1 camera occlusion: same camera, now with anything blocking the view of the Fallen handled
     if (this.cameraOcclusionEnabled) this._updateCameraOcclusion(dt);
@@ -3041,6 +3358,32 @@ export class Game {
         lambda = 30;
         break;
       }
+      case 'quickstep': {
+        // v4 snap quickstep: deep crouch, hard forward lean, long low slide
+        const k = clamp(p.stateT / p.dur, 0, 1);
+        const dig = Math.sin(Math.min(1, k * 3) * Math.PI * 0.5) * (1 - 0.55 * k);
+        bodyX = 0.26 + 0.12 * (1 - k); bodyY = 0.92 - 0.24 * dig; bodyTwist = 0; bodyRoll = 0;
+        spineX = 0.12; spineY = 0; headX = -0.2;
+        legLx = 0.7 * dig; legRx = -0.5 * dig; kneeLx = 0.75 * dig + 0.12; kneeRx = 0.85 * dig + 0.12;
+        armRx = -0.5; armRz = -0.28; elbowRx = -0.75; armLx = 0.3 * dig; armLz = -0.42; elbowLx = -0.7;
+        lambda = 48;
+        break;
+      }
+      case 'counter_step': {
+        const ht = p.hitTime;
+        if (p.stateT < ht) {
+          const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
+          bodyTwist = lerp(0.35, -0.85, k); spineY = lerp(0.3, -0.75, k); bodyX = 0.42; bodyY = 0.78;
+          armRx = -1.05; armRz = lerp(0.9, -0.8, k); elbowRx = lerp(-0.9, -0.08, k); armLx = -0.5; armLz = -0.4; elbowLx = -0.6;
+          legLx = 0.7; legRx = -0.6; kneeLx = 0.72; kneeRx = 0.6; headX = -0.2;
+        } else {
+          const rel = easeOutCubic(clamp((p.stateT - ht) / 0.26, 0, 1));
+          bodyTwist = lerp(-0.85, -0.1, rel); spineY = lerp(-0.75, 0, rel); bodyX = lerp(0.42, 0.1, rel); bodyY = lerp(0.78, 0.92, rel);
+          armRx = -0.75; armRz = -0.5; elbowRx = -0.3; armLx = -0.3; legLx = 0.3; legRx = -0.2; kneeLx = 0.35; kneeRx = 0.25;
+        }
+        lambda = 40;
+        break;
+      }
       case 'recover': {
         armRx = -0.7; armRz = 0.1; elbowRx = -0.5; armLx = -0.35; elbowLx = -0.4; bodyX = 0.25; bodyY = 0.86;
         kneeLx = 0.4; kneeRx = 0.4; spineX = 0.14;
@@ -3179,6 +3522,21 @@ export class Game {
     rig.legR.rotation.z = this._spring(S.legRz, legRz, 20, 0.86, d);
     rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 24, 0.82, d);
     rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 24, 0.82, d);
+
+    // ---- v4 GLB pose layer: the spine / chest springs are folded back onto the mounted knight (the hip pivot
+    //      `body` already carries the whole model), then the hit flash tints the PBR materials.
+    if (rig.attached) {
+      rig.modelPivot.rotation.x = rig.spine.rotation.x * 0.85 + rig.chest.rotation.x * 0.55;
+      rig.modelPivot.rotation.y = rig.spine.rotation.y * 0.8 + rig.body.rotation.y * 0.22;
+      rig.modelPivot.rotation.z = rig.spine.rotation.z * 0.8;
+      rig.modelPivot.position.y = (rig.spine.position.y - 1.04) * 0.5 + (rig.chest.position.y - 1.44) * 0.55;
+      const hitK = clamp(p.flashT / 0.30, 0, 1);
+      const perfK = clamp(p.perfectFlashT / 0.34, 0, 1);
+      const flK = Math.max(hitK * 0.95, perfK * 0.55);
+      rig.setFlash(flK, perfK > hitK ? 0xffd27a : 0xff5a3a);
+      // afterimage ghost for the hit frame / perfect dodge flash
+      if (perfK > 0.8 && p.counterWindow > COUNTER_WINDOW - 0.02 && p.counterWindow > 0) this._spawnAfterimage(0xe0a860, 0.36, 0.3);
+    }
 
     // v2: physics cape, plume lag, glowing visor, blade ribbon trail
     rig.cape.update(rig, dt, t);
@@ -3419,6 +3777,15 @@ export class Game {
     rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 12, 0.84, d);
     rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 12, 0.84, d);
 
+    // ---- v4 GLB pose layer: spine springs folded into the mounted colossus + hit flash on the PBR armour
+    if (rig.attached) {
+      rig.modelPivot.rotation.x = rig.spine.rotation.x * 0.9;
+      rig.modelPivot.rotation.y = rig.spine.rotation.y * 0.8 + rig.body.rotation.y * 0.15;
+      rig.modelPivot.rotation.z = rig.spine.rotation.z * 0.9;
+      rig.modelPivot.position.y = (rig.spine.position.y - 2.45) * 0.7;
+      rig.setFlash(clamp(b.hitFlash, 0, 1) * 0.95, p2 ? 0xffb070 : 0xffd9a6);
+    }
+
     // v3.1 warm rim light hugging the Warden's back (camera-relative) — the silhouette pops out of the haze
     const rim = this.arena ? this.arena.bossRim : null;
     if (rim) {
@@ -3447,9 +3814,9 @@ export class Game {
     const eyeCol = p2 ? 0xffa040 : 0xff3a1e;
     mats.eye.color.setHex(eyeCol);
     mats.eyeGlow.color.setHex(p2 ? 0xffa040 : 0xff4422);
-    rig.eyeGlowL.scale.setScalar(0.62 * eyeBoost);
-    rig.eyeGlowR.scale.setScalar(0.62 * eyeBoost);
-    mats.eyeGlow.opacity = 0.82 * clamp(eyeBoost, 0.2, 1.5);
+    rig.eyeGlowL.scale.setScalar(0.42 * eyeBoost);
+    rig.eyeGlowR.scale.setScalar(0.42 * eyeBoost);
+    mats.eyeGlow.opacity = 0.62 * clamp(eyeBoost, 0.2, 1.5);
 
     // blade fire in phase 2
     const edgeCol = p2 ? 0xff7a2a : 0xffc27a;
@@ -3485,7 +3852,7 @@ export class Game {
     for (const sh of rig.shards) {
       const a = t * (p2 ? 1.6 : 0.9) + sh.phase + sh.k * 2.1;
       const rr = 0.55 + 0.2 * Math.sin(t * 1.3 + sh.phase);
-      sh.glow.position.set(sh.side * (2.05 + Math.cos(a) * rr * 0.5), 4.9 + Math.sin(a) * 0.45, Math.sin(a) * rr);
+      sh.glow.position.set(sh.side * (1.28 + Math.cos(a) * rr * 0.5), 4.05 + Math.sin(a) * 0.38, Math.sin(a) * rr);
       sh.mesh.position.copy(sh.glow.position);
       sh.mesh.rotation.y = t * 1.4 + sh.phase;
       sh.glow.material.color.setHex(p2 ? 0xff8a3a : 0xffc060);
@@ -3524,7 +3891,7 @@ export class Game {
       const root = document.getElementById('tut');
       this._tutEls = {
         root, steps: root ? [...root.querySelectorAll('.tut-step')] : [],
-        skip: document.getElementById('tutSkip'), joy: document.getElementById('joystick'),
+        skip: document.getElementById('tutSkip'),
       };
     }
     return this._tutEls;
@@ -3541,15 +3908,9 @@ export class Game {
         el.classList.toggle('done', done);
       });
     }
-    // touch: pulse the exact button to press (never a text wall); PC keeps the keycap chips
-    document.querySelectorAll('.tbtn.tut-target').forEach((b) => b.classList.remove('tut-target'));
-    if (d && d.joy) d.joy.classList.remove('tut-target');
+    // v4 PC-only: the keycap chips in the practice panel carry the prompt (no touch pulses)
     const acts = ['', 'context', 'light', 'parry'];
     const live = tu.active && !tu.finished && tu.step < 4 && !(tu.step === 3 && tu.parryDone);
-    if (live && this.touchMode) {
-      if (tu.step === 0) { if (d && d.joy) d.joy.classList.add('tut-target'); }
-      else { const b = document.querySelector(`.tbtn[data-act="${acts[tu.step]}"]`); if (b) b.classList.add('tut-target'); }
-    }
     tu.targetName = live ? (tu.step === 0 ? 'move' : acts[tu.step] || '') : '';
   }
 
@@ -3575,7 +3936,7 @@ export class Game {
     tu.lastX = p.pos.x; tu.lastZ = p.pos.z;
     b.pos.set(0, 0, 4.4); b.yaw = 0; b.state = 'idle'; b.stateT = 0; b.stateDur = 0; b.cooldown = 99; b.hitApplied = false;
     b.hp = b.maxHp; b.phase = 1; b.posture = 0; b.postureTimer = 0; b.attackPhase = 0;
-    this.lockOn = true; this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.24; this._camInit = false;
+    this.lockOn = true; this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.19; this._camInit = false;
     this.profile.seenTutorial = true; this.saveProfile();
     document.body.classList.add('tutorial-on');
     this._updateTutorialDom();
@@ -3660,9 +4021,6 @@ export class Game {
   getTutorialState() {
     const tu = this.tutorial, d = this._tutDom();
     let targetBtn = '';
-    const tb = document.querySelector('.tbtn.tut-target');
-    if (tb) targetBtn = tb.dataset.act || '';
-    else if (d && d.joy && d.joy.classList.contains('tut-target')) targetBtn = 'joystick';
     return {
       active: !!tu.active, step: tu.step, stepT: +tu.stepT.toFixed(2), t: +tu.t.toFixed(2), moveDist: +tu.moveDist.toFixed(2),
       parryDone: !!tu.parryDone, finished: !!tu.finished, doneT: +tu.doneT.toFixed(2), retryT: +(tu.retryT || 0).toFixed(2),
@@ -3728,6 +4086,7 @@ export class Game {
     this.arena.update(sdt);
     this._drainArenaEvents();
     this.effects.update(sdt);
+    if (this.afterimage) this.afterimage.update(sdt);
     this.effects.updateShake(sdt);
     this.updateCamera(sdt);
     this.updatePoses(sdt);
@@ -3987,6 +4346,21 @@ export class Game {
       settleT: +(p.settleT || 0).toFixed(2), parryAttempts: c.parryAttempts,
       tutorialActive: !!this.tutorial.active, tutorialStep: this.tutorial.step, tutorialFinished: !!this.tutorial.finished,
       tutorialParryDone: !!this.tutorial.parryDone, tutorialSeen: !!this.profile.seenTutorial, tutorialReason: this.tutorial.reason || '',
+      // ---- v4.0 GLB / dodge / feel telemetry
+      modelsReady: !!this.modelsReady,
+      dodgeKind: p.dodgeKind || 'roll', quickstepCount: c.quickstepCount, perfectDodgeCount: c.perfectDodgeCount,
+      counterStepCount: c.counterStepCount, driftAssistCount: c.driftAssistCount, cancelRollCount: c.cancelRollCount,
+      oneshotSavedCount: c.oneshotSavedCount, oneshotUsed: !!p.oneshotUsed, afterimageCount: c.afterimageCount,
+      afterimagesActive: this.afterimage ? this.afterimage.activeCount() : 0, afterimagesSpawned: this.afterimageSpawned,
+      counterWindow: +(p.counterWindow || 0).toFixed(2), perfectDodgeT: +(p.perfectDodgeT || 0).toFixed(2),
+      bufferT: +(p.bufferT || 0).toFixed(3), buffer: p.buffer ? p.buffer.type : null, driftAssist: !!p.driftAssist,
+      dodgeFovKick: +this.dodgeFovKick.toFixed(2), camFov: +this.camFov.toFixed(2),
+      dirShake: this.effects.lastDirShake ? { x: +this.effects.lastDirShake.x.toFixed(2), z: +this.effects.lastDirShake.z.toFixed(2), amount: this.effects.lastDirShake.amount, dur: this.effects.lastDirShake.dur } : null,
+      shakeDirNow: [+this.effects.shakeDirX.toFixed(3), +this.effects.shakeDirZ.toFixed(3)],
+      lastDuck: this.audio.lastDuck || null, duckCount: this.audio.duckCount || 0,
+      playerFlashT: +(p.flashT || 0).toFixed(2), bossFlashK: +b.hitFlash.toFixed(2),
+      playerModelTri: this.playerRig.modelMesh ? Math.round((this.playerRig.modelMesh.geometry.index ? this.playerRig.modelMesh.geometry.index.count : this.playerRig.modelMesh.geometry.attributes.position.count) / 3) : 0,
+      bossModelAttached: !!this.bossRig.attached, playerModelAttached: !!this.playerRig.attached,
     };
   }
 
@@ -4057,7 +4431,7 @@ export class Game {
     this.lockOn = false;
     this.overview = false;
     this.camYaw = Math.atan2(ux, uz);                    // camera orbits out past the pillar, looking in at the player
-    this.camPitch = 0.24;
+    this.camPitch = 0.19;
     this._camInit = false;
     this.lastAction = 'camera_occlusion_pose';
     this.updateCamera(1 / 60);

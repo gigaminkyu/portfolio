@@ -1,4 +1,71 @@
-# The Pillar Warden — 기둥의 파수꾼 (v3 · SIX OATHS · CHOIR OF ASH · THE FLOOR GIVES WAY)
+# The Pillar Warden — 기둥의 파수꾼 (v4.0 · PC 전용 · CC0 GLB 리메이크)
+
+**3D 소울류 1룸 보스 아레나 v4.0 — PC 전용(키보드·마우스) · CC0 PBR `.glb` 기사/보스 교체 · 시네마틱 포스트프로세싱 · 타격감/회피 개편.**
+
+- 라이브: <https://gigaminkyu.github.io/portfolio/souls-arena/>
+- 원본: `work/souls-arena/` · 배포: `portfolio/docs/souls-arena/`
+- 스택: 순수 HTML5 + ES Modules + **Three.js r160 로컬 번들**(`vendor/three.module.min.js`, MIT) + `GLTFLoader`/`BufferGeometryUtils`(MIT, `vendor/three/addons/`)
+- 외부 요청 0 — 모델 10.3 MB(CC0 GLB 9개) + PBR 텍스처 4.7 MB(Poly Haven CC0 6장) + 절차 텍스처/오디오. 출처·라이선스 전문은 [`CREDITS.md`](./CREDITS.md).
+
+## v4.0 — 달라진 것 (2026-12-28)
+
+### 1. CC0 GLB 모델 (상세: `CREDITS.md`)
+| 파일 | 역할 | 출처 | 라이선스 | 크기 | 삼각형 |
+|---|---|---|---|---|---|
+| `assets/models/player-knight.glb` | THE FALLEN — 플레이어 (흑철 판금·푸른 안광·장검+원방패) | Mint `armored-skeleton-knight` | CC0 1.0 | 1.14 MB | 18,594 |
+| `assets/models/boss-warden.glb` | THE PILLAR WARDEN — 보스 (뿔 투구·호박 안광 슬릿·금장 흑갑·대검) | Mint `black-armored-knight` (받침 원판 3,397삼각형 제거) | CC0 1.0 | 1.24 MB | 15,585 |
+| `assets/models/knight-echo.glb` | 예비 — 뿔 달린 흑기사 | Mint `low-poly-dark-fantasy-knight` | CC0 1.0 | 0.99 MB | 19,062 |
+| `gothic-window.glb` · `wall-brazier.glb` · `knight-statue.glb` · `tomb-greatsword.glb` · `lion-banner.glb` · `bone-throne.glb` | 고딕 창 6개 · 벽 화로 6개 · 기사 석상 2개 · 무덤 대검 · 붉은 사자기 5개 · 뼈 왕좌 | Stuffin3D (512px, PNG→JPEG 재인코딩) | CC0 1.0 | 합 7.0 MB | 각 ~30k |
+| `assets/tex/dark_brick_wall_*` · `cobblestone_floor_08_*` (diff/nor_gl/arm 1k) | 벽·바닥·석주 PBR | Poly Haven | CC0 1.0 | 4.7 MB (6장) | — |
+
+- 세 캐릭터 GLB는 정적 단일 메시(PBR 1K diffuse/ORM/normal 내장)다. v3.1의 스프링 골격(`body→spine→chest→…`)은 그대로 돌되, 관절 그룹에 메시를 두지 않고 **`modelPivot`(inner 자식)에 GLB를 장착**해 `body`(골반) 스프링이 모델 전체를, `spine/chest` 스프링이 `modelPivot`으로 감겨 모델 전체의 기울기·비틀림·무게이동·무릎 꿇기·전도가 실린다.
+- 검기 리본 앵커(`rig.sword`)는 **메시에서 실측한 칼날 선**(플레이어 hilt `(-0.282,0.064,0.025)` → tip `(-0.671,-0.771,0.562)`, 보스 hilt → tip 1.434u)에 배치해 모델의 실제 검을 따라간다.
+- X-ray 실루엣(`createPlayerSilhouette`)은 GLB 메시를 그대로 복제(3메시: fill + rim + cape)해 기둥 뒤에서도 앰버 에코가 뜬다.
+- 적재: `src/models.js`가 `GLTFLoader`로 9개 GLB + 6장 PBR을 로드 → `Game.attachModels(models)` → `Arena.attachProps(models)`·`applyPbrTextures(pbr)`. 타이틀의 `loadLine`이 진행률을 표시하고, 캐릭터 GLB가 없으면 시작 버튼이 잠긴다(박스 로봇 폴백 없음).
+
+### 2. PC 전용 (모바일 UI 전면 제거)
+- `#touchUI`·플로팅 조이스틱·`.tbtn` 8버튼·`howto-list-touch`·`#pauseBtn`·`body.touch` CSS/JS 전부 삭제. `index.html`/`style.css`/`src/*.js`에 잔존 0.
+- 입력: `WASD`/방향키 · `J/K/E/Q/F(L)/R/Tab/M/P/H` · 마우스 `LMB`(약공)·`RMB`(강공/드래그 자유시야)·`MMB`(패링) · `SPACE`/`SHIFT`(회피) · `Enter`(시작/재시작).
+- 720px 이하 좁은 창에서는 터치 버튼 대신 한 줄 안내(`Best played on desktop (keyboard & mouse)`)만 표시.
+
+### 3. 타격감 · 전투 피드백
+| 항목 | 수치 / 구현 |
+|---|---|
+| 차등 히트스톱 | 약공 **45 / 60 / 75 ms** · 강공 **95 ms** · 패링 **130 ms**(+슬로모 0.25s@0.35×) · 리포스트 **150 ms**(+줌 펀치) · 피격 **65 ms** · 오의 95~110 ms |
+| 방향성 카메라 셰이크 | `effects.shakeDir(dx,dz,amount,dur)` — 타격 벡터를 따라 2.25주기 감쇠 정현(무작위 멀미 없음) · `shake(amount)` 트라우마와 합성 |
+| FOV 펀치 | `addCamFx(punch, zoom, dx, dz)` → `camZoom*9`(줌) + `camPunch*3.5`(확대) + 방향 오프셋 |
+| 3중 피드백 | ① 금속 스파크(16~52발)+앰버 glow ② GLB 머티리얼 **hit flash**(`rig.setFlash`, scene-linear 0.04 스케일 — 실루엣이 날아가지 않음) ③ 강공/내려찍기 **바닥 충격파 링 + 먼지** |
+| 오디오 동기화 | `hitMaterial('armor'/'stone'/'wood'/'iron'/'hurt')` 저역 펀치 + 금속 링잉 · 패링 = 종(1568/2349 Hz) + 합창 **duck 0.30(≈-10.5 dB, 0.16 s)** · 스윙 피치 변조(+7%/콤보) |
+| 입력 버퍼 | **160 ms** (`INPUT_BUFFER`) — 약공·강공·패링·회피·E/Q 전부 |
+| 구르기 캔슬 | 약공은 히트 후 40 ms, 그 외 오의(heavy/thrust/sunder/roll_slash/cinder/lance/recover/counter_step)는 **회수 후반 50 %**(`hitTime+(dur-hitTime)*0.5`)부터 회피로 캔슬(스태미나 8) |
+| drift forgiveness | 락온 해제 시 공격/회피 방향이 보스와 ±0.62 rad 이내로 빗나가면 오차의 70 %를 부드럽게 보정(`_aimAssist`) — 강제 스냅 없음 |
+| oneshot protection | HP 15 % 초과 상태에서 단타 치명타를 받으면 죽지 않고 **HP 1 %**로 한 번 버팀(`oneshotUsed`, `NOT YET` 배너 + 붉은 충격파), 다음 치명타는 사망 |
+| 체간 붕괴 | 보스 체간 100 → `stagger`(2.0~2.6 s, 무릎 꿇기 모션) → `J` RIPOSTE 110(또는 스턴 시 90) |
+
+### 4. 회피 — 퀵스텝 vs 롤 · 잔상 · 저스트 회피 · 카운터 스텝
+- **퀵스텝(락온 중 / 무입력 백스텝)** — 스태미나 16, 0.34 s, 초속 34 m/s 지수 감속(총 ≈3.5 m), 무적 0.03~0.24 s, 낮은 자세·강한 전방 기울기, `quickstep` SFX, FOV 스냅 **+3.4°**.
+- **전술 롤(락온 해제 또는 보스 반대 방향으로 크게 이동 / 이동기 도약·볼트)** — 기존 0.42 s 구르기, 스태미나 20, 무적 0.05~0.30 s, FOV 스냅 +2.6°.
+- **잔상(AFTERIMAGE)** — GLB 메시 지오메트리를 공유하는 풀 12개(`createAfterimagePool`), 퀵스텝 0.055 s 간격 최대 5겹·롤 0.04 s 간격, 앰버/애쉬 반투명(NormalBlending)이 빠르게 소멸. 발밑 재/먼지 퍼프 트레일 + FOV 스냅.
+- **저스트 회피(PERFECT DODGE)** — 구르기/퀵스텝 무적 프레임 중 보스 공격이 실제로 적중(`bossAttackPlayer` → `'dodged'`)하면 발동: 슬로모 **0.22 s @ 0.35×**, 기사 골드 플래시 + 골드 충격파 + 잔상 2배(3겹 이상), 합창 duck 0.25(≈-12 dB) + 호흡/바람 스냅, `PERFECT DODGE · COUNTER-STEP OPEN · J` 배너, **1.2 s 카운터 윈도**.
+- **카운터 스텝 슬래시(COUNTER STEP)** — 윈도 안에 `J`: 보스 옆구리로 활주 후 **46 피해·체간 28**, 골드 초승달 2겹 + 충격파 링, 히트스톱 110 ms + 슬로모 0.1 s, 스파크 34발, EMBER +16.
+
+### 5. 시네마틱 아트 디렉션 ($0 Three.js)
+- `EffectComposer` + `UnrealBloomPass`(threshold 0.90 · strength 0.50 · radius 0.38 — 횃불·칼날·안광·불기둥·룬만 번짐) + `OutputPass`, `ACESFilmicToneMapping`(exposure 1.12), `PCFSoftShadowMap`(HIGH), `FogExp2` 인디고 틸(`0x08111d`, 0.0148).
+- 조명: 차가운 달빛 키 `0x9ab6ea`(1.3) + 쿨 림 `0x8fb6ff`(1.15) vs 화로·벽 화로 앰버 풀(`0xff7a30`, HIGH 4등 + 2등) + 보스 백 림 `0xffa25a`(HIGH 30) + 2단계 `rimCool` 주홍 전환.
+- 바닥 `cobblestone_floor_08` PBR(color 0x6a7182) 위 회전 봉인진, 벽·석주·버트레스·난간 `dark_brick_wall` PBR, 금장은 저채도 앤티크 골드(0x9c7c3e).
+- 고딕 스테인드 글라스 창 6개(역광 emissive, 2단계에서 주홍), 벽 화로 6개(2겹 불꽃 스프라이트 + 글로우 + 2점광), 기사 석상 2개, 사자기 5개, 무덤 대검, 뼈 왕좌.
+- 타이틀 키아트·본게임 모두 같은 차가운 달빛/앰버 화염 색온도.
+
+### 6. v3.1 시스템 보존
+SIX OATHS 6기둥·비문·Ending A/B(`THE SEVENTH OATH`) · CHOIR OF ASH(절차 IR 리버브·HRTF·72→84 BPM) · `phase_shift` 1.6 s + 바닥 붕괴·불기둥 굴뚝 · LAST BREATH 킬캠 · LIVING RUBBLE · NEW VOW(NG+) · 카메라 가림 0.24 페이드 + 앰버 X-ray · 4박자 PRACTICE 튜토리얼(SKIP) · `packages/` 독립 모듈 3종.
+
+### 7. v4 검증
+`python3 tools/verify.py` (로컬 / `--docs` / `--live`) — **77 단언**: PC 전용 마크업·CSS·JS(터치 0) · GLB 9개·+PBR 6장 검증(파일 존재·총량 ≤20 MB·CREDITS) · 모델 장착(18,594 / 15,585 삼각형, 텍스처 3맵, 소드 앵커, 실루엣 3) · 프롭 21개 · PBR 맵 적용 · 외부 요청 0 · 콘솔/페이지/요청 에러 0 · `[가-힣]` 0 · 금지 문구 0 · 타격감 수치(45/95/130/150/65 ms, 방향 셰이크 감쇠, 버퍼 0.16, duck −10.5 dB, oneshot) · 회피(퀵스텝/롤 선택, 잔상 ≥3, FOV 2.4–4.2°, 저스트 회피, 카운터 스텝) · v3.1 보존(오스 6·붕괴·킬캠·엔딩·튜토리얼·시야 가림·프로필·키바인딩) · 오디오 오프라인 20렌더(클리핑 0, 피크 ≤ −1 dBFS) · 증빙 PNG 6장(1280×720). 증빙: `reports/evidence-2026-12-28/souls-v40-0{1..6}-*.png`, `souls-arena-v4-verify-*.json`, `souls-arena-v4-audio.json`.
+
+---
+
+## (v3.1 이하 기록 — 아래 내용은 v4.0에서도 유효한 시스템의 역사 문서)
+
 
 **3D 소울류 1룸 보스 아레나 — v2.1: 카메라 시야 처리(기둥 페이드 + X-ray 실루엣) · 100% 영문화.**
 v2.1에서는 플레이어가 기둥·벽·보스 뒤로 가려질 때의 카메라 시야를 처리하고(② 가림 기둥 페이드 + ① X-ray 실루엣), 게임 안의 한국어 문자열을 전부 걷어내 영어 UI만 남겼다.

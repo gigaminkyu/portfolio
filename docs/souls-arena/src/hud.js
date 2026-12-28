@@ -21,8 +21,6 @@ export class Hud {
       endEyebrow: $('endEyebrow'), endTitle: $('endTitle'), endSub: $('endSub'), endStats: $('endStats'),
       endCrest: $('endCrest'), endBtn: $('endBtn'),
       pausedNote: $('pausedNote'), hurtFlash: $('hurtFlash'),
-      touchE: document.querySelector('.tbtn[data-act="cinder"]'),
-      touchQ: document.querySelector('.tbtn[data-act="lance"]'),
       titleSigils: $('titleSigils'), oathCodex: $('oathCodex'), oathCodexList: $('oathCodexList'),
       titleProgress: $('titleProgress'),
     };
@@ -68,8 +66,6 @@ export class Hud {
       this._skillState = state;
       if (this.el.skillE) { this.el.skillE.classList.toggle('ready', !!s.eReady); this.el.skillE.classList.toggle('cooling', s.eCd > 0); this.el.skillE.classList.toggle('low', !s.eReady && !(s.eCd > 0)); }
       if (this.el.skillQ) { this.el.skillQ.classList.toggle('ready', !!s.qReady); this.el.skillQ.classList.toggle('cooling', s.qCd > 0); this.el.skillQ.classList.toggle('low', !s.qReady && !(s.qCd > 0)); }
-      if (this.el.touchE) { this.el.touchE.classList.toggle('ready', !!s.eReady); this.el.touchE.classList.toggle('cooling', s.eCd > 0); }
-      if (this.el.touchQ) { this.el.touchQ.classList.toggle('ready', !!s.qReady); this.el.touchQ.classList.toggle('cooling', s.qCd > 0); }
     }
   }
 

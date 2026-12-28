@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>The Pillar Warden — 3D Souls-Like Boss Arena</title>
-<meta name="description" content="A single-room 3D souls-like boss arena built with Three.js and zero external assets: six oath pillars that shatter into living rubble, an ember floor that gives way, a procedural choir-of-ash score, and two endings.">
+<meta name="description" content="A single-room 3D souls-like boss arena for desktop: CC0 PBR-armoured knights, six oath pillars that shatter into living rubble, an ember floor that gives way, a procedural choir-of-ash score, and two endings.">
 <meta name="robots" content="index, follow">
 <meta name="theme-color" content="#07080d">
 <link rel="canonical" href="https://gigaminkyu.github.io/portfolio/souls-arena/">
@@ -18,7 +18,7 @@
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
-<canvas id="stage" aria-label="3D souls-like boss arena. WASD to move, Space to roll, leap or vault, J light attack, K heavy attack, E Cinder Arc, Q Lance Dash, F parry, R estus, Tab lock-on."></canvas>
+<canvas id="stage" aria-label="3D souls-like boss arena for desktop. WASD to move, Space or Shift to quickstep, roll, leap or vault, J light attack, K heavy attack, E Cinder Arc, Q Lance Dash, F parry, R estus, Tab lock-on."></canvas>
 <div class="vignette" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 <div class="hurt-flash" id="hurtFlash" aria-hidden="true"></div>
@@ -112,30 +112,9 @@
   <div><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</div>
   <div><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</div>
   <div><kbd>F</kbd> parry → <kbd>J</kbd> riposte</div>
-  <div><kbd>SPACE</kbd> roll · leap · vault</div>
+  <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd> quickstep · roll · leap · vault</div>
   <div><kbd>R</kbd> estus · <kbd>M</kbd> mute · <kbd>P</kbd> pause</div>
 </aside>
-
-<!-- ───────────── v3.1 touch controls (mobile): floating stick zone + right-thumb arc ───────────── -->
-<div class="touch-ui" id="touchUI" aria-label="Touch controls">
-  <div class="joy-zone" id="joyZone" aria-label="Move">
-    <div class="joystick" id="joystick">
-      <div class="joy-ring"></div>
-      <div class="joy-knob" id="joyKnob"></div>
-    </div>
-  </div>
-  <div class="touch-buttons">
-    <button type="button" class="tbtn skill-btn" data-act="cinder" aria-label="Cinder Arc">CINDER</button>
-    <button type="button" class="tbtn skill-btn" data-act="lance" aria-label="Lance Dash">LANCE</button>
-    <button type="button" class="tbtn skill-btn" data-act="estus" aria-label="Estus flask">ESTUS</button>
-    <button type="button" class="tbtn parry" data-act="parry" aria-label="Parry">PARRY</button>
-    <button type="button" class="tbtn light" data-act="light" aria-label="Light attack">LIGHT</button>
-    <button type="button" class="tbtn roll" data-act="context" aria-label="Roll or pillar leap / vault">ROLL<small>LEAP</small></button>
-    <button type="button" class="tbtn heavy" data-act="heavy" aria-label="Heavy attack">HEAVY</button>
-    <button type="button" class="tbtn lock" data-act="lock" aria-label="Toggle lock-on">LOCK</button>
-  </div>
-</div>
-<button type="button" class="pause-btn" id="pauseBtn" aria-label="Pause">II</button>
 
 <!-- ───────────── v3.1 practice beats (tutorial): 4 hand-pressed steps, always skippable ───────────── -->
 <div class="tut" id="tut" hidden aria-live="polite">
@@ -168,23 +147,12 @@
     </div>
     <details class="howto" id="howto">
       <summary>HOW TO FIGHT</summary>
-      <ul class="howto-list howto-list-touch">
-        <li>Stick — move</li>
-        <li>LIGHT — quick strike · HEAVY — heavy blow</li>
-        <li>LIGHT · LIGHT · LIGHT → heavy finisher</li>
-        <li>ROLL — dodge · pillar leap · vault</li>
-        <li>PARRY — guard → LIGHT riposte</li>
-        <li>CINDER · LANCE — ember arts</li>
-        <li>ESTUS — heal · LOCK — lock-on · II — pause</li>
-      </ul>
       <ul class="howto-list howto-list-pc">
-        <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> roll</li>
-        <li><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</li>
-        <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd></li>
-        <li><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</li>
-        <li><kbd>F</kbd> parry → <kbd>J</kbd> riposte</li>
-        <li><kbd>SPACE</kbd> pillar leap · vault</li>
-        <li><kbd>R</kbd> estus · <kbd>TAB</kbd> lock-on · <kbd>P</kbd> pause</li>
+        <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> / <kbd>SHIFT</kbd> dodge — quickstep, roll, leap, vault</li>
+        <li><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> / <kbd>F</kbd> parry</li>
+        <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd> thrust · sunder</li>
+        <li><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance · <kbd>J</kbd> after a perfect dodge counter-steps</li>
+        <li><kbd>R</kbd> estus · <kbd>TAB</kbd> lock-on · <kbd>P</kbd> pause · <kbd>H</kbd> controls</li>
       </ul>
     </details>
     <div class="vow-row" id="vowRow" hidden>
@@ -197,6 +165,7 @@
       <button type="button" id="startBtn" class="btn-primary">ENTER THE HALL</button>
       <button type="button" id="trainBtn" class="btn-ghost train-btn">TRAINING</button>
     </div>
+    <p class="load-line" id="loadLine">SUMMONING THE HALL…</p>
     <p class="hint" id="startHint">CLICK OR PRESS ENTER</p>
   </div>
 </div>
@@ -245,6 +214,8 @@
 
 <div class="paused-note" id="pausedNote" hidden>PAUSED — <kbd>P</kbd></div>
 <div class="fps-note" id="fpsNote" hidden></div>
+
+<div class="desktop-note" id="desktopNote" role="note">Best played on desktop (keyboard &amp; mouse)</div>
 
 <script type="module" src="./src/main.js"></script>
 </body>

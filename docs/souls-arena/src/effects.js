@@ -194,7 +194,11 @@ export class Effects {
     this.trauma = 0;
     this.traumaTime = 0;
     this.shakeX = 0; this.shakeY = 0; this.shakeR = 0;
+    // v4: directional impact vibration — a short damped oscillation along the blow vector (never random)
+    this.dirShakes = [];
+    this.shakeDirX = 0; this.shakeDirZ = 0; this.shakeDirR = 0;
     this.budget = 1;
+    this.lastDirShake = null;
   }
 
   /** v3 quality tier: scale particle spawn counts (high 1 / mid 0.6 / low 0.25). */
@@ -353,6 +357,16 @@ export class Effects {
   // ------------------------------------------------------------- camera shake
   shake(amount) { this.trauma = clamp(this.trauma + amount, 0, 1); }
 
+  /** v4 directional shake: a sharp decaying oscillation along (dx,dz) — an impact blow rather than noise. */
+  shakeDir(dx, dz, amount = 0.5, dur = 0.24) {
+    const l = Math.hypot(dx, dz) || 1;
+    const sh = { x: dx / l, z: dz / l, amp: amount, t: 0, dur, freq: 3.25 };
+    this.dirShakes.push(sh);
+    if (this.dirShakes.length > 6) this.dirShakes.shift();
+    this.lastDirShake = { x: sh.x, z: sh.z, amount, dur };
+    return sh;
+  }
+
   updateShake(dt) {
     this.trauma = Math.max(0, this.trauma - dt * 1.7);
     this.traumaTime += dt;
@@ -361,6 +375,19 @@ export class Effects {
     this.shakeX = (Math.sin(t * 91.3) + Math.sin(t * 47.1 + 1.7)) * 0.5 * s * 0.55;
     this.shakeY = (Math.sin(t * 83.7 + 0.4) + Math.sin(t * 53.3 + 2.2)) * 0.5 * s * 0.45;
     this.shakeR = Math.sin(t * 67.9 + 0.9) * s * 0.045;
+    // directional component: 2.25 cycles of damped sine along the blow vector, zero mean
+    let sx = 0, sz = 0, sr = 0;
+    for (let i = this.dirShakes.length - 1; i >= 0; i--) {
+      const d = this.dirShakes[i];
+      d.t += dt;
+      const k = d.t / d.dur;
+      if (k >= 1) { this.dirShakes.splice(i, 1); continue; }
+      const env = (1 - k) * (1 - k);
+      const osc = Math.sin(k * Math.PI * 2 * d.freq) * env * d.amp * 0.34;
+      sx += d.x * osc; sz += d.z * osc;
+      sr += Math.sin(k * Math.PI * 2 * d.freq * 0.5 + 0.6) * env * d.amp * 0.022;
+    }
+    this.shakeDirX = sx; this.shakeDirZ = sz; this.shakeDirR = sr;
   }
 
   // ------------------------------------------------------------- per-frame
@@ -453,6 +480,6 @@ export class Effects {
     for (const b of this.bolts) { b.active = false; b.mesh.visible = false; }
     for (const c of this.cracks) { c.active = false; c.mesh.visible = false; }
     for (const t of this.trails) t.clear();
-    this.trauma = 0;
+    this.dirShakes.length = 0; this.shakeDirX = 0; this.shakeDirZ = 0; this.shakeDirR = 0; this.trauma = 0;
   }
 }
