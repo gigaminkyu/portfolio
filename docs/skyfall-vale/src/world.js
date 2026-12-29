@@ -419,7 +419,7 @@ export function buildWorld(scene, P = ASSET) {
     { x: 43, z: 43, ry: 2.85, w: 11, d: 7.8, wallH: 4.2, roofH: 3.2 },
     { x: -30, z: 60, ry: 0.75, w: 10, d: 7.2, wallH: 4.0, roofH: 3.0, thatch: true },
     { x: 60, z: 66, ry: -2.4, w: 9.5, d: 7.2, wallH: 3.9, roofH: 3.0 },
-    { x: 6, z: 78, ry: 0.15, w: 10, d: 7.4, wallH: 4.0, roofH: 3.1 },
+    { x: 33, z: 87, ry: 0.15, w: 10, d: 7.4, wallH: 4.0, roofH: 3.1 },   // v2.1: moved off the river onto the south-east meadow (collider follows h.x/h.z)
   ];
   for (const h of houses) {
     const gy = terrainHeight(h.x, h.z);

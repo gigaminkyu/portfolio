@@ -1,9 +1,9 @@
-# Skyfall Vale v2 — asset credits (CC0 only)
+# Skyfall Vale v2 / v2.1 — asset credits (CC0 only)
 
 v2 upgrades the procedural world with real, **CC0 1.0 (public domain)** PBR texture sets and three
 photoscanned CC0 models from **Poly Haven** (<https://polyhaven.com/license>). Everything was downloaded
 directly from the Poly Haven API on 2026-12-29 and re-encoded locally with `tools/prep_assets.py`
-(JPEG, capped resolution) so the whole bundle stays small (**7.4 MB**) and the game makes **zero external
+(JPEG, capped resolution) so the whole bundle stays small (**7.4 MB** for v2 assets; v2.1 adds 6.6 MB of character GLBs) and the game makes **zero external
 requests at runtime** — every file lives under `vendor/assets/`.
 
 License: **CC0 1.0 Universal** — <https://creativecommons.org/publicdomain/zero/1.0/> (free for any use, no
@@ -40,6 +40,31 @@ glTF 2.0 (`.gltf` + `.bin` + 512 px JPEG PBR maps), loaded with the bundled Thre
 | `rock_moss_set_01` | Mossy boulders at the waterfall ledge / pool's cliff base | <https://polyhaven.com/a/rock_moss_set_01> | Kless Gyzen | 1.6 MB |
 | `gothic_statue` | Twin plaza statues on marble pedestals (flanking the keep) | <https://polyhaven.com/a/gothic_statue> | Benny Weimer | 1.2 MB |
 | `large_castle_door` | Oak double door fitted into the keep portal | <https://polyhaven.com/a/large_castle_door> | Tina | 0.6 MB |
+
+
+## v2.1 — character rigs & knight models (`vendor/assets/models/*.glb`)
+
+v2.1 replaces the blocky procedural Windrunner and stone golems with real CC0 3D characters. All downloaded from the
+publishers on 2026-12-29 and merged/re-encoded locally with `tools/prep_characters.py` (JPEG textures ≤1024 px,
+12 animation clips pruned to the bones the rig animates). License: **CC0 1.0 Universal** — <https://creativecommons.org/publicdomain/zero/1.0/>.
+
+| File | Role in Skyfall Vale | Source | Author / publisher | License | Size | Rig / animation |
+|---|---|---|---|---|---|---|
+| `player_windrunner.glb` | the Windrunner (player) — hooded ranger in dark leather, pauldron, bracers, boots; the forged sword is a procedural mesh bound to the `hand_r` bone | <https://quaternius.itch.io/universal-base-characters> · <https://quaternius.itch.io/modular-character-outfits-fantasy> · <https://quaternius.itch.io/universal-animation-library> | Quaternius (quaternius.com) | CC0 1.0 | 4.22 MB | 65-bone humanoid skin (Universal Base Characters *Superhero_Male* head + *Male_Ranger* outfit + *Universal Animation Library* clips) · 32.4k tris · 4 materials · 10 embedded JPEG maps · **12 clips**: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`, `Roll`, `Sword_Attack`, `Hit_Chest`, `Death01`, `Interact` |
+| `boss_warden.glb` | the **Ancient Warden** boss — horned black plate, gold trim, tattered cape, greatsword planted before Skyhold's gate (scaled 2.6×, ~4.9 m tall) | <https://mint.gg/free-3d-models/black-armored-knight> | Mint (mint.gg) | CC0 1.0 | 1.24 MB | static single mesh, 15,585 tris, 1K diffuse + ORM + normal (JPEG); driven by a procedural whole-body rig (lean / rise / lunge / reel) + ember chest glow + amber point light, all kept below the bloom threshold |
+| `sentinel_knight.glb` | the four **Stone Sentinels** — armoured knight in dark plate with sword + round shield (scaled 1.55×, ~2.9 m tall) | <https://mint.gg/free-3d-models/armored-skeleton-knight> | Mint (mint.gg) | CC0 1.0 | 1.14 MB | static single mesh, 18,594 tris, 1K diffuse + ORM + normal (JPEG); same procedural whole-body rig, cool-blue aura |
+
+`tools/prep_characters.py` documents how `player_windrunner.glb` was assembled: the base body is trimmed to the face
+(the outfit covers the rest), the outfit's 9 skinned meshes are rebound to the base character's 65-joint skin, and the
+UAL clips are retargeted bone-name → node and stripped of constant translation/scale channels.
+
+### Rejected for v2.1 (and why)
+
+- **KayKit Adventurers** (Knight / Rogue_Hooded GLB, 76 clips, CC0) and **KayKit Skeletons** — tested in preview renders: chibi / toy proportions (≈3.5 heads tall) clash with the semi-realistic golden-hour world.
+- **Carve "Adventurers"** (Alden Knight / Soren Paladin, CC0 GLB) — also big-headed stylised chibi, thinner animation set (7 clips).
+- **Gobkit Free Character Pack Vol.3** (CC0 GLB) — same chibi proportions.
+- **Quaternius LowPoly Animated Knight** (2018) — FBX/OBJ/BLEND only, 956 tris, faceted blocky silhouette.
+- **Quaternius Bestiary / Characters – Fantasy Races** — "QAL" licence (not CC0) on the pack pages, so not used.
 
 ## Code / other
 

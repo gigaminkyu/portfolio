@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep, damp, dampAngle, TAU } from './util.js';
 import { terrainHeight, WATER_Y } from './terrain.js';
 import { buildGliderMesh } from './world.js';
+import { ASSET } from './assets.js';
 
 export const PLAYER = {
   WALK: 5.8, SPRINT: 9.8, JUMP_V: 8.4, GRAV: 23,
@@ -27,109 +28,84 @@ export class Player {
     this.glideT = 0; this.bank = 0; this.inpX = 0; this.inpZ = 0; this.timeSinceHurt = 99;
     this.lastSafe = { x: 0, z: 0 };
     this.stats = { steps: 0, rolls: 0, swings: 0, landings: 0 };
+    this._attackSeq = 0; this._atkSeq = 0;
 
     this._build(wingTex);
   }
 
   _build(wingTex) {
-    const S = (c, r = 0.85, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, ...extra });
-    const mats = {
-      leather: S(0x6c4a2f, 0.85), leatherDark: S(0x40301f, 0.9), cloth: S(0x2c4f62, 0.92), clothLight: S(0x3d6a80, 0.9),
-      skin: S(0xd2a17c, 0.75), steel: S(0xc9cdd6, 0.35, { metalness: 0.75 }), steelDark: S(0x6e727c, 0.45, { metalness: 0.6 }),
-      boot: S(0x33251a, 0.9), gold: S(0xd8a84a, 0.4, { metalness: 0.6, emissive: 0x4a2c00, emissiveIntensity: 0.4 }),
-      scarf: S(0xb8442f, 0.9),
-    };
-    this.mats = mats;
     const root = new THREE.Group(); root.name = 'player';
     root.rotation.order = 'YXZ';
     const body = new THREE.Group(); root.add(body);
-    this.root = root; this.body = body;
+    this.root = root; this.body = body; this.yawOffset = 0;
 
-    const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    // ── v2.1: real CC0 rig — Quaternius Universal Base Characters (head) + Male_Ranger outfit + Universal Animation Library clips ──
+    const rig = ASSET.models['player_windrunner'];
+    rig.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false;
+      if (o.material && o.material.name === 'Ranger') { o.material.color.setRGB(0.80, 0.92, 1.02); o.material.roughness = 0.86; }
+      if (o.material && o.material.name === 'Eyebrows') o.material.color.setRGB(0.22, 0.15, 0.10);
+    });
+    const model = new THREE.Group(); model.rotation.y = Math.PI;   // the GLB faces +Z; the game's forward is -Z
+    model.add(rig); body.add(model);
+    this.rig = rig; this.model = model;
+
+    // ── animation mixer (65-bone humanoid rig; clip names from the Universal Animation Library) ──
+    this.mixer = new THREE.AnimationMixer(rig);
+    this.clips = {}; this.actions = {};
+    for (const c of (ASSET.anims['player_windrunner'] || [])) this.clips[c.name] = c;
+    for (const name of ['Idle_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Walk_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land', 'Roll', 'Sword_Attack', 'Hit_Chest', 'Death01', 'Interact']) {
+      if (this.clips[name]) this.actions[name] = this.mixer.clipAction(this.clips[name]);
+    }
+    this._state = '';
+    this._atkSeq = 0;
+    this.hurtT = 0; this._landAnim = 0;
+    if (this.actions.Idle_Loop) { this.actions.Idle_Loop.play(); this._state = 'Idle_Loop'; }
+
+    // ── sword in the right hand (procedural forged blade kept from the v1 Windrunner, bound to the hand_r bone) ──
+    const S = (c, r = 0.85, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, ...extra });
+    const mats = {
+      leatherDark: S(0x40301f, 0.9),
+      steel: S(0xc9cdd6, 0.32, { metalness: 0.8 }),
+      gold: S(0xd8a84a, 0.4, { metalness: 0.6, emissive: 0x4a2c00, emissiveIntensity: 0.35 }),
+    };
+    this.mats = mats;
     const mk = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
       const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
       m.castShadow = true; m.receiveShadow = false; return m;
     };
-
-    // ── legs (pivot at hips y = 0.94) ──
-    const mkLeg = (sx) => {
-      const g = new THREE.Group(); g.position.set(sx * 0.145, 0.94, 0);
-      g.add(mk(B(0.17, 0.5, 0.2), mats.leatherDark, 0, -0.25, 0));
-      g.add(mk(B(0.14, 0.42, 0.16), mats.leather, 0, -0.68, 0.01));
-      g.add(mk(B(0.17, 0.16, 0.3), mats.boot, 0, -0.87, -0.05)); // boot
-      g.add(mk(B(0.19, 0.1, 0.21), mats.cloth, 0, -0.47, 0)); // knee wrap
-      body.add(g);
-      return g;
-    };
-    this.legL = mkLeg(-1); this.legR = mkLeg(1);
-
-    // ── torso ──
-    const torso = new THREE.Group(); torso.position.set(0, 1.26, 0); body.add(torso);
-    this.torso = torso;
-    torso.add(mk(B(0.46, 0.5, 0.27), mats.leather, 0, 0.05, 0));
-    torso.add(mk(B(0.5, 0.11, 0.31), mats.leatherDark, 0, -0.16, 0)); // belt
-    torso.add(mk(B(0.13, 0.13, 0.05), mats.gold, 0, -0.16, -0.16)); // buckle
-    torso.add(mk(B(0.2, 0.09, 0.29), mats.clothLight, 0.09, 0.1, 0.0, 0, 0, -0.62)); // bandolier strap (diagonal)
-    torso.add(mk(B(0.34, 0.3, 0.3), mats.steelDark, 0, 0.17, 0)); // chest plate
-    torso.add(mk(B(0.36, 0.05, 0.32), mats.gold, 0, 0.3, 0));
-    torso.add(mk(B(0.3, 0.12, 0.2), mats.cloth, 0, -0.3, 0)); // tunic hem
-
-    // ── head + hood + scarf ──
-    const head = new THREE.Group(); head.position.set(0, 0.56, 0); torso.add(head);
-    this.head = head;
-    head.add(mk(new THREE.SphereGeometry(0.155, 12, 10), mats.skin, 0, 0.04, 0));
-    const hood = mk(new THREE.SphereGeometry(0.185, 12, 10, 0, TAU, 0, Math.PI * 0.62), mats.cloth, 0, 0.055, 0.025);
-    head.add(hood);
-    head.add(mk(new THREE.ConeGeometry(0.1, 0.3, 8), mats.cloth, 0, 0.09, 0.21, 1.15, 0, 0)); // hood peak
-    head.add(mk(B(0.26, 0.085, 0.24), mats.scarf, 0, -0.11, 0.01)); // scarf
-    const tail = mk(B(0.13, 0.5, 0.04), mats.scarf, -0.17, -0.32, 0.13, 0.25, 0, 0.22);
-    head.add(tail); this.scarfTail = tail;
-    // simple eyes (dark)
-    for (const sx of [-1, 1]) head.add(mk(new THREE.SphereGeometry(0.022, 6, 6), mats.leatherDark, sx * 0.06, 0.05, -0.145));
-
-    // ── shoulders & arms ──
-    const mkArm = (sx) => {
-      const g = new THREE.Group(); g.position.set(sx * 0.3, 0.32, 0);
-      g.add(mk(new THREE.SphereGeometry(0.135, 10, 8), mats.steelDark, sx * 0.015, 0.02, 0)); // pauldron
-      g.add(mk(B(0.13, 0.4, 0.14), mats.cloth, 0, -0.2, 0));
-      const el = new THREE.Group(); el.position.set(0, -0.4, 0); g.add(el);
-      el.add(mk(B(0.12, 0.34, 0.13), mats.leather, 0, -0.17, 0));
-      el.add(mk(B(0.135, 0.12, 0.145), mats.steelDark, 0, -0.28, 0)); // bracer
-      el.add(mk(new THREE.SphereGeometry(0.072, 8, 8), mats.skin, 0, -0.4, 0));
-      torso.add(g);
-      return { g, el };
-    };
-    this.armL = mkArm(-1); this.armR = mkArm(1);
-
-    // ── sword in right hand ──
+    rig.updateMatrixWorld(true);
+    const hand = rig.getObjectByName('hand_r');
     const sword = new THREE.Group();
-    sword.position.set(0, -0.4, 0); // at the hand
-    this.armR.el.add(sword);
-    this.sword = sword;
-    sword.add(mk(new THREE.CylinderGeometry(0.028, 0.03, 0.24, 8), mats.leatherDark, 0, 0.02, 0));
-    sword.add(mk(new THREE.SphereGeometry(0.045, 8, 6), mats.gold, 0, 0.15, 0)); // pommel
-    sword.add(mk(B(0.3, 0.055, 0.07), mats.gold, 0, -0.1, 0)); // crossguard
-    const blade = mk(B(0.085, 1.15, 0.024), mats.steel, 0, -0.7, 0);
-    sword.add(blade); this.blade = blade;
-    sword.add(mk(B(0.022, 1.05, 0.032), S(0xfff1c8, 0.3, { emissive: 0xffc978, emissiveIntensity: 1.1 }), 0, -0.68, 0)); // glowing fuller
-    const tip = new THREE.Object3D(); tip.position.set(0, -1.3, 0); sword.add(tip);
+    sword.add(mk(new THREE.CylinderGeometry(0.026, 0.03, 0.24, 8), mats.leatherDark, 0, 0.02, 0));
+    sword.add(mk(new THREE.SphereGeometry(0.045, 8, 6), mats.gold, 0, 0.15, 0));
+    sword.add(mk(new THREE.BoxGeometry(0.28, 0.05, 0.065), mats.gold, 0, -0.1, 0));
+    sword.add(mk(new THREE.BoxGeometry(0.075, 1.12, 0.022), mats.steel, 0, -0.69, 0));
+    sword.add(mk(new THREE.BoxGeometry(0.02, 1.02, 0.03), S(0xfff1c8, 0.3, { emissive: 0xffc978, emissiveIntensity: 0.9 }), 0, -0.68, 0));
+    const tip = new THREE.Object3D(); tip.position.set(0, -1.28, 0); sword.add(tip);
     const base = new THREE.Object3D(); base.position.set(0, -0.16, 0); sword.add(base);
-    this.bladeTip = tip; this.bladeBase = base;
-    // rest pose: sword angled down-forward at the side
-    sword.rotation.set(0.15, 0, 0.1);
-
-    // ── cloak ──
-    const cloakGeo = new THREE.PlaneGeometry(0.62, 1.06, 4, 8);
-    cloakGeo.translate(0, -0.53, 0);
-    const cloakMat = new THREE.MeshStandardMaterial({ color: 0x2a4a5c, roughness: 0.95, side: THREE.DoubleSide });
-    const cloak = new THREE.Mesh(cloakGeo, cloakMat);
-    cloak.position.set(0, 0.33, 0.16);
-    cloak.castShadow = true;
-    torso.add(cloak); this.cloak = cloak;
+    this.sword = sword; this.bladeTip = tip; this.bladeBase = base;
+    if (hand) {
+      // grip orientation from the bind pose: the handle runs across the knuckles (pinky→index), the blade leaves on the index side,
+      // and the edge direction follows the wrist→knuckle (palm) axis.
+      const wp = (n) => new THREE.Vector3().setFromMatrixPosition(rig.getObjectByName(n).matrixWorld);
+      const F = wp('middle_01_r').sub(wp('hand_r')).normalize();
+      const I = wp('index_01_r').sub(wp('pinky_01_r')).normalize();
+      const Y = I.clone().negate();
+      const X = F.clone().sub(Y.clone().multiplyScalar(F.dot(Y))).normalize();
+      const Z = new THREE.Vector3().crossVectors(X, Y).normalize();
+      const qWorld = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+      const qHand = new THREE.Quaternion(); hand.getWorldQuaternion(qHand);
+      sword.quaternion.copy(qHand.invert().multiply(qWorld));
+      sword.position.set(0, 0, 0);
+      sword.scale.setScalar(0.92);
+      hand.add(sword);
+    }
 
     // ── glider (hidden until gliding) ──
     this.glider = buildGliderMesh(wingTex, { scale: 0.82 });
-    this.glider.position.set(0, 2.15, -0.35);
+    this.glider.position.set(0, 1.98, -0.3);
     this.glider.visible = false;
     root.add(this.glider);
 
@@ -147,7 +123,7 @@ export class Player {
   hurt(n, fromX = null, fromZ = null) {
     if (this.invuln > 0 || this.dead) return false;
     this.hp = Math.max(0, this.hp - n);
-    this.invuln = 0.7; this.timeSinceHurt = 0;
+    this.invuln = 0.7; this.timeSinceHurt = 0; this.hurtT = 0.42;
     if (fromX !== null) {
       const dx = this.pos.x - fromX, dz = this.pos.z - fromZ, l = Math.hypot(dx, dz) || 1;
       this.hvx += (dx / l) * 7; this.hvz += (dz / l) * 7;
@@ -224,7 +200,7 @@ export class Player {
       if (this.comboTimer > 0) this.attackIdx = (this.attackIdx + 1) % 3; else this.attackIdx = 0;
       this.attackDur = this.attackIdx === 2 ? 0.46 : 0.34;
       this.attackT = this.attackDur; this.attackCd = this.attackDur + 0.06; this.comboTimer = this.attackDur + 0.55;
-      this.attackHitDone = false; this.stats.swings++;
+      this.attackHitDone = false; this.stats.swings++; this._attackSeq++;
       this.stamina = Math.max(0, this.stamina - 6); this.staminaDelay = 0.4;
       if (this.audio) this.audio.swing(this.attackIdx);
       if (this.events.onSwing) this.events.onSwing(this.attackIdx);
@@ -366,6 +342,7 @@ export class Player {
 
   _landed(impact, withGlider) {
     const ex = this.effects, ev = this.events;
+    this._landAnim = 0.34;
     if (withGlider) {
       this.stats.landings++;
       this.gliding = false; this.bank = 0;
@@ -390,23 +367,46 @@ export class Player {
     }
   }
 
-  // ── visual sync & procedural animation ──
+  // ── visual sync & animation state machine (v2.1: skeletal clips + posture for glide/roll) ──
+  _play(name, { once = false, fade = 0.12, timeScale = 1 } = {}) {
+    const next = this.actions[name];
+    if (!next) return null;
+    const prev = this.actions[this._state];
+    next.stop(); next.reset();
+    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+    next.clampWhenFinished = once;
+    next.timeScale = timeScale;
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.play();
+    // crossfade only schedules the weight interpolant (weight itself stays 1); never zero setEffectiveWeight
+    if (prev && prev !== next && prev.isRunning()) { next.fadeIn(fade); prev.fadeOut(fade); }
+    this._state = name;
+    return next;
+  }
+
+  _loop(name, fade, timeScale) {
+    const a = this.actions[name];
+    if (!a) return;
+    if (this._state === name && a.isRunning()) { a.timeScale = timeScale; return; }
+    this._play(name, { once: false, fade, timeScale });
+  }
+
+  _snap(name) {
+    for (const a of Object.values(this.actions)) a.stop();
+    const a = this.actions[name];
+    if (a) { a.reset(); a.setEffectiveWeight(1); a.play(); this._state = name; }
+    this.mixer.update(0);
+  }
+
   sync(dt, inp = null) {
     const root = this.root, body = this.body;
     root.position.set(this.pos.x, this.pos.y, this.pos.z);
     root.rotation.y = this.yaw;
 
-    const sp = Math.hypot(this.hvx, this.hvz);
-    const speedK = clamp(sp / PLAYER.SPRINT, 0, 1);
-    const inpX = this.inpX;
-
-    if (this.gliding) {
-      this.glideT = damp(this.glideT, 1, 12, Math.max(dt, 0.001));
-      this.bank = damp(this.bank, this.bank, 4, dt);
-    } else {
-      this.glideT = damp(this.glideT, 0, 14, Math.max(dt, 0.001));
-      this.bank = damp(this.bank, 0, 8, Math.max(dt, 0.001));
-    }
+    if (this.gliding) this.glideT = damp(this.glideT, 1, 12, Math.max(dt, 0.001));
+    else this.glideT = damp(this.glideT, 0, 14, Math.max(dt, 0.001));
+    if (!this.gliding) this.bank = damp(this.bank, 0, 8, Math.max(dt, 0.001));
     root.rotation.z = this.gliding ? this.bank : 0;
     root.rotation.x = 0;
 
@@ -418,117 +418,61 @@ export class Player {
       this.glider.scale.setScalar(s);
       this.glider.rotation.z = this.bank * 1.25;
       this.glider.rotation.x = clamp(this.vy * 0.045, -0.3, 0.25);
-      this.glider.position.y = 2.05 + Math.sin(performance.now() * 0.003) * 0.03;
+      this.glider.position.y = 1.98 + Math.sin(performance.now() * 0.003) * 0.03;
     }
 
-    const restLeg = 0, restArm = 0;
     if (dt <= 0) { // teleport sync only
-      this.legL.rotation.x = 0; this.legR.rotation.x = 0;
-      this.armL.g.rotation.x = 0; this.armR.g.rotation.x = 0; this.armL.g.rotation.z = 0.08; this.armR.g.rotation.z = -0.08;
-      this.torso.rotation.set(0, 0, 0); this.body.rotation.set(0, 0, 0); this.body.position.set(0, 0, 0);
-      this.cloak.rotation.x = -0.12;
+      body.rotation.set(0, 0, 0); body.position.set(0, 0, 0);
+      this._snap('Idle_Loop');
       return;
     }
+
+    this.hurtT = Math.max(0, this.hurtT - dt);
+    this._landAnim = Math.max(0, this._landAnim - dt);
+
+    const sp = Math.hypot(this.hvx, this.hvz);
+    const dur = (n) => (this.clips[n] ? this.clips[n].duration : 1);
+    let pitch = 0, lift = 0, rollZ = 0;
 
     if (this.dead) {
-      body.rotation.x = damp(body.rotation.x, 1.35, 8, dt);
-      body.position.y = damp(body.position.y, -0.55, 8, dt);
-      return;
-    }
-
-    if (this.rollT >= 0) {
-      // forward somersault
-      const k = 1 - this.rollT / 0.46;
-      const e = smoothstep(0, 1, k);
-      body.rotation.x = -TAU * e;
-      body.rotation.y = 0;
-      body.position.y = -0.45 * Math.sin(Math.PI * k) + 0.1;
-      this.legL.rotation.x = 1.2 * Math.sin(Math.PI * k); this.legR.rotation.x = 1.2 * Math.sin(Math.PI * k);
-      this.armL.g.rotation.x = -1.2 * Math.sin(Math.PI * k); this.armR.g.rotation.x = -1.2 * Math.sin(Math.PI * k);
-      this.torso.rotation.y = 0;
-      this.cloak.rotation.x = -0.9;
-      return;
-    }
-
-    if (this.gliding) {
-      body.rotation.x = damp(body.rotation.x, -1.02, 9, dt);
-      body.rotation.y = 0;
-      body.position.y = damp(body.position.y, 0.55, 8, dt);
-      const t = performance.now() * 0.001;
-      this.legL.rotation.x = damp(this.legL.rotation.x, 0.28 + Math.sin(t * 3.1) * 0.06, 8, dt);
-      this.legR.rotation.x = damp(this.legR.rotation.x, 0.38 + Math.sin(t * 2.7 + 1) * 0.06, 8, dt);
-      this.armL.g.rotation.x = damp(this.armL.g.rotation.x, -2.75, 10, dt); this.armL.g.rotation.z = 0.35;
-      this.armR.g.rotation.x = damp(this.armR.g.rotation.x, -2.75, 10, dt); this.armR.g.rotation.z = -0.35;
-      this.armL.el.rotation.x = 0.25; this.armR.el.rotation.x = 0.25;
-      this.torso.rotation.y = damp(this.torso.rotation.y, -this.bank * 0.5, 6, dt);
-      this.cloak.rotation.x = -1.35 + Math.sin(t * 9) * 0.08;
-      return;
-    }
-
-    body.position.y = damp(body.position.y, 0, 14, dt);
-    body.rotation.y = 0;
-
-    // ── attack poses ──
-    if (this.attackT >= 0) {
-      const p = 1 - this.attackT / this.attackDur;
-      const idx = this.attackIdx, sw = idx === 1 ? -1 : 1; // 0: R→L, 1: L→R, 2: overhead
-      const e = (a, b, k) => lerp(a, b, smoothstep(0, 1, k));
-      let ax, az, tw, lean = -0.2, turret = 0.5;
-      if (idx === 2) {
-        if (p < 0.36) { const k = p / 0.36; ax = e(-0.4, -3.0, k); az = 0; tw = e(0, 0.1, k); }
-        else if (p < 0.62) { const k = (p - 0.36) / 0.26; ax = e(-3.0, -0.35, k); az = 0; tw = e(0.1, -0.15, k); lean = -0.38; }
-        else { const k = (p - 0.62) / 0.38; ax = e(-0.35, -0.25, k); az = 0; tw = e(-0.15, 0, k); }
-        this.armL.g.rotation.x = ax * 0.85; this.armL.g.rotation.z = 0.3;
-      } else {
-        if (p < 0.3) { const k = p / 0.3; ax = e(-0.3, -2.35, k); az = e(-0.1, -0.95 * sw, k); tw = e(0, -0.55 * sw, k); }
-        else if (p < 0.6) { const k = (p - 0.3) / 0.3; ax = e(-2.35, -0.65, k); az = e(-0.95 * sw, 1.05 * sw, k); tw = e(-0.55, 0.6, k) * sw; lean = -0.28; }
-        else { const k = (p - 0.6) / 0.4; ax = e(-0.65, -0.25, k); az = e(1.05 * sw, 0, k); tw = e(0.6 * sw, 0, k); }
-        this.armL.g.rotation.x = -0.4 - Math.sin(Math.PI * p) * 0.5 * sw; this.armL.g.rotation.z = 0.25;
+      if (this._state !== 'Death01') this._play('Death01', { once: true, fade: 0.1, timeScale: 1.15 });
+    } else if (this.rollT >= 0) {
+      if (this._state !== 'Roll') this._play('Roll', { once: true, fade: 0.04, timeScale: dur('Roll') / 0.46 });
+    } else if (this.gliding) {
+      // prone superman glide: the whole rig pitches forward while the clip keeps the limbs alive
+      pitch = -1.02; lift = 0.55;
+      this._loop('Jump_Loop', 0.2, 0.9);
+      rollZ = this.bank * 0.35;
+    } else if (this.attackT >= 0) {
+      if (this._atkSeq !== this._attackSeq) {
+        this._atkSeq = this._attackSeq;
+        this._play('Sword_Attack', { once: true, fade: 0.05, timeScale: dur('Sword_Attack') / this.attackDur });
+        pitch = this.attackIdx === 2 ? -0.1 : -0.05;
       }
-      this.armR.g.rotation.x = ax; this.armR.g.rotation.z = az * 0.9;
-      this.armR.el.rotation.x = 0.15;
-      this.torso.rotation.y = tw;
-      this.torso.rotation.x = lean * 0.35;
-      body.rotation.x = damp(body.rotation.x, lean, 16, dt);
-      const stride = Math.sin(Math.PI * p);
-      this.legL.rotation.x = -0.3 * stride * sw; this.legR.rotation.x = 0.3 * stride * sw;
-      this.cloak.rotation.x = -0.3 - stride * 0.4;
-      return;
+    } else if (this.hurtT > 0.12) {
+      if (this._state !== 'Hit_Chest') this._play('Hit_Chest', { once: true, fade: 0.05, timeScale: 1.0 });
+      pitch = 0.12;
+    } else if (!this.grounded) {
+      if (this.vy > 0.6) { if (this._state !== 'Jump_Start') this._play('Jump_Start', { once: true, fade: 0.08, timeScale: 1.35 }); }
+      else this._loop('Jump_Loop', 0.14, 1.15);
+      pitch = -0.05;
+    } else if (this._landAnim > 0 && sp < 2.6) {
+      if (this._state !== 'Jump_Land') this._play('Jump_Land', { once: true, fade: 0.04, timeScale: dur('Jump_Land') / 0.34 });
+    } else if (sp < 0.35) {
+      this._loop('Idle_Loop', 0.2, 1.0);
+    } else if (sp < 7.6) {
+      this._loop('Jog_Fwd_Loop', 0.16, clamp(sp / 5.8, 0.55, 1.5));
+      pitch = -0.04 - 0.05 * clamp(sp / 9.8, 0, 1);
+    } else {
+      this._loop('Sprint_Loop', 0.14, clamp(sp / 9.8, 0.7, 1.3));
+      pitch = -0.1 - 0.07 * clamp(sp / 9.8, 0, 1);
     }
 
-    // ── airborne ──
-    if (!this.grounded) {
-      const rising = this.vy > 0;
-      this.legL.rotation.x = damp(this.legL.rotation.x, rising ? 0.75 : 0.35, 10, dt);
-      this.legR.rotation.x = damp(this.legR.rotation.x, rising ? -0.35 : 0.15, 10, dt);
-      this.armL.g.rotation.x = damp(this.armL.g.rotation.x, -0.7, 8, dt); this.armL.g.rotation.z = 0.45;
-      this.armR.g.rotation.x = damp(this.armR.g.rotation.x, -0.35, 8, dt); this.armR.g.rotation.z = -0.5;
-      this.armL.el.rotation.x = 0.5; this.armR.el.rotation.x = 0.4;
-      body.rotation.x = damp(body.rotation.x, -0.06, 8, dt);
-      this.torso.rotation.y = damp(this.torso.rotation.y, 0, 10, dt);
-      this.torso.rotation.x = 0;
-      this.cloak.rotation.x = -0.5 - clamp(-this.vy * 0.06, 0, 0.7);
-      return;
-    }
+    const k = Math.max(dt, 0.001);
+    body.rotation.x = damp(body.rotation.x, pitch, this.gliding ? 9 : 14, k);
+    body.position.y = damp(body.position.y, lift, 9, k);
+    body.rotation.z = damp(body.rotation.z, rollZ, 8, k);
 
-    // ── on foot: idle / walk / run ──
-    const moving = speedK > 0.04;
-    this.runPhase += sp * dt * 1.62;
-    const ph = this.runPhase;
-    const swing = Math.sin(ph) * (0.35 + 0.5 * speedK);
-    this.legL.rotation.x = damp(this.legL.rotation.x, swing, 18, dt);
-    this.legR.rotation.x = damp(this.legR.rotation.x, -swing, 18, dt);
-    this.armL.g.rotation.x = damp(this.armL.g.rotation.x, -swing * 0.8, 16, dt);
-    this.armL.g.rotation.z = 0.1; this.armL.el.rotation.x = 0.45 + speedK * 0.4;
-    this.armR.g.rotation.x = damp(this.armR.g.rotation.x, swing * 0.45 - 0.12, 14, dt);
-    this.armR.g.rotation.z = -0.12; this.armR.el.rotation.x = 0.32;
-    this.torso.rotation.y = damp(this.torso.rotation.y, moving ? Math.sin(ph) * 0.09 * speedK : 0, 12, dt);
-    this.torso.rotation.x = 0;
-    const breathe = Math.sin(performance.now() * 0.0016) * 0.012;
-    body.position.y = damp(body.position.y, moving ? Math.abs(Math.sin(ph)) * 0.065 * speedK : 0, 20, dt) ;
-    this.torso.position.y = 1.26 + (moving ? 0 : breathe);
-    body.rotation.x = damp(body.rotation.x, -(moving ? 0.06 + 0.16 * speedK * (this.sprinting ? 1.25 : 1) : 0.0), 10, dt);
-    this.cloak.rotation.x = damp(this.cloak.rotation.x, -(moving ? 0.18 + 0.7 * speedK + Math.sin(ph * 2) * 0.06 * speedK : 0.1 + breathe * 3), 10, dt);
-    this.swingArms = swing;
+    this.mixer.update(dt);
   }
 }

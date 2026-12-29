@@ -10,11 +10,15 @@ const TEX_IDS = [
   'thatch_roof_angled', 'castle_wall_slates', 'clay_roof_tiles_02',
 ];
 const MODEL_IDS = ['rock_moss_set_01', 'gothic_statue', 'large_castle_door'];
+// v2.1 — CC0 character rigs (GLB): animated Windrunner (Quaternius UBC + Ranger outfit + Universal Animation Library)
+// and two Mint (mint.gg) CC0 knight models for the Ancient Warden and the Stone Sentinels.
+const CHAR_IDS = ['player_windrunner', 'boss_warden', 'sentinel_knight'];
 
-export const ASSET = { tex: {}, models: {}, ready: false };
+export const ASSET = { tex: {}, models: {}, anims: {}, ready: false };
 
 const texUrl = (name) => new URL(`../vendor/assets/tex/${name}.jpg`, import.meta.url).href;
 const modelUrl = (id) => new URL(`../vendor/assets/models/${id}/${id}_1k.gltf`, import.meta.url).href;
+const charUrl = (id) => new URL(`../vendor/assets/models/${id}.glb`, import.meta.url).href;
 
 export async function loadAssets() {
   const tl = new THREE.TextureLoader();
@@ -37,6 +41,14 @@ export async function loadAssets() {
   for (const id of MODEL_IDS) {
     jobs.push(new Promise((resolve, reject) => {
       gl.load(modelUrl(id), (g) => { ASSET.models[id] = g.scene; resolve(); }, undefined, () => reject(new Error(`model load failed: ${id}`)));
+    }));
+  }
+  for (const id of CHAR_IDS) {
+    jobs.push(new Promise((resolve, reject) => {
+      gl.load(charUrl(id), (g) => {
+        g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        ASSET.models[id] = g.scene; ASSET.anims[id] = g.animations; resolve();
+      }, undefined, () => reject(new Error(`character load failed: ${id}`)));
     }));
   }
   await Promise.all(jobs);

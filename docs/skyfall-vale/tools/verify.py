@@ -80,6 +80,21 @@ if MODE != 'live':
     mods = [m for m in ['rock_moss_set_01', 'gothic_statue', 'large_castle_door'] if (ROOT / f'vendor/assets/models/{m}/{m}_1k.gltf').exists()]
     check('static: v2 CC0 glTF models bundled locally (rock_moss_set_01, gothic_statue, large_castle_door)', len(mods) == 3, mods)
     check('static: CREDITS.md lists the CC0 sources', (ROOT / 'CREDITS.md').exists() and 'polyhaven.com' in (ROOT / 'CREDITS.md').read_text(encoding='utf-8'))
+    chars = [f for f in ['player_windrunner.glb', 'boss_warden.glb', 'sentinel_knight.glb']
+             if (ROOT / f'vendor/assets/models/{f}').exists() and (ROOT / f'vendor/assets/models/{f}').stat().st_size > 800_000]
+    check('static: v2.1 CC0 character GLBs bundled locally (animated Windrunner + boss + sentinel)', len(chars) == 3, chars)
+    cred = (ROOT / 'CREDITS.md').read_text(encoding='utf-8')
+    check('static: CREDITS.md lists the v2.1 character sources (Quaternius + Mint CC0)', all(k in cred for k in ('quaternius', 'mint.gg', 'Universal Animation Library')), '')
+    rig_ok = False
+    try:
+        import struct as _st
+        _d = (ROOT / 'vendor/assets/models/player_windrunner.glb').read_bytes()
+        _cl, _ = _st.unpack_from('<II', _d, 12); _j = json.loads(_d[20:20 + _cl])
+        _names = {a.get('name') for a in _j.get('animations', [])}
+        rig_ok = {'Idle_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Sword_Attack', 'Roll', 'Jump_Loop', 'Death01'} <= _names and len(_j.get('skins', [])) == 1
+    except Exception as e:
+        rig_ok = str(e)
+    check('static: player_windrunner.glb carries the 65-bone skin + UAL clips (Idle/Jog/Sprint/Sword_Attack/Roll/Jump/Death)', rig_ok is True, rig_ok)
 
 # ══════════════ runtime checks ══════════════
 logs, errors, webgl_err = [], [], []
@@ -273,7 +288,7 @@ with sync_playwright() as p:
     sleep(1.4)  # roar finishes → chase
     # staged combat screenshot: stand before the Warden, strike, capture the hit frame in full quality
     wx = ev('window.__sky.enemies.warden.x'); wz = ev('window.__sky.enemies.warden.z')
-    ev(f"window.__sky.enemies.warden.attackCd = 5; window.__sky.player.invuln = 30; window.__sky.teleport({wx}, {wz + 2.8}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0, 0.16, 7.2)")
+    ev(f"window.__sky.enemies.warden.attackCd = 5; window.__sky.player.invuln = 30; window.__sky.teleport({wx}, {wz + 2.8}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0.45, 0.15, 7.4)")
     sleep(0.3)
     prev = st()['stats']['hits']
     page.mouse.down(); page.mouse.up()

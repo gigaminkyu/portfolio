@@ -4,6 +4,7 @@ import {
   clamp, lerp, smoothstep, valueNoise2, fbm2, hash2, mulberry32, TAU, jitter,
 } from './util.js';
 import { makeSoftDisc, makeSpraybow, makeGroundDetail } from './textures.js';
+import { rockGeo, pbrMat } from './assets.js';
 
 export const WATER_Y = 0.55;
 export const PLATEAU_Y = 52;
@@ -22,6 +23,16 @@ export const POOL = { x: 18, z: -41, r: 15.5 };
 export const FALL_X = 18;
 // the river drains into a small lake at the valley's southern mouth, ringed by the far range
 export const LAKE = { x: -8.5, z: 178, r: 24 };
+// organic, lobed lake outline (v2.1): an angle-dependent radius instead of a perfect circle
+const LAKE_SQ = 0.84;                     // the basin is stretched along the valley (z) by 1/0.84
+export function lakeRadius(th) {
+  return LAKE.r * (1 + 0.20 * Math.sin(th * 2 + 0.6) + 0.12 * Math.sin(th * 3 - 1.1) + 0.07 * Math.sin(th * 5 + 2.3) + 0.035 * Math.sin(th * 8 + 0.4));
+}
+export function lakeDist(x, z) {            // 0 at the lake centre → 1 on the organic shore
+  const dx = x - LAKE.x, dz = (z - LAKE.z) * LAKE_SQ;
+  return Math.hypot(dx, dz) / lakeRadius(Math.atan2(dz, dx));
+}
+const ISLET = { x: LAKE.x + 9.5, z: LAKE.z - 4.5 };
 
 // city terrace (flattened plateau) — x∈[-26,66], z∈[-126,-58]
 export function cityMask(x, z) {
@@ -43,10 +54,15 @@ function valleyBase(x, z) {
   const pr = Math.hypot(x - POOL.x, z - POOL.z);
   const pk = 1 - smoothstep(10.5, 16.5, pr);
   h = lerp(h, -1.65, pk);
-  // southern lake (river mouth)
-  const lr = Math.hypot((x - LAKE.x) * 0.92, (z - LAKE.z) * 0.86);
-  const lk = 1 - smoothstep(LAKE.r - 9, LAKE.r + 5, lr);
+  // southern lake (river mouth): lobed organic shoreline, deep basin + a small reedy islet
+  const ld = lakeDist(x, z);
+  const lk = 1 - smoothstep(0.80, 1.06, ld);
   h = lerp(h, -2.1, lk);
+  if (lk > 0.02) {
+    const ii = Math.hypot(x - ISLET.x, (z - ISLET.z) * 1.05);
+    const ik = 1 - smoothstep(2.6, 6.4, ii);
+    if (ik > 0.001) h = lerp(h, 0.92, ik);
+  }
   return h;
 }
 
@@ -602,6 +618,132 @@ function makeSpray(rng, defs) {
   return g;
 }
 
+// ── organic lake water mesh + shoreline dressing (v2.1) ────────────
+function buildLakeGeometry() {
+  const SEG = 84, RINGS = [0.16, 0.34, 0.52, 0.68, 0.82, 0.93, 1.01, 1.07, 1.14];   // × radius(θ) — the last ring tucks under the bank
+  const R0 = LAKE.r * 1.32;                                    // uv scale for the radial foam mask
+  const pos = [LAKE.x, WATER_Y - 0.02, LAKE.z], uv = [0.5, 0.5], idx = [];
+  for (let r = 0; r < RINGS.length; r++) {
+    const k = RINGS[r];
+    for (let s = 0; s < SEG; s++) {
+      const th = (s / SEG) * TAU;
+      const R = lakeRadius(th) * k;
+      const dx = Math.cos(th) * R, dz = (Math.sin(th) * R) / LAKE_SQ;
+      pos.push(LAKE.x + dx, WATER_Y - 0.02, LAKE.z + dz);
+      uv.push(0.5 + dx / (2 * R0), 0.5 + dz / (2 * R0));
+    }
+  }
+  for (let s = 0; s < SEG; s++) idx.push(0, 1 + (s + 1) % SEG, 1 + s);
+  for (let r = 0; r < RINGS.length - 1; r++) {
+    const a0 = 1 + r * SEG, b0 = 1 + (r + 1) * SEG;
+    for (let s = 0; s < SEG; s++) {
+      const s1 = (s + 1) % SEG;
+      idx.push(a0 + s, a0 + s1, b0 + s, a0 + s1, b0 + s1, b0 + s);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+function dressLakeShore(group) {
+  const rng = mulberry32(9041);
+  const shore = (th, k) => {
+    const R = lakeRadius(th) * k;
+    return [LAKE.x + Math.cos(th) * R, LAKE.z + (Math.sin(th) * R) / LAKE_SQ];
+  };
+  // ── shoreline boulders: half-sunk rocks in the shallows + dry rocks on the bank ──
+  const rockDry = pbrMat('rock_wall_02', { gain: 1.42, tint: [0.8, 0.82, 0.78], normal: 1.25 });
+  const rockWet = pbrMat('rock_wall_02', { gain: 0.82, tint: [0.58, 0.6, 0.58], normal: 1.2 });
+  for (let i = 0; i < 40; i++) {
+    const th = rng() * TAU;
+    const shallow = i < 24;
+    const k = shallow ? 0.58 + rng() * 0.34 : 0.97 + rng() * 0.14;
+    const [x, z] = shore(th, k);
+    const gy = terrainHeight(x, z);
+    const s = (shallow ? 0.7 : 0.55) + rng() * (shallow ? 1.5 : 0.9);
+    const m = new THREE.Mesh(rockGeo(110 + i, 1, 0.34, [1, 0.6 + rng() * 0.24, 0.86]), gy < WATER_Y ? rockWet : rockDry);
+    m.position.set(x, Math.max(gy, WATER_Y - 0.25) - 0.12 * s, z);
+    m.scale.set(s * (0.9 + rng() * 0.5), s, s * (0.9 + rng() * 0.5));
+    m.rotation.y = rng() * TAU;
+    m.castShadow = true; m.receiveShadow = true;
+    group.add(m);
+  }
+  // ── reed beds: one merged geometry of tapered blades hugging the waterline + the islet ──
+  const rp = [], rc = [], ri = [];
+  let base = 0;
+  const addBlade = (x, y, z, h, w, az, lean, col) => {
+    const ca = Math.cos(az), sa = Math.sin(az);
+    const hs = [0, 0.46, 1.0], ws = [w, w * 0.78, 0.0];
+    for (let q = 0; q < 3; q++) {
+      const yy = y + h * hs[q];
+      const off = lean * hs[q] * hs[q];
+      const cx = x + ca * off, cz = z + sa * off;
+      const px = -sa * ws[q], pz = ca * ws[q];
+      rp.push(cx - px, yy, cz - pz, cx + px, yy, cz + pz);
+      rc.push(col[0], col[1], col[2], col[0], col[1], col[2]);
+    }
+    for (let q = 0; q < 2; q++) { const a = base + q * 2; ri.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    base += 6;
+  };
+  const addClump = (x, y, z, n) => {
+    for (let b = 0; b < n; b++) {
+      const a = rng() * TAU, r = rng() * 0.34;
+      const bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r;
+      const dry = rng();
+      const col = [lerp(0.14, 0.36, dry), lerp(0.2, 0.31, dry), lerp(0.07, 0.14, dry)];
+      addBlade(bx, y - 0.05, bz, 0.75 + rng() * 1.1, 0.024 + rng() * 0.022, rng() * TAU, (rng() - 0.5) * 0.5, col);
+    }
+  };
+  let clumps = 0;
+  for (let i = 0; i < 4200 && clumps < 170; i++) {
+    const th = rng() * TAU;
+    const k = 0.9 + rng() * 0.24;
+    const [x, z] = shore(th, k);
+    const gy = terrainHeight(x, z);
+    if (gy < WATER_Y - 0.3 || gy > WATER_Y + 0.42) continue;
+    // a reedy cove: the west and south-east lobes get thicker beds
+    const cove = 0.55 + 0.45 * Math.sin(th * 2 + 1.9);
+    if (rng() > 0.35 + 0.65 * cove) continue;
+    addClump(x, gy, z, 6 + Math.floor(rng() * 7));
+    clumps++;
+  }
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * TAU, r = 2.6 + rng() * 2.6;
+    const x = ISLET.x + Math.cos(a) * r, z = ISLET.z + (Math.sin(a) * r) / 1.05;
+    const gy = terrainHeight(x, z);
+    if (gy < WATER_Y - 0.1) continue;
+    addClump(x, gy, z, 4 + Math.floor(rng() * 5));
+  }
+  const rg = new THREE.BufferGeometry();
+  rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+  rg.setAttribute('color', new THREE.Float32BufferAttribute(rc, 3));
+  rg.setIndex(ri); rg.computeVertexNormals();
+  const reeds = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1.0 }));
+  reeds.castShadow = true; reeds.receiveShadow = true; reeds.frustumCulled = false;
+  group.add(reeds);
+  // ── low drifting mist over the waterline ──
+  const mistTex = makeSoftDisc('rgba(226,238,250,1)', 'rgba(226,238,250,0)');
+  const lakeMists = [];
+  for (let i = 0; i < 16; i++) {
+    const th = rng() * TAU;
+    const k = 0.35 + rng() * 0.68;
+    const [x, z] = shore(th, k);
+    const mat = new THREE.SpriteMaterial({ map: mistTex, transparent: true, opacity: 0.08, depthWrite: false, fog: true });
+    const sp = new THREE.Sprite(mat);
+    const s = 11 + rng() * 12;
+    sp.scale.set(s * 1.5, s * 0.55, 1);
+    sp.renderOrder = 8;
+    const y = WATER_Y + 0.9 + rng() * 1.1;
+    sp.position.set(x, y, z);
+    group.add(sp);
+    lakeMists.push({ sp, mat, x, y, z, dx: 2 + rng() * 3, dz: 1.5 + rng() * 2.5, ph: rng() * TAU, spd: 0.05 + rng() * 0.05, op: 0.055 + rng() * 0.055, o: rng() * TAU });
+  }
+  return lakeMists;
+}
+
 export function buildWater(scene) {
   const group = new THREE.Group();
   group.name = 'water';
@@ -611,12 +753,15 @@ export function buildWater(scene) {
   const rows = 116, cols = 6;
   const pos = [], uv = [], idx = [];
   for (let i = 0; i <= rows; i++) {
-    const z = lerp(-43, 184, i / rows);
+    // v2.1: the ribbon now stops at the organic lake shore (z≈150) and flares open into the mouth instead of
+    // running straight across the lake surface as a seam
+    const z = lerp(-43, 150.5, i / rows);
     const cx = riverX(z);
     const flow = (z + 43) / 8;
+    const w = 9.8 * lerp(1, 0.16, smoothstep(128, 150.5, z));
     for (let j = 0; j <= cols; j++) {
       const u = j / cols;
-      pos.push(cx + (u - 0.5) * 9.8, WATER_Y, z);
+      pos.push(cx + (u - 0.5) * w, WATER_Y, z);
       uv.push(u, flow);
     }
   }
@@ -643,14 +788,11 @@ export function buildWater(scene) {
   pool.renderOrder = 2;
   group.add(pool);
 
-  // ── southern lake (river mouth) ──
-  const lg = new THREE.CircleGeometry(LAKE.r + 1.5, 56, 0, TAU);
-  lg.rotateX(-Math.PI / 2);
-  lg.translate(LAKE.x, WATER_Y - 0.02, LAKE.z);
-  const lakeMat = makeWaterMaterial(true, 0.22);
-  const lake = new THREE.Mesh(lg, lakeMat);
+  // ── southern lake (river mouth) — organic lobed shoreline mesh (v2.1: replaces the round disc) ──
+  const lake = new THREE.Mesh(buildLakeGeometry(), makeWaterMaterial(true, 0.22));
   lake.renderOrder = 1;
   group.add(lake);
+  const lakeMists = dressLakeShore(group);
 
   // ── two-tier waterfall hugging the sheer cliff face (upper tier → rock ledge lip → lower tier → pool) ──
   const cz = cliffEdgeZ(FALL_X);
@@ -780,12 +922,19 @@ export function buildWater(scene) {
   bow.renderOrder = 7;
   group.add(bow);
 
-  const waterUniforms = [riverMat, poolMat, lakeMat];
+  const waterUniforms = [riverMat, poolMat, lake.material];
 
   return {
-    group, riverMat, poolMat, lakeMat, fallMats, bowMat, mists, river, pool, lake, splash,
+    group, riverMat, poolMat, lakeMat: lake.material, fallMats, bowMat, mists, river, pool, lake, splash,
     update(dt, sky, camera) {
       const c = sky.cur;
+      // drifting low mist over the lake shore (v2.1)
+      for (const lm of lakeMists) {
+        lm.ph += dt * lm.spd;
+        lm.sp.position.set(lm.x + Math.sin(lm.ph) * lm.dx, lm.y + Math.sin(lm.ph * 1.7) * 0.25, lm.z + Math.cos(lm.ph * 0.8) * lm.dz);
+        lm.mat.opacity = lm.op * (0.72 + 0.28 * Math.sin(lm.ph * 1.3 + lm.o)) * (1 - c.night * 0.25);
+        lm.mat.color.copy(c.horizon).lerp(new THREE.Color(1, 1, 1), 0.6);
+      }
       for (const m of waterUniforms) {
         const u = m.uniforms;
         u.uTime.value += dt;

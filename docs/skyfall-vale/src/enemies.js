@@ -1,74 +1,71 @@
-// Skyfall Vale — Stone Sentinels & the Ancient Warden (procedural stone golems)
+// Skyfall Vale — Stone Sentinels & the Ancient Warden (v2.1: real CC0 armored knight models, procedural whole-body rig)
 import * as THREE from 'three';
 import { clamp, lerp, damp, dampAngle } from './util.js';
 import { terrainHeight, PLATEAU_Y } from './terrain.js';
 import { SPOTS } from './world.js';
+import { ASSET } from './assets.js';
 
 const angDiff = (a, b) => { let d = (a - b + Math.PI) % (Math.PI * 2); if (d < 0) d += Math.PI * 2; return d - Math.PI; };
 
-function buildGolem(stoneTex, opts) {
-  const { scale = 1, warden = false } = opts;
-  const g = new THREE.Group();
-  // PBR stone set ({diff, nor, arm}) from the bundled CC0 textures, or a plain texture fallback
-  const pbr = stoneTex && stoneTex.diff;
-  const mkRock = (tint) => pbr
-    ? new THREE.MeshStandardMaterial({ map: stoneTex.diff, normalMap: stoneTex.nor, roughnessMap: stoneTex.arm, color: new THREE.Color().setRGB(tint, tint * 0.96, tint * 0.88), roughness: 1, flatShading: true })
-    : new THREE.MeshStandardMaterial({ map: stoneTex, color: tint > 1.3 ? 0x9a917f : 0x7a7164, roughness: 1, flatShading: true });
-  const rock = mkRock(warden ? 1.55 : 1.72);
-  const rockDark = mkRock(warden ? 1.02 : 1.12);
-  const moss = new THREE.MeshStandardMaterial({ color: 0x4b6a2c, roughness: 1, flatShading: true });
-  const coreMat = new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xff9c42, emissiveIntensity: 0.25, roughness: 0.6 });
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1c120a, emissive: 0xffb055, emissiveIntensity: 0.25, roughness: 0.5 });
-  const D = (r, d = 0) => new THREE.DodecahedronGeometry(r, d);
-  const add = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, parent = g) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz);
-    m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
-  };
+let _glowTex = null;
+function glowTex() {
+  if (_glowTex) return _glowTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  _glowTex = new THREE.CanvasTexture(c); _glowTex.colorSpace = THREE.SRGBColorSpace;
+  return _glowTex;
+}
 
-  // legs
-  for (const sx of [-1, 1]) {
-    add(D(0.36), rockDark, sx * 0.36, 0.42, 0, 0.95, 1.05, 1.0);
-    add(D(0.3), rock, sx * 0.38, 0.15, 0.06, 1.05, 0.7, 1.2);
+// CC0 knight models (Mint, mint.gg): boss-warden = horned black plate with greatsword, sentinel = armoured knight with sword + round shield.
+// Both files are 1.9 m tall, centred on the body (feet at y = -0.95), facing +Z.
+function buildKnight(opts) {
+  const { scale = 1, warden = false } = opts;
+  const id = warden ? 'boss_warden' : 'sentinel_knight';
+  const src = ASSET.models[id];
+  const g = new THREE.Group();
+  const inner = new THREE.Group(); g.add(inner);
+  const holder = new THREE.Group(); holder.scale.setScalar(scale); inner.add(holder);
+  const mats = [];
+  if (src) {
+    const model = src.clone(true);
+    const box = new THREE.Box3().setFromObject(model);
+    model.position.y = -box.min.y;                     // feet on y = 0
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      o.material = o.material.clone();
+      o.material.emissive = o.material.emissive || new THREE.Color();
+      o.material.emissiveIntensity = 1.0;
+      // the Mint scans are authored fully metallic; without an environment map that renders nearly black —
+      // drop the metalness and lift albedo so the plate engraving, gold trim and stone details read in shadow
+      o.material.metalness = warden ? 0.34 : 0.3;
+      o.material.roughness = 1.0;
+      o.material.color.setRGB(warden ? 2.0 : 1.7, warden ? 1.94 : 1.66, warden ? 1.84 : 1.58);
+      mats.push(o.material);
+    });
+    const face = new THREE.Group(); face.rotation.y = Math.PI; face.add(model); holder.add(face);   // face -Z (game forward)
   }
-  // pelvis & torso
-  add(D(0.55), rockDark, 0, 1.02, 0, 1.15, 0.72, 0.9);
-  const torso = new THREE.Group(); torso.position.set(0, 1.86, 0); g.add(torso);
-  add(D(0.82), rock, 0, 0, 0, 1.05, 1.08, 0.78, 0, 0.3, 0, torso);
-  add(D(0.52), rockDark, 0, -0.42, 0, 1.2, 0.6, 0.85, 0, 0.8, 0, torso);
-  // chest core (front = -Z)
-  const core = add(new THREE.OctahedronGeometry(0.2, 0), coreMat, 0, 0.1, -0.62, 1, 1.25, 0.7, 0, 0, 0, torso);
-  // head
-  const head = new THREE.Group(); head.position.set(0, 0.86, -0.05); torso.add(head);
-  add(D(0.34), rock, 0, 0, 0, 1.0, 0.86, 0.95, 0, 0.2, 0, head);
-  for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.062, 8, 6), eyeMat, sx * 0.13, 0.0, -0.29, 1, 1, 1, 0, 0, 0, head);
+  // glowing aura core at chest height — additive sprite, kept dim so bloom never washes the armour out
+  const aura = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex(), color: warden ? 0xffa24a : 0x8fd0ff, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false,
+  }));
+  aura.renderOrder = 20;
+  const chestY = 1.32 * scale;
+  aura.position.set(0, chestY, 0);
+  aura.scale.setScalar((warden ? 0.3 : 0.22) * scale);
+  inner.add(aura);
+  // warden carries an amber glow light for the awakening / slam telegraph
+  let light = null;
   if (warden) {
-    for (let i = 0; i < 5; i++) {
-      const a = -0.9 + i * 0.45;
-      add(new THREE.ConeGeometry(0.09, 0.5 + (i === 2 ? 0.25 : 0), 5), rockDark, Math.sin(a) * 0.26, 0.36, Math.cos(a) * -0.2, 1, 1, 1, -0.2, a, 0, head);
-    }
+    light = new THREE.PointLight(0xffa24a, 0, 10, 1.8);
+    light.position.set(0, chestY + 0.2, -1.05 * scale);   // just in front of the chest, never inside the armour
+    inner.add(light);
   }
-  // shoulders + arms
-  const arms = [];
-  for (const sx of [-1, 1]) {
-    const sh = new THREE.Group(); sh.position.set(sx * 0.98, 0.32, 0); torso.add(sh);
-    add(D(0.46), rock, sx * 0.05, 0.05, 0, 1.05, 0.95, 1.0, 0, 0.5, 0, sh);
-    add(D(0.3), moss, sx * 0.12, 0.3, 0.08, 1.2, 0.5, 1.1, 0, 0.3, 0, sh);
-    add(D(0.32), rockDark, 0, -0.58, 0, 0.86, 1.3, 0.9, 0, 0.4, 0, sh);
-    const fist = new THREE.Group(); fist.position.set(0, -1.12, 0); sh.add(fist);
-    add(D(0.44), rock, 0, -0.22, -0.02, 1.0, 1.05, 1.0, 0, 0.7, 0, fist);
-    add(D(0.2), rockDark, sx * 0.2, -0.4, -0.3, 1, 0.9, 1, 0, 0, 0, fist);
-    arms.push({ sh, fist });
-  }
-  // back shards (warden) / moss
-  if (warden) {
-    for (let i = 0; i < 4; i++) {
-      add(new THREE.ConeGeometry(0.22, 0.9 + i * 0.12, 5), rockDark, -0.45 + i * 0.3, 0.35, 0.55, 1, 1, 1, 0.75, 0, 0, torso);
-    }
-  } else {
-    add(D(0.26), moss, -0.35, 0.55, 0.25, 1.3, 0.55, 1.1, 0, 0.4, 0, torso);
-  }
-  g.scale.setScalar(scale);
-  return { group: g, torso, head, arms, coreMat, eyeMat, rock, rockDark, core, dmgFlash: 0 };
+  return { group: g, inner, holder, mats, aura, light, glowColor: warden ? [1.0, 0.56, 0.22] : [0.5, 0.8, 1.0], dmgFlash: 0 };
 }
 
 export class Enemies {
@@ -77,13 +74,12 @@ export class Enemies {
     this.list = [];
     this.stoneTex = null;
     this.stats = { kills: 0, hits: 0 };
-    // built lazily when setTexture() is called with a stone texture
   }
 
   init(stoneTex) {
     this.stoneTex = stoneTex;
     const make = (type, spot, scale, radius, height, hp) => {
-      const built = buildGolem(stoneTex, { scale, warden: type === 'warden' });
+      const built = buildKnight({ scale, warden: type === 'warden' });
       const e = {
         type, built, group: built.group, radius, height, hp, maxHp: hp,
         x: spot.x, z: spot.z, y: terrainHeight(spot.x, spot.z), yaw: spot.yaw || 0,
@@ -98,9 +94,9 @@ export class Enemies {
       return e;
     };
     // ambient sentinels
-    for (const s of SPOTS.sentinels) make('sentinel', s, 1.0, 1.15, 3.0, 36);
+    for (const s of SPOTS.sentinels) make('sentinel', s, 1.55, 1.15, 3.0, 36);
     // the Ancient Warden before Skyhold's gate
-    this.warden = make('warden', SPOTS.warden, 1.72, 1.85, 5.2, 84);
+    this.warden = make('warden', SPOTS.warden, 2.6, 1.85, 5.2, 84);
     this.warden.yaw = SPOTS.warden.yaw; // faces the gate (south, +Z)
   }
 
@@ -166,21 +162,20 @@ export class Enemies {
   }
 
   update(dt, player) {
-    const ex = this.effects;
     for (const e of this.list) {
       const b = e.built;
-      // flash / core glow
       b.dmgFlash = Math.max(0, b.dmgFlash - dt * 5);
-      const flash = clamp(b.dmgFlash + e.flash * 4, 0, 1);
       e.flash = Math.max(0, e.flash - dt);
       if (!e.alive) {
-        // death crumble: sink & tip forward, then hide
+        // death crumble: tip forward and sink, emissive and aura fade out, then hide
         e.deadT += dt;
         const k = clamp(e.deadT / 1.6, 0, 1);
-        b.group.rotation.x = -k * 1.25;
-        b.group.position.y = e.y + Math.sin(k * Math.PI) * 0.25 - k * k * (e.height * 0.55);
-        b.coreMat.emissiveIntensity = lerp(5, 0, clamp(e.deadT / 0.8, 0, 1));
-        b.eyeMat.emissiveIntensity = lerp(3, 0, k);
+        b.group.rotation.x = -k * 1.22;
+        b.group.position.y = e.y + Math.sin(k * Math.PI) * 0.22 - k * k * (e.height * 0.52);
+        const fade = clamp(1 - e.deadT / 0.9, 0, 1);
+        for (const m of b.mats) m.emissive.setRGB(b.glowColor[0] * 0.03 * fade, b.glowColor[1] * 0.03 * fade, b.glowColor[2] * 0.03 * fade);
+        b.aura.material.opacity = 0.35 * fade;
+        if (b.light) b.light.intensity = 0;
         if (e.deadT > 2.4 && e.group.parent) { e.group.parent.remove(e.group); }
         continue;
       }
@@ -188,15 +183,6 @@ export class Enemies {
       const dx = player.pos.x - e.x, dz = player.pos.z - e.z;
       const dist = Math.hypot(dx, dz) || 0.001;
       const yawToPlayer = Math.atan2(-dx, -dz);
-      const coreBase = e.state === 'dormant' ? 0.12 : e.aggro ? 1.45 : 0.55;
-      let coreK = coreBase + Math.sin(e.t * (e.state === 'telegraph' ? 22 : 3)) * (e.state === 'telegraph' ? 0.8 : 0.18);
-      if (e.state === 'dormant') coreK = 0.12 + Math.sin(e.t * 1.2) * 0.05;
-      b.coreMat.emissiveIntensity = coreK + flash * 2.4;
-      b.eyeMat.emissiveIntensity = (e.state === 'dormant' ? 0.1 : e.aggro ? 2.6 : 0.6) + flash * 2;
-      b.coreMat.emissive.setRGB(1.0, lerp(0.55, 0.75, flash), flash * 0.8);
-      b.rock.emissive = b.rock.emissive || new THREE.Color();
-      b.rock.emissive.setRGB(flash * 0.45, flash * 0.28, flash * 0.12);
-      b.rockDark.emissive = b.rock.emissive;
 
       e.t += dt;
       e.attackCd = Math.max(0, e.attackCd - dt);
@@ -214,7 +200,6 @@ export class Enemies {
       switch (e.state) {
         case 'dormant': break;
         case 'roar': {
-          e.t += 0; // t accumulates
           yawDamp(4);
           if (e.t > 1.5) { e.state = 'idle'; e.t = 0; }
           break;
@@ -235,7 +220,6 @@ export class Enemies {
               if (dl > 0.15) { e.x += (ddx / dl) * 0.6 * dt; e.z += (ddz / dl) * 0.6 * dt; e.yaw = dampAngle(e.yaw, Math.atan2(-ddx, -ddz), 2, dt); moving = 0.2; }
             }
           }
-          if (e.state === 'chase') break;
           break;
         }
         case 'chase': {
@@ -279,22 +263,48 @@ export class Enemies {
       const gy = terrainHeight(e.x, e.z);
       e.y = damp(e.y, gy, 12, dt);
 
-      // ── pose ──
+      // ── whole-body posture (CC0 knight meshes have no skeleton): lean, bob, lunge, reel ──
       const g = b.group;
-      g.position.set(e.x, e.y + (moving ? Math.abs(Math.sin(e.t * 5 + e.stride)) * 0.06 : 0), e.z);
+      g.position.set(e.x, e.y, e.z);
       g.rotation.y = e.yaw;
-      let armX = 0.12, armZ = 0.1, lean = 0, twist = 0;
-      if (moving) { armX = Math.sin(e.t * 4 + e.stride) * 0.35; twist = Math.sin(e.t * 4 + e.stride) * 0.08; }
-      if (e.state === 'dormant') { lean = 0.4; armX = 0.3; b.torso.position.y = 1.7; }
-      else if (e.state === 'roar') { const k = Math.sin(clamp(e.t / 1.5, 0, 1) * Math.PI); armZ = k * 1.5; armX = -k * 0.9; lean = -k * 0.35; }
-      else if (e.state === 'telegraph') { const k = clamp(e.t / (isWarden ? 0.72 : 0.6), 0, 1); armX = -2.9 * k; armZ = 0.25 * k; lean = -0.25 * k; }
-      else if (e.state === 'strike') { const k = clamp(e.t / 0.16, 0, 1); armX = lerp(-2.9, -0.35, k); lean = 0.42 * k; }
-      else if (e.state === 'recover') { const k = clamp(e.t / 0.9, 0, 1); armX = lerp(-0.35, 0.15, k); lean = 0.42 * (1 - k); }
-      else if (e.state === 'stagger') { lean = 0.3; armX = 0.5; }
-      for (const a of b.arms) { a.sh.rotation.x = damp(a.sh.rotation.x, armX, 16, dt); a.sh.rotation.z = damp(a.sh.rotation.z, (a === b.arms[0] ? -1 : 1) * (0.1 + armZ), 14, dt); }
-      b.torso.rotation.x = damp(b.torso.rotation.x, lean, 12, dt);
-      b.torso.rotation.y = damp(b.torso.rotation.y, twist, 10, dt);
-      b.torso.position.y = damp(b.torso.position.y, 1.86, 8, dt);
+      let lean = 0, rise = 0, roll = 0;   // lean > 0 tips forward (-Z)
+      if (e.state === 'dormant') { lean = 0.1; }
+      else if (e.state === 'roar') {
+        const k = Math.sin(clamp(e.t / 1.5, 0, 1) * Math.PI);
+        lean = -0.24 * k; rise = 0.26 * k; roll = Math.sin(e.t * 36) * 0.02 * k;
+      } else if (e.state === 'idle') {
+        if (moving) { lean = 0.06; rise = Math.abs(Math.sin(e.t * 3.4 + e.stride)) * 0.03; roll = Math.sin(e.t * 3.4 + e.stride) * 0.03; }
+        else { lean = 0.02 + Math.sin(e.t * 1.3) * 0.012; }
+      } else if (e.state === 'chase') {
+        lean = 0.13 + Math.abs(Math.sin(e.t * 5.2 + e.stride)) * 0.05;
+        rise = Math.abs(Math.sin(e.t * 5.2 + e.stride)) * 0.075;
+        roll = Math.sin(e.t * 5.2 + e.stride) * 0.05;
+      } else if (e.state === 'telegraph') {
+        const k = clamp(e.t / (isWarden ? 0.72 : 0.6), 0, 1);
+        lean = -0.26 * k; rise = 0.17 * k; roll = Math.sin(e.t * 38) * 0.022 * k;
+      } else if (e.state === 'strike') {
+        const k = clamp(e.t / 0.16, 0, 1);
+        lean = lerp(-0.26, 0.46, k); rise = lerp(0.17, -0.13, k);
+      } else if (e.state === 'recover') {
+        const k = clamp(e.t / (isWarden ? 1.0 : 0.7), 0, 1);
+        lean = lerp(0.46, 0.08, k); rise = lerp(-0.13, 0, k);
+      } else if (e.state === 'stagger') {
+        lean = -0.26; roll = Math.sin(e.t * 28) * 0.035;
+      }
+      const kd = Math.max(dt, 0.001);
+      b.inner.rotation.x = damp(b.inner.rotation.x, -lean, 16, kd);
+      b.inner.rotation.z = damp(b.inner.rotation.z, roll, 13, kd);
+      b.inner.position.y = damp(b.inner.position.y, rise, 13, kd);
+
+      // ── restrained emissive + aura (kept well below the bloom threshold: 04-combat stays crisp, no yellow blow-out) ──
+      const flash = clamp(b.dmgFlash + e.flash * 3.0, 0, 1);
+      const teleK = e.state === 'telegraph' ? 1.0 : e.state === 'strike' ? 0.75 : e.state === 'roar' ? 0.6 : 0;
+      // the armour textures are near-black: even 0.1 linear emissive reads as a bright warm cast, so keep it tiny
+      const glow = clamp(teleK * 0.028 + flash * 0.022, 0, 0.055);
+      const cc = b.glowColor;
+      for (const m of b.mats) m.emissive.setRGB(cc[0] * glow, cc[1] * glow, cc[2] * glow);
+      b.aura.material.opacity = clamp((e.state === 'dormant' ? 0.0 : (e.aggro ? 0.07 : 0.02)) + teleK * 0.28 + flash * 0.1, 0, 0.4);
+      if (b.light) b.light.intensity = teleK * 1.8 + flash * 0.35;
     }
   }
 
@@ -303,7 +313,7 @@ export class Enemies {
     const dx = player.pos.x - e.x, dz = player.pos.z - e.z, dist = Math.hypot(dx, dz);
     const yawTo = Math.atan2(-dx, -dz);
     const inArc = Math.abs(angDiff(yawTo, e.yaw)) < 1.1;
-    // slam location slightly in front of the golem
+    // slam location slightly in front of the knight
     const fx = e.x - Math.sin(e.yaw) * (isWarden ? 2.2 : 1.5), fz = e.z - Math.cos(e.yaw) * (isWarden ? 2.2 : 1.5);
     const gy = terrainHeight(fx, fz);
     ex.ring(new THREE.Vector3(fx, gy + 0.15, fz), { r0: 0.7, r1: isWarden ? 6.5 : 4.2, life: 0.5, color: 0xffab5e });
