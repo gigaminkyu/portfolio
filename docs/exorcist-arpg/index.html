@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TALISMAN: ASHES OF JOSEON</title>
+<link rel="icon" href="favicon.svg" />
+<link rel="stylesheet" href="style.css" />
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="vignette"></div>
+
+<div id="hud" class="hidden">
+  <div id="topright">
+    <div class="tr-line"><span class="tr-k">WAVE</span><span class="tr-v" id="wave-val">I / III</span></div>
+    <div class="tr-line"><span class="tr-k">KILLS</span><span class="tr-v" id="kills-val">00</span></div>
+    <div class="tr-line ember"><span class="tr-k">SOUL EMBERS</span><span class="tr-v" id="embers-val">0</span></div>
+  </div>
+
+  <div id="bossbar" class="hidden">
+    <div id="boss-name">THE CURSED WARDEN</div>
+    <div id="boss-sub">IRON-MASKED JANGSEUNG</div>
+    <div id="boss-track"><div id="boss-fill"></div><div id="boss-fill-lag"></div></div>
+  </div>
+
+  <div id="banner" class="hidden"><div id="banner-main"></div><div id="banner-sub"></div></div>
+
+  <div id="lootline" class="hidden"></div>
+  <div id="toasts"></div>
+  <div id="dmg"></div>
+
+  <div id="bottom">
+    <div id="skills">
+      <div class="skill" id="sk-combo"><canvas width="64" height="64"></canvas><div class="cd"></div><div class="key">LMB</div><div class="cdt"></div></div>
+      <div class="skill" id="sk-talisman"><canvas width="64" height="64"></canvas><div class="cd"></div><div class="key">Q</div><div class="cdt"></div></div>
+      <div class="skill" id="sk-draw"><canvas width="64" height="64"></canvas><div class="cd"></div><div class="key">E</div><div class="cdt"></div></div>
+      <div class="skill small" id="sk-dash"><canvas width="64" height="64"></canvas><div class="cd"></div><div class="key">SHIFT</div><div class="cdt"></div></div>
+    </div>
+    <div id="vitals">
+      <div class="vital-row">
+        <span class="vlabel">VITALITY</span>
+        <div class="track hp"><div id="hp-fill"></div></div>
+        <span class="vnum" id="hp-text">100 / 100</span>
+      </div>
+      <div class="vital-row">
+        <span class="vlabel">SPIRIT</span>
+        <div class="track sp"><div id="sp-fill"></div></div>
+        <span class="vnum" id="sp-text">100</span>
+      </div>
+      <div class="vital-row stamina-row">
+        <span class="vlabel"></span>
+        <div class="track st"><div id="st-fill"></div></div>
+        <span class="vnum" id="st-text"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="title" class="overlay">
+  <div id="title-inner">
+    <div id="title-kicker">A QUARTER-VIEW EXORCISM ARPG</div>
+    <h1 id="title-main">TALISMAN</h1>
+    <div id="title-rule"></div>
+    <div id="title-sub">ASHES OF JOSEON</div>
+    <button id="btn-play">PLAY</button>
+    <div id="title-keys">WASD move &middot; MOUSE aim &middot; LMB 3-hit combo &middot; Q / RMB Talisman Seal &middot; E / SPACE Spirit Draw &middot; SHIFT dash &middot; M mute</div>
+  </div>
+</div>
+
+<div id="cards" class="overlay hidden">
+  <div id="cards-title">CHOOSE A VERDICT</div>
+  <div id="cards-sub">A talisman that will bind your blade for the rest of the night</div>
+  <div id="cards-row"></div>
+</div>
+
+<div id="dead" class="overlay hidden">
+  <div class="ov-inner">
+    <div class="ov-kicker">THE NIGHT TAKES YOU</div>
+    <div class="ov-main">YOU HAVE FALLEN</div>
+    <div class="ov-sub" id="dead-sub">The yard still hungers.</div>
+    <button id="btn-retry">TRY AGAIN</button>
+  </div>
+</div>
+
+<div id="victory" class="overlay hidden">
+  <div class="ov-inner">
+    <div class="ov-kicker">DAWN BREAKS OVER THE SHRINE</div>
+    <div class="ov-main">THE YARD IS CLEANSED</div>
+    <div id="victory-stats"></div>
+    <button id="btn-again">PLAY AGAIN</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
