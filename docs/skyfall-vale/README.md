@@ -1,17 +1,33 @@
-# Skyfall Vale — 3D 판타지 미니 오픈월드 v2.1 (PC 전용, $0)
+# Skyfall Vale — 3D 판타지 미니 오픈월드 v2.2 (PC 전용, $0)
 
 **폭포 위 절벽에 솟은 하얀 성채 도시 `Skyhold`, 그 아래 초원 농장 마을과 돌다리·풍차, 하늘을 가르는 글라이더, 그리고 꺼진 하늘 등불 세 개.**
-브라우저에서 바로 실행되는 3D 판타지 오픈월드 RPG 프로토타입입니다. v2는 **Poly Haven의 CC0 PBR 텍스처 14세트 + CC0 포토스캔 모델 3종**을 로컬 번들(`vendor/assets/`, 7.4 MB)로 넣고, 지형·성채·폭포·식생·야간 조명을 전면 리메이크했습니다. 선지출 $0 · 런타임 외부 요청 0.
+브라우저에서 바로 실행되는 3D 판타지 오픈월드 RPG 프로토타입입니다. v2는 **Poly Haven의 CC0 PBR 텍스처 14세트 + CC0 포토스캔 모델 3종**을 로컬 번들(`vendor/assets/`, 7.4 MB)로 넣고, 지형·성채·폭포·식생·야간 조명을 전면 리메이크했습니다. v2.1~2.2에서 주인공·보스·센티널이 모두 **Quaternius CC0 65본 스키닝 리그 + Universal Animation Library 클립**으로 교체됐습니다. 선지출 $0 · 런타임 외부 요청 0.
 
 - 라이브: <https://gigaminkyu.github.io/portfolio/skyfall-vale/>
 - 원본: `work/skyfall-vale/` · 배포: `.work/portfolio/docs/skyfall-vale/`
-- 스택: 순수 HTML5 + ES Modules + Three.js r160(`vendor/three.module.min.js`, MIT) + `EffectComposer`·`UnrealBloomPass`·`ShaderPass`·`OutputPass`·`GLTFLoader`·`BufferGeometryUtils`(MIT, `vendor/three/addons/`)
+- 스택: 순수 HTML5 + ES Modules + Three.js r160(`vendor/three.module.min.js`, MIT) + `EffectComposer`·`UnrealBloomPass`·`ShaderPass`·`OutputPass`·`GLTFLoader`·`BufferGeometryUtils`·`SkeletonUtils`(MIT, `vendor/three/addons/`)
 - 런타임 외부 요청 0 — 모든 텍스처·모델·사운드는 리포지토리 안(또는 코드 생성)
 - PC 전용(1280×720+ 풀스크린) · 키보드/마우스 · 영어 UI 100% · 모바일 버튼/카드 없음
 
+## v2.2 — 보스·센티널 풀 리깅·스켈레탈 애니메이션 (정적 메시 휘청임 제거)
+
+v2.1의 마지막 큰 한계 — **보스 `Ancient Warden`과 센티널 4기가 정적 메시라 전신을 기울이고 휘청임으로만 움직이던 것** — 을 완전히 걷어내고, 주인공과 같은 **65본 스키닝 리그 + 진짜 `AnimationMixer` 클립**으로 전면 교체했습니다. (`r12-boss-idle.png`, `r12-boss-windup.png`, `r12-boss-strike.png`, `r12-boss-death.png`, `r12-sentinel-attack.png`, `r12-04-combat.png`)
+
+1. **적 GLB 2종을 리깅 파이프라인으로 재제작 — `tools/prep_armored.py`**
+   - `boss_warden.glb` / `sentinel_knight.glb` (각 2.41 MB): Quaternius *Universal Base Characters*의 65관절 스켈레톤(역바인드 행렬) + *Modular Character Outfits – Fantasy* `Male_Ranger`의 9개 스킨 메시(26,082 tris) + *Universal Animation Library* 클립을 본 이름으로 리타게팅. 알베도는 회색 판금 톤으로 탈색해 JS에서 적마다 틴트(보스=흑철, 센티널=청동)하고, 1024px JPEG 3장(알베도·노멀·ORM) 임베드. 리그가 5기(센티널 4 + 보스 1)라 `SkeletonUtils.clone`으로 각자 스켈레톤을 복제합니다.
+   - **잘라낸 공격 클립 3개**: `Sword_Attack`(1.53 s, 30 fps)을 `Attack_Windup` 0.00–0.40 s(대검을 머리 위로 뒤로 젖히기) / `Attack_Strike` 0.40–0.82 s(내려찍기, 검끝이 바닥에 닿는 접촉 프레임은 시작 0.085 s) / `Attack_Recover` 0.82–1.53 s(`clampWhenFinished`로 마지막 포즈를 유지해 예비동작 홀드가 가능)로 분절. 그 외 `Idle_Loop`, `Sword_Idle`, `Walk_Loop`, `Jog_Fwd_Loop`, `Hit_Chest`, `Hit_Head`, `Death01`, `Interact`.
+   - **보스 무장 — 절차 생성 판금(코드 지오메트리, $0)을 본에 리지드 바인딩**: `Head`에 뿔 달린 전투 투구(금테·왕관 가시·호박색 안광), `upperarm_l/r`에 첨탑이 달린 판금 견갑, `spine_03`에 흉갑·고겟·발광 코어(호박색)·기울어지는 찢긴 진홍 망토(버텍스 애니메이션), `spine_02`/`pelvis`에 허리 판금·치마 갑·앞판, `thigh_l/r`에 허벅지 갑, `hand_r`에 **호박색 풀러의 대검**(2.6배 스케일에서 약 3.7 m).
+   - **센티널 무장**: `Head`에 청동 대투구(청색 안광·세로 볏), 판금 견갑·흉갑(청색 문장)·치마 갑·천 갑옷, `lowerarm_l`에 **원형 청동 방패**(rim·보스·4개 늑·청색 룬링), `hand_r`에 청색 풀러의 한손검(1.55배에서 약 1.5 m). 보스와 색(흑철+호박 / 청동+청)·실루엣(뿔 투구+대검+망토 / 투구 볏+방패)으로 즉시 구분됩니다.
+2. **`src/enemies.js` — 전신 기울기/휘청임 코드 완전 삭제 → `AnimationMixer` 상태 머신**
+   - `inner.rotation.x/z`·`group.rotation.x` 기울기·들어올림·롤·사망 전복 코드를 전부 제거하고, 상태별 클립을 `fadeIn/fadeOut` 크로스페이드로 전환: `dormant`=`Sword_Idle`(0.3×로 느린 호흡) → `roar`=`Attack_Windup`을 1.05 s에 걸쳐 느리게 올려 대검을 머리 위로 치켜든 포효 → `idle/chase`=`Sword_Idle`/`Walk_Loop`(보스 1.5×, 센티널 1.85×) → `telegraph`=`Attack_Windup`(보스 0.72 s, 센티널 0.60 s에 맞춘 timeScale, 끝 포즈 홀드) → `strike`=`Attack_Strike`(접촉 프레임 `impactAt`≈0.085 s에 피해·이펙트) → `recover`=`Attack_Recover` → `stagger`=`Hit_Chest` → `dead`=`Death01`(1.15×, 뒤로 무너져 눕는 클립, 5.2 s 뒤 제거).
+   - `clampWhenFinished`로 끝난 원샷 클립은 `paused=true`로 무게 1이 유지되며 다음 클립에 섞이기 때문에, `isRunning() || paused`인 이전 액션은 반드시 `fadeOut`하는 크로스페이드 규칙으로 수정(`src/player.js`의 `_play`도 같은 규칙으로 보강).
+3. **타격감 정렬**: `_strike`가 그 프레임의 **대검 끝(`bladeTip`) 월드 위치**를 읽어 바닥 접촉점을 계산 → 광장 바닥 충격파 링(보스 호박색 / 센티널 청색)·먼지·스파크·카메라 셰이크가 정확히 검끝이 닿는 순간에 터지고, 슬램이 플레이어를 맞히면 **짧은 히트스톱**(보스 85 ms / 센티널 50 ms, `onEnemySlamHit`)이 걸립니다. 피격 시 판금·코어 emissive가 번쩍이고, 텔레그래프 동안 가슴 코어·포인트라이트가 타오르며(v2.1의 블룸 억제값 유지) 어둠 속에서도 판금·금장·뿔이 읽힙니다.
+
 ## v2.1 — 캐릭터·보스 교체 + 환경 마감 패스
 
-v2의 네모 막대기 주인공과 돌덩이 골렘을 걷어내고, **실제 CC0 3D 캐릭터·기사 모델(로컬 GLB 번들, 6.6 MB 추가)**과 스켈레탈 애니메이션으로 갈아끼웠습니다. 게임성(이동·활강·3연 콤보·구르기·보스전·퀘스트 3개·시간대 3종·Web Audio)은 그대로입니다.
+> v2.1의 보스·센티널은 **정적 Mint CC0 기사 메시 + 전신 기울기 절차 리그**였고, 이 부분이 v2.2에서 위처럼 스키닝 리그로 교체됐습니다. 아래 v2.1 항목 1~3은 주인공·환경·블룸 수정 등 그대로 유효한 내용입니다.
+
+v2의 네모 막대기 주인공과 돌덩이 골렘을 걷어내고, **실제 CC0 3D 캐릭터·기사 모델(로컬 GLB 번들)**과 스켈레탈 애니메이션으로 갈아끼웠습니다. 게임성(이동·활강·3연 콤보·구르기·보스전·퀘스트 3개·시간대 3종·Web Audio)은 그대로입니다.
 
 1. **주인공 Windrunner — 진짜 스키닝 휴머노이드로 교체** (`r11-hero-closeup.png`, `r11-hero-front.png`, `r11-hero-run.png`, `r11-hero-attack-a.png`)
    - `vendor/assets/models/player_windrunner.glb` (4.22 MB, 30.8k tris, CC0): **Quaternius** *Universal Base Characters*의 얼굴 + *Modular Character Outfits – Fantasy*의 `Male_Ranger` 후드·가죽 갑옷·견갑·브레이서·부츠(다크 팔레트를 냉색 틴트)를 **65본 휴머노이드 스킨** 하나로 합치고, *Universal Animation Library* 클립 12개를 본 이름으로 리타게팅해 `tools/prep_characters.py`로 한 GLB에 병합(1024px JPEG PBR 임베드).
@@ -95,21 +111,22 @@ python3 tools/verify.py            # 로컬 work/skyfall-vale
 python3 tools/verify.py --docs     # portfolio/docs/skyfall-vale
 python3 tools/verify.py --live     # https://gigaminkyu.github.io/portfolio/skyfall-vale/
 python3 tools/v2shots.py vista night glide city village falls   # 반복용 캡처(SHOT_TAG로 파일 접두사)
+python3 tools/v22shots.py boss-idle boss-windup boss-strike boss-death sentinel-atk combat   # v2.2 모션 연속 컷 캡처 → reports/skyfall-vale-v2/r12-*.png
 ```
-- **정적**: 소스 전체 `[가-힣]` 0 · 외부 네트워크 import 0 · 로컬 Three 번들 · `<button>` 2개 · CSS `border-radius` 0 · **CC0 PBR 세트 14종(diff/nor/arm)·glTF 모델 3종·GLTFLoader 애드온·CREDITS.md 번들 확인**.
-- **런타임**(1280×720, headless Chromium + SwiftShader): 콘솔 에러 0 · WebGL 에러/INVALID 0 · **세션 전체 외부 요청 0** · 타이틀→시작 · DOM 한글 0 · HUD 잘림 0 · 이동/질주/점프/구르기 · 실제 키 입력으로 발사대→점프→`G` 활공→착지 · 센티널 처치 · Elder 대화→등불 3개→Warden 각성→타격·히트스톱·처치→바람 고리 3개→클리어→Keep exploring · `T`로 Golden→Sunset→Night · `M` 음소거 · 오디오 피크 0.01 < peak < 0.98(클리핑 0).
-- v2부터 헤드리스 캡처는 **`window.__sky.renderOnce(n)`로 프레임을 필요할 때만 렌더**(메인 루프는 `devLowFx(true)`로 렌더 스킵) — 소프트웨어 GL에서 연속 렌더가 캡처를 굶기는 문제를 없앴습니다.
-- 증거 스크린샷: `reports/evidence-2026-12-29/skyfall-vale-0{1..6}-*.png`, 수정 전/후 대조: `reports/skyfall-vale-v2/` (before `skyfall-vale-0*.png` vs after `r10-*`/`verify1/*`).
+- **정적**: 소스 전체 `[가-힣]` 0 · 외부 네트워크 import 0 · 로컬 Three 번들 · `<button>` 2개 · CSS `border-radius` 0 · **CC0 PBR 세트 14종(diff/nor/arm)·glTF 모델 3종·GLTFLoader·SkeletonUtils 애드온·CREDITS.md 번들 확인** · **v2.2 적 GLB 2종이 65관절 스킨(스킨 메시 9개)+UAL 클립(Attack_Windup/Strike/Recover 포함)을 보유** · `src/enemies.js`에 `AnimationMixer`·`SkeletonUtils`·`fadeIn`·`clampWhenFinished`가 있고 전신 기울기 핵(`inner.rotation`·`group.rotation.x`) 없음.
+- **런타임**(1280×720, headless Chromium + SwiftShader): 콘솔 에러 0 · WebGL 에러/INVALID 0 · **세션 전체 외부 요청 0** · 타이틀→시작 · DOM 한글 0 · HUD 잘림 0 · 이동/질주/점프/구르기 · 실제 키 입력으로 발사대→점프→`G` 활공→착지 · 센티널 처치(스켈레탈 `Death01`로 65본 리그가 바닥에 눕고 머리 높이 <1.1 m, `group.rotation.x` 0) · Elder 대화→등불 3개→Warden 각성→타격·히트스톱·처치→**telegraph에서 `Attack_Windup`이 `hand_r`을 3.86 m로 들어올림**→**`Death01`로 누움(머리 0.45 m, 손 0.14 m)**→바람 고리 3개→클리어→Keep exploring · `T`로 Golden→Sunset→Night · `M` 음소거 · 오디오 피크 0.01 < peak < 0.98(클리핑 0).
+- v2부터 헤드리스 캡처는 **`window.__sky.renderOnce(n)`로 프레임을 필요할 때만 렌더**(메인 루프는 `devLowFx(true)`로 렌더 스킵) — 소프트웨어 GL에서 연속 렌더가 캡처를 굶기는 문제를 없앴습니다. v2.2 캡처(`tools/v22shots.py`)는 **`window.__sky.devPause(true)`로 시뮬레이션을 정지**한 뒤 `renderOnce`→스크린샷→`devPause(false)`해서 예비동작/내려찍기/사망 프레임을 정확히 맞춥니다.
+- 증거 스크린샷: `reports/evidence-2026-12-29/skyfall-vale-0{1..6}-*.png`, v2.2 모션 연속 컷: `reports/skyfall-vale-v2/r12-*.png`, 수정 전/후 대조: `reports/skyfall-vale-v2/` (before `skyfall-vale-0*.png` vs after `r10-*`/`r11-*`/`r12-*`).
 
 ## 정직한 한계
 - **싱글플레이어 미니 오픈월드**다 — MMO·멀티플레이어·세이브 파일·대규모 스트리밍 월드가 아니다. 약 400 m × 360 m 플레이 영역 + 원경 산맥이며 한 번의 플레이로 5~10분 분량(퀘스트 3개)을 제공한다.
-- **v2.1 갱신**: 주인공은 진짜 스키닝 휴머노이드(Quaternius CC0, 65본·UAL 12클립)지만 **얼굴 리깅·립싱크는 없다**(표정 고정). 보스·센티널은 **정적 메시**(스켈레톤 없음)라 전신 법선/기울기 절차 리그로 움직인다 — 팔다리를 개별로 휘두르는 스켈레탈 공격 모션은 아니다. 수목·바위·잔디는 여전히 절차적 지오메트리다. 점프/구르기 클립은 UAL 원본 속도에 맞춰 timeScale을 조절해 게임 판정(0.34~0.46초)에 근사시켰으며, 발이 지면과 미세하게 슬라이드할 수 있다.
+- **v2.2 갱신**: 주인공(`player_windrunner.glb`)과 보스·센티널(`boss_warden.glb`·`sentinel_knight.glb`) 모두 Quaternius CC0 **65본 스키닝 리그 + `AnimationMixer` 클립**이다. 다만 ① 적 리그의 몸통은 주인공과 같은 `Male_Ranger` 아웃핏(알베도 회색 탈색 후 적 틴트)이며 판금·투구·뿔·망토·방패·무기는 `src/armor.js`의 **절차 지오메트리를 본에 리지드하게 붙인** 것이라 피부처럼 휘거나 흔들리지 않는다(망토만 버텍스 변위로 흔들림). ② 얼굴 리깅·립싱크는 없다(투구로 가림). ③ **보스는 UAL `Sword_Attack` 하나를 분절해 예비동작·내려찍기·복귀에 재사용**하고, 별도 "Heavy_Attack" 클립은 없다(센티널도 같은 클립을 축소 사용). ④ 적은 현재 근접 참격 1종 AI이며 발이 지면과 미세하게 미끄러질 수 있다. ⑤ 사망 후 시체는 5.2초 뒤 사라진다.
 - 호수는 유기적 윤곽이지만 수면은 여전히 평면 반사(하늘/태양 색) 셰이더이고, 갈대·바위는 충돌체가 아니다(수면은 수영 불가 — 걸어가면 빠지고 느려짐).
 - 원경 산맥은 저해상도(≈2.2~2.3 m 격자) 높이장 + 쿨톤 셰이더라 근접 시 디테일이 부족하고, 능선 실루엣이 다소 완만하다.
 - 물은 평면 반사가 아닌 하늘·태양 색 반사 + 노이즈 노멀 + 거품 마스크 셰이더다(굴절·그림자·캐릭터 반영 없음). 호수는 원형 디스크 지오메트리다.
 - PBR 텍스처는 512~1024 px JPEG로 재인코딩해 번들 크기에 맞췄고(7.4 MB), 잔디·나무·꽃은 PBR이 아닌 셰이더/버텍스 컬러다.
-- 소프트웨어 WebGL(SwiftShader) 풀 퀄리티 프레임은 44 ms 내외(공유 4코어 부하 상태) — 실제 GPU 브라우저는 60 fps 목표. 검증 중 렌더러 프로세스가 간헐적으로 재시작되는 현상은 시스템 부하(타 작업 동시 실행)에 따른 것으로, 부하가 낮을 때 71/71 통과를 확인했다.
-- 충돌은 높이장 + 원/AABB 충돌체로 단순화(건물 내부 진입 불가), 적 AI는 근접 슬램 1종.
+- 소프트웨어 WebGL(SwiftShader) 풀 퀄리티 프레임은 20~45 ms 내외 — 실제 GPU 브라우저는 60 fps 목표. 검증 중 렌더러 프로세스가 간헐적으로 재시작되는 현상은 시스템 부하(다 작업 동시 실행)에 따른 것으로, 부하가 낮을 때 81/81 통과를 확인했다.
+- 충돌은 높이장 + 원/AABB 충돌체로 단순화(건물 내부 진입 불가), 적 AI는 근접 참격 1종.
 
 ## 파일
 ```
@@ -122,13 +139,14 @@ src/terrain.js   레이아웃 · 높이장(840×860 m, 남쪽 호수, 원경 산
 src/world.js     반목조 마을 · Skyhold(아케이드·코벨·lancet·장미창·조각상·성문)·다리·풍차·절벽 암반 선반·숲(침엽/활엽 인스턴스)
                  · 잔디(바람 셰이더 12,000)·꽃 드리프트·화로 7기·반딧불·가로등·소품·분위기 글라이더
 src/player.js    윈드러너 리그 · 이동/점프/구르기/검/글라이더 물리 · 절차 애니메이션
-src/enemies.js   스톤 센티널 · 고대 파수꾼 골렘 AI (PBR 암석 재질)
+src/enemies.js   스톤 센티널 · 고대 파수꾼 AI — 65본 리그 크로스페이드 상태 머신(예비동작 홀드·접촉 프레임·Death01)
+src/armor.js     적 판금 절차 지오메트리(투구·뿔·견갑·흉갑·치마 갑·망토·대검·방패·한손검)를 본에 바인딩
 src/quests.js    NPC 3명 · 대화 · 하늘 등불 3 · 바람 고리 3 · 퀘스트 상태 머신
 src/effects.js   파티클 풀 2종 · 충격파 링 · 칼 궤적 · 바람 선 · 화면 흔들림
 src/audio.js     Web Audio 절차 합성 (앰비언스 + SFX + 컴프레서 + 피크 미터)
 src/hud.js       DOM HUD
 src/textures.js  절차 Canvas 텍스처(창문·깃발·날개·짚·소프트 디스크·무지개·스파크)
-vendor/three*    Three.js r160 로컬 번들 (MIT) + addons(postprocessing·loaders/GLTFLoader·utils/BufferGeometryUtils)
-vendor/assets/   CC0 자산: tex/ 14세트(diff·nor·arm JPEG) · models/ Poly Haven 3종(gltf+bin+512px PBR) + v2.1 캐릭터 GLB 3종(player_windrunner·boss_warden·sentinel_knight)
-tools/verify.py  Playwright 자동 검증 (74 체크) · tools/v2shots.py · tools/v21shots.py 캡처 · tools/prep_assets.py · tools/prep_characters.py(캐릭터 GLB 병합) · tools/glbinfo.py
+vendor/three*    Three.js r160 로컬 번들 (MIT) + addons(postprocessing·loaders/GLTFLoader·utils/BufferGeometryUtils·utils/SkeletonUtils)
+vendor/assets/   CC0 자산: tex/ 14세트(diff·nor·arm JPEG) · models/ Poly Haven 3종(gltf+bin+512px PBR) + v2.2 캐릭터 GLB 3종(player_windrunner 4.22 MB · boss_warden 2.41 MB · sentinel_knight 2.41 MB)
+tools/verify.py  Playwright 자동 검증 (81 체크) · tools/v2shots.py · tools/v21shots.py · tools/v22shots.py 캡처 · tools/prep_assets.py · tools/prep_characters.py · tools/prep_armored.py(적 리그 GLB) · tools/glbinfo.py
 ```

@@ -119,6 +119,8 @@ const enemies = new Enemies(scene, effects, audio, player, {
       game.toast('Stone Sentinel shattered', 1.8);
     }
   },
+  // the knight's blade actually lands on the player: a brief hit-stop sells the weight of the cleave
+  onEnemySlamHit(warden) { game.hitstop = Math.max(game.hitstop, warden ? 0.085 : 0.05); },
 });
 enemies.init(ASSET.tex['rock_wall_02']);
 game.enemies = enemies;
@@ -296,6 +298,7 @@ window.addEventListener('resize', onResize);
 const clock = new THREE.Clock();
 let ready = false;
 let devSkipRender = false;
+let devPaused = false;
 let fadeAt = -1;
 
 function buildInput() {
@@ -320,7 +323,8 @@ function buildInput() {
 
 function frame() {
   requestAnimationFrame(frame);
-  const rawDt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = devPaused ? 0 : Math.min(clock.getDelta(), 0.05);
+  if (devPaused) clock.getDelta();
   game.time += rawDt;
 
   // hit-stop: briefly slow the simulation while keeping the camera/UI alive
@@ -438,6 +442,8 @@ window.__sky = {
   activeEffects() { return { rings: effects.rings.filter(r => r.active).length, trail: effects.trailPts.length, shake: +effects.shakeAmp.toFixed(3) }; },
   // verification helper: skip rendering so logic tests run fast under software WebGL (screenshots re-enable it)
   devLowFx(on) { devSkipRender = !!on; return devSkipRender; },
+  // freeze the simulation (but not renderOnce screenshots) so evidence captures land on an exact animation frame
+  devPause(on) { devPaused = !!on; return devPaused; },
   // render N frames synchronously on demand (keeps the main thread idle between frames so headless captures never starve)
   renderOnce(n = 1) { for (let i = 0; i < n; i++) composer.render(); return true; },
 };

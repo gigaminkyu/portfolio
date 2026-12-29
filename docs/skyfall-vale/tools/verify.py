@@ -31,7 +31,7 @@ if os.path.isdir('/workspace/.pklibs/usr/lib/x86_64-linux-gnu'):
 
 HANGUL = re.compile(r'[\uac00-\ud7a3\u3131-\u318e]')
 SRC_FILES = ['index.html', 'style.css', 'favicon.svg', 'src/main.js', 'src/world.js', 'src/terrain.js', 'src/player.js',
-             'src/enemies.js', 'src/quests.js', 'src/sky.js', 'src/effects.js', 'src/audio.js', 'src/hud.js',
+             'src/enemies.js', 'src/armor.js', 'src/quests.js', 'src/sky.js', 'src/effects.js', 'src/audio.js', 'src/hud.js',
              'src/textures.js', 'src/util.js', 'src/assets.js']
 
 results = []
@@ -73,7 +73,7 @@ if MODE != 'live':
     check('static: no rounded pill cards in CSS (border-radius absent)', 'border-radius' not in css)
     check('static: vendor three.module.min.js bundled locally', (ROOT / 'vendor/three.module.min.js').exists() and (ROOT / 'vendor/three.module.min.js').stat().st_size > 500000)
     check('static: bloom/effect addons bundled locally', all((ROOT / 'vendor/three/addons/postprocessing' / n).exists() for n in ['EffectComposer.js', 'RenderPass.js', 'UnrealBloomPass.js', 'OutputPass.js']))
-    check('static: GLTFLoader + BufferGeometryUtils addons bundled locally', all((ROOT / p).exists() for p in ['vendor/three/addons/loaders/GLTFLoader.js', 'vendor/three/addons/utils/BufferGeometryUtils.js']))
+    check('static: GLTFLoader + BufferGeometryUtils + SkeletonUtils addons bundled locally', all((ROOT / p).exists() for p in ['vendor/three/addons/loaders/GLTFLoader.js', 'vendor/three/addons/utils/BufferGeometryUtils.js', 'vendor/three/addons/utils/SkeletonUtils.js']))
     tex_n = len(list((ROOT / 'vendor/assets/tex').glob('*_diff.jpg')))
     txt_ok = all((ROOT / 'vendor/assets/tex' / f'{t}_{k}.jpg').exists() for t in ['white_sandstone_bricks', 'leafy_grass', 'marble_cliff_01'] for k in ['diff', 'nor', 'arm'])
     check('static: v2 CC0 PBR texture sets bundled (diff/nor/arm, >=14 sets)', tex_n >= 14 and txt_ok, f'{tex_n} sets')
@@ -84,7 +84,7 @@ if MODE != 'live':
              if (ROOT / f'vendor/assets/models/{f}').exists() and (ROOT / f'vendor/assets/models/{f}').stat().st_size > 800_000]
     check('static: v2.1 CC0 character GLBs bundled locally (animated Windrunner + boss + sentinel)', len(chars) == 3, chars)
     cred = (ROOT / 'CREDITS.md').read_text(encoding='utf-8')
-    check('static: CREDITS.md lists the v2.1 character sources (Quaternius + Mint CC0)', all(k in cred for k in ('quaternius', 'mint.gg', 'Universal Animation Library')), '')
+    check('static: CREDITS.md lists the character sources (Quaternius CC0, Universal Animation Library, prep_armored)', all(k in cred for k in ('quaternius', 'Universal Animation Library', 'CC0 1.0', 'prep_armored')), '')
     rig_ok = False
     try:
         import struct as _st
@@ -95,6 +95,25 @@ if MODE != 'live':
     except Exception as e:
         rig_ok = str(e)
     check('static: player_windrunner.glb carries the 65-bone skin + UAL clips (Idle/Jog/Sprint/Sword_Attack/Roll/Jump/Death)', rig_ok is True, rig_ok)
+    # v2.2 — the boss and both sentinel rigs are 65-bone skinned GLBs with real clips + sliced Sword_Attack timing
+    enemy_rig = {}
+    try:
+        import struct as _st
+        need = {'Idle_Loop', 'Sword_Idle', 'Walk_Loop', 'Attack_Windup', 'Attack_Strike', 'Attack_Recover', 'Hit_Chest', 'Death01'}
+        for fn in ('boss_warden.glb', 'sentinel_knight.glb'):
+            _d = (ROOT / 'vendor/assets/models' / fn).read_bytes()
+            _cl, _ = _st.unpack_from('<II', _d, 12); _j = json.loads(_d[20:20 + _cl])
+            _names = {a.get('name') for a in _j.get('animations', [])}
+            skins = _j.get('skins', [])
+            enemy_rig[fn] = {'joints': len(skins[0]['joints']) if skins else 0, 'skinned_meshes': sum(1 for m in _j.get('nodes', []) if 'skin' in m),
+                             'clips': len(_names), 'missing': sorted(need - _names)}
+        rig2_ok = all(v['joints'] == 65 and v['skinned_meshes'] >= 9 and not v['missing'] for v in enemy_rig.values())
+    except Exception as e:
+        rig2_ok = str(e)
+    check('static: v2.2 enemy GLBs carry the 65-bone skin (9 skinned outfit pieces) + UAL clips incl. sliced Attack_Windup/Strike/Recover', rig2_ok is True, enemy_rig)
+    _ejs = (ROOT / 'src/enemies.js').read_text(encoding='utf-8')
+    check('static: v2.2 enemies.js drives AnimationMixer + SkeletonUtils clones and has no whole-body tilt hack',
+          all(k in _ejs for k in ('AnimationMixer', 'cloneSkeletal', 'fadeIn', 'clampWhenFinished')) and 'inner.rotation' not in _ejs and 'group.rotation.x' not in _ejs and 'group.rotation.z' not in _ejs, '')
 
 # ══════════════ runtime checks ══════════════
 logs, errors, webgl_err = [], [], []
@@ -255,6 +274,15 @@ with sync_playwright() as p:
         page.mouse.down(); page.mouse.up(); sleep(0.55)
     sk = st()
     check('combat: Sentinel is defeated after a short exchange', sk['stats']['kills'] >= 1, f"kills={sk['stats']['kills']} hits={sk['stats']['hits']}")
+    # v2.2 — the sentinel is a 65-bone rig whose death is the skeletal Death01 clip (not a whole-body tip)
+    sd0 = ev("""(() => { const e = window.__sky.enemies.list[0]; const b = e.built; const rig = b.rig; const v = b.group.position.clone();
+        const wp = (n) => { const o = rig.getObjectByName(n); o.getWorldPosition(v); return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; };
+        return { alive: e.alive, clip: b._clip, mixer: !!b.mixer, actions: Object.keys(b.actions).length, head: wp('Head'), rotX: b.group.rotation.x, holderX: b.holder.rotation.x, groundY: +e.y.toFixed(2), joints: rig.getObjectByName('hand_r') ? 65 : 0 }; })()""")
+    check('v2.2: Sentinel falls via the skeletal Death01 clip on its 65-bone rig (no whole-body tilt)',
+          (not sd0['alive']) and sd0['clip'] == 'Death01' and sd0['mixer'] and sd0['actions'] >= 8 and sd0['joints'] == 65 and abs(sd0['rotX']) < 1e-6 and abs(sd0['holderX']) < 1e-6, sd0)
+    sleep(2.0)
+    sd1 = ev("""(() => { const e = window.__sky.enemies.list[0]; const b = e.built; const v = b.group.position.clone(); b.rig.getObjectByName('Head').getWorldPosition(v); return { headH: +(v.y - e.y).toFixed(2), clip: b._clip, deadT: +e.deadT.toFixed(2) }; })()""")
+    check('v2.2: Sentinel corpse has collapsed to the ground (head < 1.1 m above its feet, from 2.8 m tall)', sd1['headH'] < 1.1, sd1)
     # roll again mid-fight? already tested. audio checks so far:
     sa_audio = st()['audio']
     check('audio: procedural sounds played and peak stays below clipping (< 0.98)', sa_audio['played'] > 10 and 0.01 < sa_audio['peakEver'] < 0.98, sa_audio)
@@ -298,6 +326,12 @@ with sync_playwright() as p:
     shot('skyfall-vale-04-combat.png', settle=0)
     sleep(0.4)
     if ev('window.__sky.player.dead'): sleep(2.6)   # if the Warden felled us during the capture, wait for the respawn
+    # v2.2 — deterministic telegraph sample: stand in range (invulnerable), let the Warden wind up, measure the raised blade arm
+    ev(f"window.__sky.player.invuln = 30; window.__sky.teleport({wx}, {wz + 3.4}, 0); window.__sky.face({wx}, {wz}); window.__sky.enemies.warden.attackCd = 0; window.__sky.enemies.warden.state = 'chase'; window.__sky.enemies.warden._trig = true; window.__sky.enemies.warden.t = 0")
+    held = wait("window.__sky.enemies.warden.state === 'telegraph' && window.__sky.enemies.warden.t >= 0.5", 4000, poll=15)
+    tinfo = ev("""(() => { const w = window.__sky.enemies.warden; const b = w.built; const v = b.group.position.clone(); b.rig.getObjectByName('hand_r').getWorldPosition(v); return { s: w.state, t: +w.t.toFixed(2), hy: +(v.y - w.y).toFixed(2), clip: b._clip, rotX: b.group.rotation.x }; })()""")
+    check('v2.2: telegraph plays Attack_Windup — hand_r raises the greatsword overhead (> 3.5 m above its feet)', held and tinfo['clip'] == 'Attack_Windup' and tinfo['hy'] > 3.5 and abs(tinfo['rotX']) < 1e-6, tinfo)
+    ev("window.__sky.enemies.warden.attackCd = 9")   # hold off the next slam while the duel loop finishes the fight
     # now finish the duel
     prev_hits = st()['stats']['hits']
     telescoped = False
@@ -318,6 +352,14 @@ with sync_playwright() as p:
     sw2 = st()
     check('quest 2: the Ancient Warden is struck down (stage=rings)', sw2['stage'] == 'rings', f"stage={sw2['stage']} wardenHp={sw2['wardenHp']} warden={sw2['wardenState']}")
     check('combat: warden telegraph/strike was active during the duel', telescoped or sw2['wardenState'] == 'dead', f"telegraph seen={telescoped}")
+    wd0 = ev("""(() => { const w = window.__sky.enemies.warden; const b = w.built; const rig = b.rig; const v = b.group.position.clone();
+        const wp = (n) => { const o = rig.getObjectByName(n); o.getWorldPosition(v); return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; };
+        return { alive: w.alive, clip: b._clip, head: wp('Head'), hand: wp('hand_r'), groundY: +w.y.toFixed(2), rotX: b.group.rotation.x, holderX: b.holder.rotation.x, scale: b.holder.scale.x, actions: Object.keys(b.actions).length, deadT: +w.deadT.toFixed(2) }; })()""")
+    check('v2.2: Warden death plays the skeletal Death01 clip on the 2.6x rig (no whole-body tilt)',
+          (not wd0['alive']) and wd0['clip'] == 'Death01' and wd0['scale'] == 2.6 and wd0['actions'] >= 8 and abs(wd0['rotX']) < 1e-6 and abs(wd0['holderX']) < 1e-6, wd0)
+    sleep(1.7)
+    wd1 = ev("""(() => { const w = window.__sky.enemies.warden; const b = w.built; const v = b.group.position.clone(); b.rig.getObjectByName('Head').getWorldPosition(v); return { headH: +(v.y - w.y).toFixed(2), handH: +(b.rig.getObjectByName('hand_r').getWorldPosition(new (v.constructor)()).y - w.y).toFixed(2), clip: b._clip, deadT: +w.deadT.toFixed(2) }; })()""")
+    check('v2.2: fallen Warden lies on the flagstones (head within 1.6 m of the ground, hand within 1.2 m)', wd1['headH'] < 1.6 and wd1['handH'] < 1.2, wd1)
     check('combat: multiple strikes landed with hit feedback', sw2['stats']['hits'] >= 5, f"hits={sw2['stats']['hits']}")
     sleep(0.8)
     rings_vis = ev("window.__sky.quests.rings.filter(r => r.group.visible).length")

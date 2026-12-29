@@ -379,8 +379,9 @@ export class Player {
     next.enabled = true;
     next.setEffectiveWeight(1);
     next.play();
-    // crossfade only schedules the weight interpolant (weight itself stays 1); never zero setEffectiveWeight
-    if (prev && prev !== next && prev.isRunning()) { next.fadeIn(fade); prev.fadeOut(fade); }
+    // crossfade only schedules the weight interpolant (weight itself stays 1); never zero setEffectiveWeight.
+    // a one-shot that ended with clampWhenFinished is paused at weight 1, so fade it out too (isRunning() is false then)
+    if (prev && prev !== next && (prev.isRunning() || prev.paused)) { next.fadeIn(fade); prev.fadeOut(fade); }
     this._state = name;
     return next;
   }

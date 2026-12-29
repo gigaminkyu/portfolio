@@ -1,9 +1,10 @@
-# Skyfall Vale v2 / v2.1 — asset credits (CC0 only)
+# Skyfall Vale v2 / v2.2 — asset credits (CC0 only)
 
 v2 upgrades the procedural world with real, **CC0 1.0 (public domain)** PBR texture sets and three
 photoscanned CC0 models from **Poly Haven** (<https://polyhaven.com/license>). Everything was downloaded
 directly from the Poly Haven API on 2026-12-29 and re-encoded locally with `tools/prep_assets.py`
-(JPEG, capped resolution) so the whole bundle stays small (**7.4 MB** for v2 assets; v2.1 adds 6.6 MB of character GLBs) and the game makes **zero external
+(JPEG, capped resolution) so the whole bundle stays small (**7.4 MB** for v2 assets; v2.2 character GLBs: 4.22 MB Windrunner +
+2 × 2.41 MB enemy rigs = **9.04 MB**) and the game makes **zero external
 requests at runtime** — every file lives under `vendor/assets/`.
 
 License: **CC0 1.0 Universal** — <https://creativecommons.org/publicdomain/zero/1.0/> (free for any use, no
@@ -42,21 +43,44 @@ glTF 2.0 (`.gltf` + `.bin` + 512 px JPEG PBR maps), loaded with the bundled Thre
 | `large_castle_door` | Oak double door fitted into the keep portal | <https://polyhaven.com/a/large_castle_door> | Tina | 0.6 MB |
 
 
-## v2.1 — character rigs & knight models (`vendor/assets/models/*.glb`)
+## v2.2 — skeletal Warden & Sentinels (`vendor/assets/models/boss_warden.glb`, `sentinel_knight.glb`)
 
-v2.1 replaces the blocky procedural Windrunner and stone golems with real CC0 3D characters. All downloaded from the
-publishers on 2026-12-29 and merged/re-encoded locally with `tools/prep_characters.py` (JPEG textures ≤1024 px,
-12 animation clips pruned to the bones the rig animates). License: **CC0 1.0 Universal** — <https://creativecommons.org/publicdomain/zero/1.0/>.
+v2.2 throws out the two static Mint knight meshes and their whole-body lean/reel "rig": the **Ancient Warden** and the
+**four Stone Sentinels** are now the same kind of **65-bone skinned Quaternius rig** as the player, driven by real
+`AnimationMixer` clips (idle guard stance, walk, raised-sword wind-up, cleave, chest recoil, backward collapse on death).
+Both GLBs are rebuilt by **`tools/prep_armored.py`** from the same CC0 1.0 downloads (2026-12-29):
+
+- **Quaternius — Universal Base Characters** (65-joint skeleton + inverse bind matrices): <https://quaternius.itch.io/universal-base-characters>
+- **Quaternius — Modular Character Outfits – Fantasy** (`Male_Ranger` 9 skinned outfit pieces): <https://quaternius.itch.io/modular-character-outfits-fantasy>
+- **Quaternius — Universal Animation Library** (clip source): <https://quaternius.itch.io/universal-animation-library>
+
+Author / publisher: **Quaternius** (<https://quaternius.com>) — **CC0 1.0 Universal**.
+
+| File | Role in Skyfall Vale | Rig | Clips | Size |
+|---|---|---|---|---|
+| `boss_warden.glb` | the **Ancient Warden** boss (scaled 2.6×, ~4.9 m, horns to ~5.5 m). `src/armor.js` adds the gold-trimmed horned war helm, spiked steel pauldrons, cuirass with glowing ember core, faulds + thigh plates, tattered crimson cape (vertex-animated cloth) and the ember-fuller greatsword bound to `hand_r` — all rigidly attached to the bones | 65-joint skin · 9 skinned outfit meshes (26,082 tris) · 3 embedded 1024 px JPEG maps (albedo desaturated to a neutral plate, tinted blackened iron in JS) | 11: `Idle_Loop`, `Sword_Idle`, `Walk_Loop`, `Jog_Fwd_Loop`, `Hit_Chest`, `Hit_Head`, `Death01`, `Interact`, `Attack_Windup`, `Attack_Strike`, `Attack_Recover` (the last three are `Sword_Attack` sliced at 0–0.40 s / 0.40–0.82 s / 0.82–1.53 s) | 2.41 MB |
+| `sentinel_knight.glb` | the four **Stone Sentinels** (scaled 1.55×, ~2.8 m). `src/armor.js` adds the bronze great helm with cyan visor, bronze pauldrons, cuirass with cyan sigil, fauld skirt + tabard, round bronze shield bound to `lowerarm_l` and the cyan-fuller arming sword bound to `hand_r` (tinted weathered bronze in JS) | same 65-joint rig + 9 skinned meshes | same 11 clips | 2.41 MB |
+
+Notes:
+- The v2.1 Mint (`mint.gg`) knight scans (`boss_warden.glb`, `sentinel_knight.glb` as static meshes) were **replaced and are no
+  longer bundled**. Mint is not used anywhere in v2.2.
+- The armour geometry, cape, greatsword and shield in `src/armor.js` are original procedural meshes generated in code
+  (no external assets); the same module colours the Ranger-underplate albedo per enemy in JS.
+- `SkeletonUtils.js` (Three.js r160 examples, MIT) is now bundled under `vendor/three/addons/utils/` to clone the skinned rigs.
+
+## v2.1 — character rigs (`vendor/assets/models/player_windrunner.glb`)
+
+v2.1 replaces the blocky procedural Windrunner with a real CC0 3D character. Downloaded from the publishers on 2026-12-29 and
+merged/re-encoded locally with `tools/prep_characters.py` (JPEG textures ≤1024 px, 12 animation clips pruned to the bones the rig animates). License: **CC0 1.0 Universal** — <https://creativecommons.org/publicdomain/zero/1.0/>.
 
 | File | Role in Skyfall Vale | Source | Author / publisher | License | Size | Rig / animation |
 |---|---|---|---|---|---|---|
 | `player_windrunner.glb` | the Windrunner (player) — hooded ranger in dark leather, pauldron, bracers, boots; the forged sword is a procedural mesh bound to the `hand_r` bone | <https://quaternius.itch.io/universal-base-characters> · <https://quaternius.itch.io/modular-character-outfits-fantasy> · <https://quaternius.itch.io/universal-animation-library> | Quaternius (quaternius.com) | CC0 1.0 | 4.22 MB | 65-bone humanoid skin (Universal Base Characters *Superhero_Male* head + *Male_Ranger* outfit + *Universal Animation Library* clips) · 30.8k tris · 4 materials · 10 embedded JPEG maps · **12 clips**: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`, `Roll`, `Sword_Attack`, `Hit_Chest`, `Death01`, `Interact` |
-| `boss_warden.glb` | the **Ancient Warden** boss — horned black plate, gold trim, tattered cape, greatsword planted before Skyhold's gate (scaled 2.6×, ~4.9 m tall) | <https://mint.gg/free-3d-models/black-armored-knight> | Mint (mint.gg) | CC0 1.0 | 1.24 MB | static single mesh, 15,585 tris, 1K diffuse + ORM + normal (JPEG); driven by a procedural whole-body rig (lean / rise / lunge / reel) + ember chest glow + amber point light, all kept below the bloom threshold |
-| `sentinel_knight.glb` | the four **Stone Sentinels** — armoured knight in dark plate with sword + round shield (scaled 1.55×, ~2.9 m tall) | <https://mint.gg/free-3d-models/armored-skeleton-knight> | Mint (mint.gg) | CC0 1.0 | 1.14 MB | static single mesh, 18,594 tris, 1K diffuse + ORM + normal (JPEG); same procedural whole-body rig, cool-blue aura |
 
 `tools/prep_characters.py` documents how `player_windrunner.glb` was assembled: the base body is trimmed to the face
 (the outfit covers the rest), the outfit's 9 skinned meshes are rebound to the base character's 65-joint skin, and the
-UAL clips are retargeted bone-name → node and stripped of constant translation/scale channels.
+UAL clips are retargeted bone-name → node and stripped of constant translation/scale channels. `tools/prep_armored.py`
+builds the two enemy rigs the same way (UBC skeleton + inverse bind matrices + Male_Ranger outfit + UAL clips + slices).
 
 ### Rejected for v2.1 (and why)
 
@@ -70,7 +94,7 @@ UAL clips are retargeted bone-name → node and stripped of constant translation
 
 - Three.js r160 — MIT (`vendor/three.module.min.js`, `vendor/THREE-LICENSE.txt`).
 - `EffectComposer` · `UnrealBloomPass` · `ShaderPass` · `OutputPass` · `RenderPass` · `MaskPass` · `Pass` and the shader chunks — Three.js r160 examples (MIT), `vendor/three/addons/`.
-- `GLTFLoader.js` + `BufferGeometryUtils.js` — Three.js r160 examples (MIT), `vendor/three/addons/loaders/`, `vendor/three/addons/utils/`.
+- `GLTFLoader.js` + `BufferGeometryUtils.js` + `SkeletonUtils.js` — Three.js r160 examples (MIT), `vendor/three/addons/loaders/`, `vendor/three/addons/utils/`.
 - All remaining textures (window glass, flags, glider canvas, straw, soft discs, rainbow, sparks), geometry, animation, audio, VFX and UI are generated procedurally in code (zero external requests at runtime).
 
 ## Rejected candidates (and why)

@@ -1,11 +1,24 @@
-// Skyfall Vale — Stone Sentinels & the Ancient Warden (v2.1: real CC0 armored knight models, procedural whole-body rig)
+// Skyfall Vale — Stone Sentinels & the Ancient Warden (v2.2: 65-bone skeletal rigs + AnimationMixer clips)
+// The two enemy GLBs (boss_warden.glb / sentinel_knight.glb, built by tools/prep_armored.py) carry a 65-joint
+// Quaternius humanoid skin and Universal Animation Library clips; src/armor.js hangs the procedural plate armour,
+// helm, cape, greatsword and shield on the bones. Every motion — walking, raising the blade, the cleave, recoil,
+// collapsing backward on death — is a skeletal clip crossfaded by the state machine below. No whole-body lean.
 import * as THREE from 'three';
-import { clamp, lerp, damp, dampAngle } from './util.js';
-import { terrainHeight, PLATEAU_Y } from './terrain.js';
+import { clone as cloneSkeletal } from 'three/addons/utils/SkeletonUtils.js';
+import { clamp, damp, dampAngle } from './util.js';
+import { terrainHeight } from './terrain.js';
 import { SPOTS } from './world.js';
 import { ASSET } from './assets.js';
+import { buildWardenArmor, buildSentinelArmor } from './armor.js';
 
 const angDiff = (a, b) => { let d = (a - b + Math.PI) % (Math.PI * 2); if (d < 0) d += Math.PI * 2; return d - Math.PI; };
+
+// Clip timing (seconds) — matches the slices baked by tools/prep_armored.py from Sword_Attack (1.53 s @ 30 fps):
+//   Attack_Windup 0.00-0.40  raise the greatsword overhead / behind
+//   Attack_Strike 0.40-0.82  the cleave; the blade meets the ground ~0.085 s into this clip
+//   Attack_Recover 0.82-1.53 follow-through back to the guard stance
+const WINDUP_LEN = 0.40, STRIKE_LEN = 0.42, RECOVER_LEN = 0.71;
+const STRIKE_CONTACT = 0.085;
 
 let _glowTex = null;
 function glowTex() {
@@ -19,53 +32,68 @@ function glowTex() {
   return _glowTex;
 }
 
-// CC0 knight models (Mint, mint.gg): boss-warden = horned black plate with greatsword, sentinel = armoured knight with sword + round shield.
-// Both files are 1.9 m tall, centred on the body (feet at y = -0.95), facing +Z.
+// ── enemy rig: Quaternius 65-bone skin + procedural plate armour + AnimationMixer ──
 function buildKnight(opts) {
   const { scale = 1, warden = false } = opts;
   const id = warden ? 'boss_warden' : 'sentinel_knight';
   const src = ASSET.models[id];
   const g = new THREE.Group();
-  const inner = new THREE.Group(); g.add(inner);
-  const holder = new THREE.Group(); holder.scale.setScalar(scale); inner.add(holder);
-  const mats = [];
-  if (src) {
-    const model = src.clone(true);
-    const box = new THREE.Box3().setFromObject(model);
-    model.position.y = -box.min.y;                     // feet on y = 0
-    model.traverse((o) => {
-      if (!o.isMesh) return;
-      o.castShadow = true; o.receiveShadow = true;
-      o.material = o.material.clone();
-      o.material.emissive = o.material.emissive || new THREE.Color();
-      o.material.emissiveIntensity = 1.0;
-      // the Mint scans are authored fully metallic; without an environment map that renders nearly black —
-      // drop the metalness and lift albedo so the plate engraving, gold trim and stone details read in shadow
-      o.material.metalness = warden ? 0.34 : 0.3;
-      o.material.roughness = 1.0;
-      o.material.color.setRGB(warden ? 2.0 : 1.7, warden ? 1.94 : 1.66, warden ? 1.84 : 1.58);
-      mats.push(o.material);
-    });
-    const face = new THREE.Group(); face.rotation.y = Math.PI; face.add(model); holder.add(face);   // face -Z (game forward)
+  const holder = new THREE.Group(); holder.scale.setScalar(scale); g.add(holder);
+  const model = new THREE.Group(); model.rotation.y = Math.PI; holder.add(model);   // the GLB faces +Z; the game's forward is -Z
+  const out = {
+    group: g, holder, model, rig: null, mixer: null, actions: {}, clipDur: {}, mats: [], glowMats: [],
+    aura: null, light: null, chest: null, bladeTip: null, bladeBase: null, cape: null, dmgFlash: 0, _clip: '',
+    glowColor: warden ? [1.0, 0.56, 0.22] : [0.5, 0.8, 1.0],
+  };
+  if (!src) return out;
+
+  const rig = cloneSkeletal(src);
+  const bodyMats = [];
+  rig.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false;
+    o.material = o.material.clone();
+    const m = o.material;
+    if (warden) { m.color.setRGB(0.48, 0.53, 0.66); m.roughness = 0.56; m.metalness = 0.34; }   // blackened iron underplate
+    else { m.color.setRGB(1.00, 0.84, 0.58); m.roughness = 0.56; m.metalness = 0.34; }            // sun-bleached bronze
+    m.emissive = m.emissive || new THREE.Color(0, 0, 0);
+    m.emissiveIntensity = 1;
+    bodyMats.push(m);
+  });
+  model.add(rig);
+
+  // procedural armour bound to the bones (helm, pauldrons, cuirass, faulds, cape, greatsword / shield, sword)
+  const armor = warden ? buildWardenArmor(rig) : buildSentinelArmor(rig);
+  out.rig = rig;
+  out.mats = [...bodyMats, ...armor.mats];
+  out.glowMats = armor.glowMats;
+  out.bladeTip = armor.bladeTip; out.bladeBase = armor.bladeBase; out.cape = armor.cape; out.chest = armor.chestAnchor;
+
+  // one action per clip; the state machine fades between them
+  out.mixer = new THREE.AnimationMixer(rig);
+  for (const c of (ASSET.anims[id] || [])) {
+    out.actions[c.name] = out.mixer.clipAction(c);
+    out.clipDur[c.name] = c.duration;
   }
-  // glowing aura core at chest height — additive sprite, kept dim so bloom never washes the armour out
+
+  // chest core sprite + (warden) ember point light, both riding the cuirass anchor on spine_03
+  rig.updateMatrixWorld(true);
   const aura = new THREE.Sprite(new THREE.SpriteMaterial({
     map: glowTex(), color: warden ? 0xffa24a : 0x8fd0ff, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false,
   }));
   aura.renderOrder = 20;
-  const chestY = 1.32 * scale;
-  aura.position.set(0, chestY, 0);
-  aura.scale.setScalar((warden ? 0.3 : 0.22) * scale);
-  inner.add(aura);
-  // warden carries an amber glow light for the awakening / slam telegraph
-  let light = null;
+  aura.scale.setScalar(warden ? 0.115 : 0.145);            // rig-local; multiplied by the holder scale (2.6x / 1.55x)
+  aura.position.copy(armor.chestAnchor.worldToLocal(new THREE.Vector3(0, 1.415, 0.21)));
+  armor.chestAnchor.add(aura);
+  out.aura = aura;
   if (warden) {
-    light = new THREE.PointLight(0xffa24a, 0, 10, 1.8);
-    light.position.set(0, chestY + 0.2, -1.05 * scale);   // just in front of the chest, never inside the armour
-    inner.add(light);
+    const light = new THREE.PointLight(0xffa24a, 0, 11, 1.8);
+    light.position.copy(armor.chestAnchor.worldToLocal(new THREE.Vector3(0, 1.55, 0.62)));   // in front of the breastplate
+    armor.chestAnchor.add(light);
+    out.light = light;
   }
-  return { group: g, inner, holder, mats, aura, light, glowColor: warden ? [1.0, 0.56, 0.22] : [0.5, 0.8, 1.0], dmgFlash: 0 };
+  return out;
 }
 
 export class Enemies {
@@ -86,6 +114,7 @@ export class Enemies {
         home: { x: spot.x, z: spot.z }, state: type === 'warden' ? 'dormant' : 'idle',
         t: Math.random() * 3, flash: 0, deadT: 0, kx: 0, kz: 0, spawned: true,
         aggro: false, attackCd: 0, stride: Math.random() * 6, alive: true,
+        _trig: true, clock: Math.random() * 10, strikeDur: 0.42, impactAt: 0.085, hitDone: true,
       };
       built.group.position.set(e.x, e.y, e.z);
       built.group.rotation.y = e.yaw;
@@ -100,10 +129,14 @@ export class Enemies {
     this.warden.yaw = SPOTS.warden.yaw; // faces the gate (south, +Z)
   }
 
+  _enter(e, state) {
+    e.state = state; e.t = 0; e._trig = true;
+  }
+
   awakenWarden() {
     const w = this.warden;
     if (!w || !w.alive || w.state !== 'dormant') return;
-    w.state = 'roar'; w.t = 0; w.aggro = true;
+    this._enter(w, 'roar'); w.aggro = true;
     if (this.audio) this.audio.roar();
     if (this.events.onWardenAwake) this.events.onWardenAwake(w);
   }
@@ -111,9 +144,63 @@ export class Enemies {
   resetAggro() {
     for (const e of this.list) {
       if (!e.alive) continue;
-      if (e.type === 'warden') { if (e.state !== 'dormant' && e.state !== 'roar') e.state = 'idle'; e.aggro = false; }
-      else { e.state = 'idle'; e.aggro = false; }
+      if (e.type === 'warden') { if (e.state !== 'dormant' && e.state !== 'roar') this._enter(e, 'idle'); e.aggro = false; }
+      else this._enter(e, 'idle');
       e.hp = e.maxHp;
+    }
+  }
+
+  // ── animation: crossfade to a clip (weight stays 1; fadeIn/fadeOut only drive the interpolant) ──
+  _play(e, name, opts = {}, force = false) {
+    const b = e.built;
+    const a = b.actions[name];
+    if (!a) return null;
+    const prev = b.actions[b._clip];
+    if (prev === a && !force) {
+      if (opts.timeScale !== undefined) a.timeScale = opts.timeScale;
+      return a;
+    }
+    a.stop(); a.reset();
+    a.setLoop(opts.once ? THREE.LoopOnce : THREE.LoopRepeat, opts.once ? 1 : Infinity);
+    a.clampWhenFinished = !!opts.once;        // once-clips hold their final pose (wind-up hold, corpse)
+    a.timeScale = opts.timeScale !== undefined ? opts.timeScale : 1;
+    a.enabled = true;
+    a.setEffectiveWeight(1);
+    a.play();
+    const fade = opts.fade !== undefined ? opts.fade : 0.18;
+    // a one-shot that ended with clampWhenFinished is paused at weight 1 — it must be faded out as well,
+    // otherwise it keeps blending into the next clip (isRunning() is false once clamped)
+    if (prev && prev !== a && (prev.isRunning() || prev.paused)) { a.fadeIn(fade); prev.fadeOut(fade); }
+    b._clip = name;
+    return a;
+  }
+
+  // pick the clip for the current AI state; called once per frame after the state machine
+  _animate(e, moving, isWarden) {
+    const b = e.built, st = e.state;
+    if (!b.actions || !b.actions.Sword_Idle) return;
+    const trig = e._trig; e._trig = false;
+    if (st === 'dormant') {
+      this._play(e, 'Sword_Idle', { timeScale: 0.30, fade: 0.30 }, trig);          // motionless gate sentinel, slow breath
+    } else if (st === 'roar') {
+      // awakening: hoists the greatsword overhead in a slow bellowing challenge, held until the roar ends
+      this._play(e, 'Attack_Windup', { once: true, timeScale: WINDUP_LEN / 1.05, fade: 0.25 }, trig);
+    } else if (st === 'idle') {
+      if (moving) this._play(e, 'Walk_Loop', { timeScale: 1.05, fade: 0.25 }, trig);
+      else this._play(e, 'Sword_Idle', { timeScale: 0.55, fade: 0.25 }, trig);
+    } else if (st === 'chase') {
+      if (moving) this._play(e, 'Walk_Loop', { timeScale: isWarden ? 1.5 : 1.85, fade: 0.20 }, trig);
+      else this._play(e, 'Sword_Idle', { timeScale: 0.95, fade: 0.20 }, trig);
+    } else if (st === 'telegraph') {
+      const tele = isWarden ? 0.72 : 0.60;
+      this._play(e, 'Attack_Windup', { once: true, timeScale: WINDUP_LEN / tele, fade: 0.12 }, trig);
+    } else if (st === 'strike') {
+      this._play(e, 'Attack_Strike', { once: true, timeScale: STRIKE_LEN / e.strikeDur, fade: 0.05 }, trig);
+    } else if (st === 'recover') {
+      const rd = isWarden ? 1.05 : 0.75;
+      this._play(e, 'Attack_Recover', { once: true, timeScale: RECOVER_LEN / rd, fade: 0.12 }, trig);
+    } else if (st === 'stagger') {
+      this._play(e, 'Hit_Chest', { once: true, timeScale: clamp(0.33 / (e.staggerDur || 0.5), 0.7, 2.6), fade: 0.06 }, trig);
     }
   }
 
@@ -142,15 +229,17 @@ export class Enemies {
     e.kx += (dx / l) * kb; e.kz += (dz / l) * kb;
     this.stats.hits++;
     if (e.hp <= 0) { this._kill(e); return { enemy: e, dmg, heavy, killed: true, x: e.x, y: e.y + e.height * 0.6, z: e.z }; }
-    // stagger
+    // stagger: Hit_Chest recoil interrupts whatever the knight was doing
     const maxStagger = e.type === 'warden' ? 0.3 : 0.55;
-    e.state = 'stagger'; e.t = 0; e.staggerDur = heavy ? maxStagger * 1.5 : maxStagger;
+    this._enter(e, 'stagger'); e.staggerDur = heavy ? maxStagger * 1.5 : maxStagger;
     return { enemy: e, dmg, heavy, killed: false, x: e.x, y: e.y + e.height * 0.6, z: e.z };
   }
 
   _kill(e) {
-    e.alive = false; e.state = 'dead'; e.deadT = 0;
+    e.alive = false; e.deadT = 0; e.kx = 0; e.kz = 0; e.state = 'dead';
     this.stats.kills++;
+    // Death01: the skeleton collapses backward onto the flagstones (2.4 s clip, 1.15x speed)
+    this._play(e, 'Death01', { once: true, timeScale: 1.15, fade: 0.08 }, true);
     const ex = this.effects;
     const p = new THREE.Vector3(e.x, e.y + e.height * 0.55, e.z);
     ex.burst(p, { tex: 'spark', count: e.type === 'warden' ? 46 : 26, color: [1.0, 0.72, 0.35], speed: 10, up: 2.5, life: 0.8, s0: 0.42, s1: 0.05, gravity: -14, radius: 0.7 });
@@ -161,22 +250,28 @@ export class Enemies {
     if (this.events.onEnemyKilled) this.events.onEnemyKilled(e);
   }
 
+  _deathFx(e) {
+    const b = e.built, cc = b.glowColor;
+    const fade = clamp(1 - e.deadT / 1.1, 0, 1);
+    for (const m of b.mats) m.emissive.setRGB(cc[0] * 0.03 * fade, cc[1] * 0.03 * fade, cc[2] * 0.03 * fade);
+    for (const g of b.glowMats) g.mat.emissiveIntensity = g.base * (0.05 + 0.95 * fade * fade);
+    if (b.aura) b.aura.material.opacity = 0.35 * fade;
+    if (b.light) b.light.intensity = 0;
+    // the fallen body rests on the flagstones for a few seconds, then fades out of the world
+    if (e.deadT > 5.2 && e.group.parent) e.group.parent.remove(e.group);
+  }
+
   update(dt, player) {
     for (const e of this.list) {
       const b = e.built;
       b.dmgFlash = Math.max(0, b.dmgFlash - dt * 5);
       e.flash = Math.max(0, e.flash - dt);
+      e.clock += dt;
+
       if (!e.alive) {
-        // death crumble: tip forward and sink, emissive and aura fade out, then hide
         e.deadT += dt;
-        const k = clamp(e.deadT / 1.6, 0, 1);
-        b.group.rotation.x = -k * 1.22;
-        b.group.position.y = e.y + Math.sin(k * Math.PI) * 0.22 - k * k * (e.height * 0.52);
-        const fade = clamp(1 - e.deadT / 0.9, 0, 1);
-        for (const m of b.mats) m.emissive.setRGB(b.glowColor[0] * 0.03 * fade, b.glowColor[1] * 0.03 * fade, b.glowColor[2] * 0.03 * fade);
-        b.aura.material.opacity = 0.35 * fade;
-        if (b.light) b.light.intensity = 0;
-        if (e.deadT > 2.4 && e.group.parent) { e.group.parent.remove(e.group); }
+        this._deathFx(e);
+        if (b.mixer) b.mixer.update(dt);
         continue;
       }
 
@@ -201,21 +296,21 @@ export class Enemies {
         case 'dormant': break;
         case 'roar': {
           yawDamp(4);
-          if (e.t > 1.5) { e.state = 'idle'; e.t = 0; }
+          if (e.t > 1.5) this._enter(e, 'idle');
           break;
         }
         case 'idle': {
           if (isWarden) {
-            if (e.aggro && dist < 34) e.state = 'chase';
+            if (e.aggro && dist < 34) this._enter(e, 'chase');
             else if (e.aggro) { /* hold the gate */ }
             else { // guard post: slow turn to face the gate
               e.yaw = dampAngle(e.yaw, Math.PI, 1.5, dt);
             }
           } else {
-            if (dist < wakeR && Math.abs(player.pos.y - e.y) < 8) { e.aggro = true; e.state = 'chase'; if (this.audio) this.audio.golemWake(Math.min(1, 1 - dist / 26)); }
+            if (dist < wakeR && Math.abs(player.pos.y - e.y) < 8) { e.aggro = true; this._enter(e, 'chase'); if (this.audio) this.audio.golemWake(Math.min(1, 1 - dist / 26)); }
             else {
-              // idle sway near home
-              const hx = e.home.x + Math.sin(e.t * 0.4) * 1.6, hz = e.home.z + Math.cos(e.t * 0.33) * 1.6;
+              // idle patrol near home
+              const hx = e.home.x + Math.sin(e.clock * 0.4) * 1.6, hz = e.home.z + Math.cos(e.clock * 0.33) * 1.6;
               const ddx = hx - e.x, ddz = hz - e.z, dl = Math.hypot(ddx, ddz);
               if (dl > 0.15) { e.x += (ddx / dl) * 0.6 * dt; e.z += (ddz / dl) * 0.6 * dt; e.yaw = dampAngle(e.yaw, Math.atan2(-ddx, -ddz), 2, dt); moving = 0.2; }
             }
@@ -223,38 +318,41 @@ export class Enemies {
           break;
         }
         case 'chase': {
-          if (!isWarden && (dist > 34 || Math.abs(player.pos.y - e.y) > 12)) { e.aggro = false; e.state = 'idle'; break; }
-          if (isWarden && (dist > 42)) { e.aggro = false; e.state = 'idle'; break; }
-          if (player.dead) { e.state = 'idle'; e.aggro = isWarden; break; }
+          if (!isWarden && (dist > 34 || Math.abs(player.pos.y - e.y) > 12)) { e.aggro = false; this._enter(e, 'idle'); break; }
+          if (isWarden && (dist > 42)) { e.aggro = false; this._enter(e, 'idle'); break; }
+          if (player.dead) { this._enter(e, 'idle'); e.aggro = isWarden; break; }
           yawDamp(5);
           if (dist > atkRange * 0.92) {
             const nx = e.x + (dx / dist) * speed * dt, nz = e.z + (dz / dist) * speed * dt;
             e.x = nx; e.z = nz; moving = 1;
           } else if (e.attackCd <= 0) {
-            e.state = 'telegraph'; e.t = 0;
+            this._enter(e, 'telegraph');
             if (this.audio) this.audio.golemWindup(isWarden);
           }
           break;
         }
         case 'telegraph': {
           yawDamp(3);
-          const tele = isWarden ? 0.72 : 0.6;
+          const tele = isWarden ? 0.72 : 0.60;
           if (e.t >= tele) {
-            e.state = 'strike'; e.t = 0;
-            this._strike(e, player, isWarden, atkRange);
+            this._enter(e, 'strike');
+            e.hitDone = false;
+            e.strikeDur = isWarden ? 0.42 : 0.34;
+            e.impactAt = STRIKE_CONTACT * (e.strikeDur / STRIKE_LEN);   // blade contact frame, in real seconds
           }
           break;
         }
         case 'strike': {
-          if (e.t >= 0.28) { e.state = 'recover'; e.t = 0; e.attackCd = isWarden ? 0.9 : 0.8; }
+          if (!e.hitDone && e.t >= e.impactAt) { e.hitDone = true; this._strike(e, player, isWarden, atkRange); }
+          if (e.t >= e.strikeDur) { this._enter(e, 'recover'); e.attackCd = isWarden ? 0.9 : 0.8; }
           break;
         }
         case 'recover': {
-          if (e.t >= (isWarden ? 1.05 : 0.75)) { e.state = 'chase'; e.t = 0; }
+          if (e.t >= (isWarden ? 1.05 : 0.75)) this._enter(e, 'chase');
           break;
         }
         case 'stagger': {
-          if (e.t >= (e.staggerDur || 0.5)) { e.state = 'chase'; e.t = 0; }
+          if (e.t >= (e.staggerDur || 0.5)) this._enter(e, 'chase');
           break;
         }
       }
@@ -262,68 +360,57 @@ export class Enemies {
       // terrain clamp & gravity (keep on ground)
       const gy = terrainHeight(e.x, e.z);
       e.y = damp(e.y, gy, 12, dt);
+      b.group.position.set(e.x, e.y, e.z);
+      b.group.rotation.y = e.yaw;
 
-      // ── whole-body posture (CC0 knight meshes have no skeleton): lean, bob, lunge, reel ──
-      const g = b.group;
-      g.position.set(e.x, e.y, e.z);
-      g.rotation.y = e.yaw;
-      let lean = 0, rise = 0, roll = 0;   // lean > 0 tips forward (-Z)
-      if (e.state === 'dormant') { lean = 0.1; }
-      else if (e.state === 'roar') {
-        const k = Math.sin(clamp(e.t / 1.5, 0, 1) * Math.PI);
-        lean = -0.24 * k; rise = 0.26 * k; roll = Math.sin(e.t * 36) * 0.02 * k;
-      } else if (e.state === 'idle') {
-        if (moving) { lean = 0.06; rise = Math.abs(Math.sin(e.t * 3.4 + e.stride)) * 0.03; roll = Math.sin(e.t * 3.4 + e.stride) * 0.03; }
-        else { lean = 0.02 + Math.sin(e.t * 1.3) * 0.012; }
-      } else if (e.state === 'chase') {
-        lean = 0.13 + Math.abs(Math.sin(e.t * 5.2 + e.stride)) * 0.05;
-        rise = Math.abs(Math.sin(e.t * 5.2 + e.stride)) * 0.075;
-        roll = Math.sin(e.t * 5.2 + e.stride) * 0.05;
-      } else if (e.state === 'telegraph') {
-        const k = clamp(e.t / (isWarden ? 0.72 : 0.6), 0, 1);
-        lean = -0.26 * k; rise = 0.17 * k; roll = Math.sin(e.t * 38) * 0.022 * k;
-      } else if (e.state === 'strike') {
-        const k = clamp(e.t / 0.16, 0, 1);
-        lean = lerp(-0.26, 0.46, k); rise = lerp(0.17, -0.13, k);
-      } else if (e.state === 'recover') {
-        const k = clamp(e.t / (isWarden ? 1.0 : 0.7), 0, 1);
-        lean = lerp(0.46, 0.08, k); rise = lerp(-0.13, 0, k);
-      } else if (e.state === 'stagger') {
-        lean = -0.26; roll = Math.sin(e.t * 28) * 0.035;
-      }
-      const kd = Math.max(dt, 0.001);
-      b.inner.rotation.x = damp(b.inner.rotation.x, -lean, 16, kd);
-      b.inner.rotation.z = damp(b.inner.rotation.z, roll, 13, kd);
-      b.inner.position.y = damp(b.inner.position.y, rise, 13, kd);
-
-      // ── restrained emissive + aura (kept well below the bloom threshold: 04-combat stays crisp, no yellow blow-out) ──
-      const flash = clamp(b.dmgFlash + e.flash * 3.0, 0, 1);
-      const teleK = e.state === 'telegraph' ? 1.0 : e.state === 'strike' ? 0.75 : e.state === 'roar' ? 0.6 : 0;
-      // the armour textures are near-black: even 0.1 linear emissive reads as a bright warm cast, so keep it tiny
-      const glow = clamp(teleK * 0.028 + flash * 0.022, 0, 0.055);
-      const cc = b.glowColor;
-      for (const m of b.mats) m.emissive.setRGB(cc[0] * glow, cc[1] * glow, cc[2] * glow);
-      b.aura.material.opacity = clamp((e.state === 'dormant' ? 0.0 : (e.aggro ? 0.07 : 0.02)) + teleK * 0.28 + flash * 0.1, 0, 0.4);
-      if (b.light) b.light.intensity = teleK * 1.8 + flash * 0.35;
+      // skeletal animation + emissive aura (no whole-body tilt: the rig does all the moving)
+      this._animate(e, moving, isWarden);
+      this._glow(e, isWarden);
+      if (b.cape) b.cape.update(e.clock);
+      if (b.mixer) b.mixer.update(dt);
     }
   }
 
+  // restrained emissive + aura (kept well below the bloom threshold: 04-combat stays crisp, no yellow blow-out)
+  _glow(e, isWarden) {
+    const b = e.built;
+    const flash = clamp(b.dmgFlash + e.flash * 3.0, 0, 1);
+    const teleK = e.state === 'telegraph' ? 1.0 : e.state === 'strike' ? 0.85 : e.state === 'recover' ? clamp(1 - e.t / 0.5, 0, 1) * 0.45 : e.state === 'roar' ? 0.7 : 0;
+    const glow = clamp(teleK * 0.030 + flash * 0.024, 0, 0.06);
+    const cc = b.glowColor;
+    for (const m of b.mats) m.emissive.setRGB(cc[0] * glow, cc[1] * glow, cc[2] * glow);
+    for (const g of b.glowMats) g.mat.emissiveIntensity = g.base * (0.55 + teleK * 0.75 + flash * 0.8 + (e.state === 'dormant' ? 0 : 0.12));
+    if (b.aura) b.aura.material.opacity = clamp((e.state === 'dormant' ? 0.0 : (e.aggro ? 0.07 : 0.02)) + teleK * 0.28 + flash * 0.1, 0, 0.4);
+    if (b.light) b.light.intensity = teleK * 1.8 + flash * 0.35;
+  }
+
+  // the cleave lands: shockwave ring, dust, sparks and camera shake at the blade's ground contact point
   _strike(e, player, isWarden, atkRange) {
-    const ex = this.effects;
+    const ex = this.effects, b = e.built;
     const dx = player.pos.x - e.x, dz = player.pos.z - e.z, dist = Math.hypot(dx, dz);
     const yawTo = Math.atan2(-dx, -dz);
     const inArc = Math.abs(angDiff(yawTo, e.yaw)) < 1.1;
-    // slam location slightly in front of the knight
-    const fx = e.x - Math.sin(e.yaw) * (isWarden ? 2.2 : 1.5), fz = e.z - Math.cos(e.yaw) * (isWarden ? 2.2 : 1.5);
+    const enc = isWarden ? 1 : 0;   // enemy radius proxy for the clamp below
+    // impact point: where the greatsword tip meets the ground on the contact frame (clamped in front of the knight)
+    let fx = e.x - Math.sin(e.yaw) * (isWarden ? 2.4 : 1.6), fz = e.z - Math.cos(e.yaw) * (isWarden ? 2.4 : 1.6);
+    if (b.bladeTip) {
+      const tip = b.bladeTip.getWorldPosition(new THREE.Vector3());
+      const ddx = tip.x - e.x, ddz = tip.z - e.z, dd = Math.hypot(ddx, ddz);
+      const maxR = (isWarden ? 3.4 : 2.1) + enc;
+      if (dd > 0.25 && dd < maxR * 1.9) { const s = Math.min(1, maxR / dd); fx = e.x + ddx * s; fz = e.z + ddz * s; }
+    }
     const gy = terrainHeight(fx, fz);
-    ex.ring(new THREE.Vector3(fx, gy + 0.15, fz), { r0: 0.7, r1: isWarden ? 6.5 : 4.2, life: 0.5, color: 0xffab5e });
+    ex.ring(new THREE.Vector3(fx, gy + 0.15, fz), { r0: 0.7, r1: isWarden ? 6.5 : 4.2, life: 0.5, color: isWarden ? 0xffab5e : 0x8fd8ff });
     ex.burst(new THREE.Vector3(fx, gy + 0.2, fz), { tex: 'dust', count: isWarden ? 30 : 16, color: [0.78, 0.72, 0.62], speed: 6.5, up: 1.6, spread: 1.3, life: 0.8, s0: 0.6, s1: 2.4, gravity: -2.5, drag: 1.9, radius: 0.6 });
     ex.burst(new THREE.Vector3(fx, gy + 0.3, fz), { tex: 'spark', count: isWarden ? 14 : 8, color: [1.0, 0.7, 0.3], speed: 6, up: 2.2, life: 0.4, s0: 0.22, s1: 0.02, gravity: -14, radius: 0.4 });
     ex.shake(isWarden ? 0.85 : 0.45);
     if (this.audio) this.audio.slam(isWarden, clamp(1 - dist / 40, 0.15, 1));
     const hitR = isWarden ? 4.6 : 2.9;
     if (dist < hitR && inArc && Math.abs(player.pos.y - e.y) < 3.2) {
-      if (!player.isInvulnerable()) player.hurt(isWarden ? 24 : 13, e.x, e.z);
+      if (!player.isInvulnerable()) {
+        const landed = player.hurt(isWarden ? 24 : 13, e.x, e.z);
+        if (landed && this.events.onEnemySlamHit) this.events.onEnemySlamHit(isWarden);
+      }
     }
   }
 
