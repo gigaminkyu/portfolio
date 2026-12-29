@@ -14,7 +14,7 @@
 v2의 네모 막대기 주인공과 돌덩이 골렘을 걷어내고, **실제 CC0 3D 캐릭터·기사 모델(로컬 GLB 번들, 6.6 MB 추가)**과 스켈레탈 애니메이션으로 갈아끼웠습니다. 게임성(이동·활강·3연 콤보·구르기·보스전·퀘스트 3개·시간대 3종·Web Audio)은 그대로입니다.
 
 1. **주인공 Windrunner — 진짜 스키닝 휴머노이드로 교체** (`r11-hero-closeup.png`, `r11-hero-front.png`, `r11-hero-run.png`, `r11-hero-attack-a.png`)
-   - `vendor/assets/models/player_windrunner.glb` (4.22 MB, 32.4k tris, CC0): **Quaternius** *Universal Base Characters*의 얼굴 + *Modular Character Outfits – Fantasy*의 `Male_Ranger` 후드·가죽 갑옷·견갑·브레이서·부츠(다크 팔레트를 냉색 틴트)를 **65본 휴머노이드 스킨** 하나로 합치고, *Universal Animation Library* 클립 12개를 본 이름으로 리타게팅해 `tools/prep_characters.py`로 한 GLB에 병합(1024px JPEG PBR 임베드).
+   - `vendor/assets/models/player_windrunner.glb` (4.22 MB, 30.8k tris, CC0): **Quaternius** *Universal Base Characters*의 얼굴 + *Modular Character Outfits – Fantasy*의 `Male_Ranger` 후드·가죽 갑옷·견갑·브레이서·부츠(다크 팔레트를 냉색 틴트)를 **65본 휴머노이드 스킨** 하나로 합치고, *Universal Animation Library* 클립 12개를 본 이름으로 리타게팅해 `tools/prep_characters.py`로 한 GLB에 병합(1024px JPEG PBR 임베드).
    - **AnimationMixer 상태 머신**: 대기 `Idle_Loop` → 걷기/달리기 `Jog_Fwd_Loop`(속도 비례 timeScale) → 질주 `Sprint_Loop` → 점프 `Jump_Start`/`Jump_Loop`/`Jump_Land` → 구르기 `Roll`(0.46초에 맞춰 timeScale) → 검 3연 콤보 `Sword_Attack`(공격 시간에 맞춰 4.5×/3.3× 가속, 3타는 더 묵직하게) → 피격 `Hit_Chest` → 사망 `Death01`, 모두 `fadeIn/fadeOut` 크로스페이드.
    - 검은 v1의 절차적 검(강철 검신·금 장식·발광 풀러)을 유지하되 `hand_r` 본에 바인드(바인드 포즈의 손가락 방향으로 그립 축 계산) — 손을 따라 정확히 휘둘러집니다.
    - 활강 자세는 전신을 앞으로 기울여(-1.02 rad) 글라이더 아래에 매달린 슈퍼맨 자세 + `Jump_Loop`으로 팔다리를 살아 있게.
