@@ -9,8 +9,13 @@ const angDiff = (a, b) => { let d = (a - b + Math.PI) % (Math.PI * 2); if (d < 0
 function buildGolem(stoneTex, opts) {
   const { scale = 1, warden = false } = opts;
   const g = new THREE.Group();
-  const rock = new THREE.MeshStandardMaterial({ map: stoneTex, color: warden ? 0x8d8578 : 0x968d7e, roughness: 1, flatShading: true });
-  const rockDark = new THREE.MeshStandardMaterial({ map: stoneTex, color: warden ? 0x6a6257 : 0x746c5f, roughness: 1, flatShading: true });
+  // PBR stone set ({diff, nor, arm}) from the bundled CC0 textures, or a plain texture fallback
+  const pbr = stoneTex && stoneTex.diff;
+  const mkRock = (tint) => pbr
+    ? new THREE.MeshStandardMaterial({ map: stoneTex.diff, normalMap: stoneTex.nor, roughnessMap: stoneTex.arm, color: new THREE.Color().setRGB(tint, tint * 0.96, tint * 0.88), roughness: 1, flatShading: true })
+    : new THREE.MeshStandardMaterial({ map: stoneTex, color: tint > 1.3 ? 0x9a917f : 0x7a7164, roughness: 1, flatShading: true });
+  const rock = mkRock(warden ? 1.55 : 1.72);
+  const rockDark = mkRock(warden ? 1.02 : 1.12);
   const moss = new THREE.MeshStandardMaterial({ color: 0x4b6a2c, roughness: 1, flatShading: true });
   const coreMat = new THREE.MeshStandardMaterial({ color: 0x2a1c10, emissive: 0xff9c42, emissiveIntensity: 0.25, roughness: 0.6 });
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1c120a, emissive: 0xffb055, emissiveIntensity: 0.25, roughness: 0.5 });

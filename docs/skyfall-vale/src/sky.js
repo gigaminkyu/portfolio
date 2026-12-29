@@ -89,27 +89,27 @@ void main() {
 const PRESETS = [
   { // 0 — Golden Hour (the target concept look)
     name: 'Golden Hour',
-    sunDir: [-0.66, 0.30, 0.50], sunColor: '#ffd196', sunIntensity: 2.7, sunK: 1.0,
-    zenith: '#3d6ab8', mid: '#9fc2ee', horizon: '#f8c98c', fog: '#ecc99c', fogDensity: 0.00162,
-    hemiSky: '#a9c6f5', hemiGround: '#7a6240', hemiIntensity: 0.82,
-    exposure: 1.0, bloom: 0.24, window: 0.85, lantern: 0.9, night: 0, cloud: '#fff0da', cloudK: 0.82,
-    waterDeep: '#1c4a55', grade: '#ffefd8',
+    sunDir: [-0.66, 0.30, 0.50], sunColor: '#ffd9a8', sunIntensity: 3.05, sunK: 1.0,
+    zenith: '#3d6ab8', mid: '#9fc2ee', horizon: '#f8c98c', fog: '#ecc99c', fogDensity: 0.00172,
+    hemiSky: '#b3cdf7', hemiGround: '#8a7250', hemiIntensity: 1.05, ambient: 0.22,
+    exposure: 1.16, bloom: 0.24, window: 0.85, lantern: 0.9, night: 0, cloud: '#fff0da', cloudK: 0.82,
+    waterDeep: '#1c4a55', grade: '#fff2e2',
   },
   { // 1 — Sunset
     name: 'Sunset',
-    sunDir: [-0.44, 0.15, 0.66], sunColor: '#ff9a5b', sunIntensity: 2.2, sunK: 1.0,
-    zenith: '#27377a', mid: '#b8768e', horizon: '#ff9455', fog: '#de8e66', fogDensity: 0.0019,
-    hemiSky: '#7f8fc9', hemiGround: '#5a4036', hemiIntensity: 0.62,
-    exposure: 1.0, bloom: 0.34, window: 1.7, lantern: 1.9, night: 0.22, cloud: '#ffc79c', cloudK: 0.86,
+    sunDir: [-0.44, 0.15, 0.66], sunColor: '#ff9a5b', sunIntensity: 2.3, sunK: 1.0,
+    zenith: '#27377a', mid: '#b8768e', horizon: '#ff9455', fog: '#de8e66', fogDensity: 0.00205,
+    hemiSky: '#8b98c9', hemiGround: '#5a4036', hemiIntensity: 0.74, ambient: 0.24,
+    exposure: 1.04, bloom: 0.34, window: 1.9, lantern: 2.1, night: 0.22, cloud: '#ffc79c', cloudK: 0.86,
     waterDeep: '#173345', grade: '#ffe0c4',
   },
-  { // 2 — Night
+  { // 2 — Night: moonlit blue-hour with warm hearth glow (readable ground + silhouettes)
     name: 'Night',
-    sunDir: [0.34, 0.52, 0.32], sunColor: '#9fb9ff', sunIntensity: 0.85, sunK: 0.0,
-    zenith: '#040919', mid: '#0b1736', horizon: '#152547', fog: '#0c1630', fogDensity: 0.00205,
-    hemiSky: '#3b4f80', hemiGround: '#171a24', hemiIntensity: 0.55,
-    exposure: 1.14, bloom: 0.44, window: 2.8, lantern: 3.0, night: 1, cloud: '#33456e', cloudK: 0.5,
-    waterDeep: '#05101d', grade: '#c9dcff',
+    sunDir: [0.34, 0.52, 0.32], sunColor: '#a9c5ff', sunIntensity: 2.05, sunK: 0.0,
+    zenith: '#071129', mid: '#16294f', horizon: '#32497c', fog: '#1c2e58', fogDensity: 0.00185,
+    hemiSky: '#86a2e8', hemiGround: '#2e3552', hemiIntensity: 1.22, ambient: 0.72,
+    exposure: 1.34, bloom: 0.5, window: 3.5, lantern: 3.4, night: 1, cloud: '#4a5f93', cloudK: 0.58,
+    waterDeep: '#0a1c33', grade: '#d9e5ff',
   },
 ];
 
@@ -173,6 +173,8 @@ export class SkySystem {
 
     this.hemi = new THREE.HemisphereLight(0xa9c6f5, 0x6f5a3a, 0.88);
     scene.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0xa9c6f5, 0.16);
+    scene.add(this.ambient);
 
     this.fog = new THREE.FogExp2(0xe8c79d, 0.00172);
     scene.fog = this.fog;
@@ -204,6 +206,7 @@ export class SkySystem {
     u.uNight.value = c.night; u.uSunK.value = c.sunK; u.uCloudK.value = c.cloudK;
     this.sun.color.copy(c.sunColor); this.sun.intensity = c.sunIntensity;
     this.hemi.color.copy(c.hemiSky); this.hemi.groundColor.copy(c.hemiGround); this.hemi.intensity = c.hemiIntensity;
+    this.ambient.color.copy(c.hemiSky); this.ambient.intensity = c.ambient;
     this.fog.color.copy(c.fog); this.fog.density = c.fogDensity;
   }
 
@@ -216,7 +219,7 @@ export class SkySystem {
     let done = true;
     const num = (key) => { c[key] = lerp(c[key], t[key], k); if (Math.abs(t[key] - c[key]) > 1e-4) done = false; };
     const col = (key) => { c[key].lerp(t[key], k); const d = Math.abs(t[key].r - c[key].r) + Math.abs(t[key].g - c[key].g) + Math.abs(t[key].b - c[key].b); if (d > 0.002) done = false; };
-    ['sunIntensity', 'sunK', 'fogDensity', 'hemiIntensity', 'exposure', 'bloom', 'window', 'lantern', 'night', 'cloudK'].forEach(num);
+    ['sunIntensity', 'sunK', 'fogDensity', 'hemiIntensity', 'ambient', 'exposure', 'bloom', 'window', 'lantern', 'night', 'cloudK'].forEach(num);
     ['sunColor', 'zenith', 'mid', 'horizon', 'fog', 'hemiSky', 'hemiGround', 'cloud', 'waterDeep', 'grade'].forEach(col);
     c.sunDir.lerp(t.sunDir, k).normalize();
     if (c.sunDir.distanceTo(t.sunDir) > 0.002) done = false;

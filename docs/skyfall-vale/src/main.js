@@ -15,9 +15,13 @@ import { Player } from './player.js';
 import { Enemies } from './enemies.js';
 import { Quests } from './quests.js';
 import { Hud } from './hud.js';
+import { loadAssets, ASSET } from './assets.js';
+
+// v2: preload the bundled CC0 PBR textures + photoscanned models before building the world (all local, zero CDN)
+await loadAssets();
 
 const canvas = document.getElementById('stage');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -32,9 +36,9 @@ scene.add(camera);
 
 // ── build world ──
 const sky = new SkySystem(scene);
-const terrain = buildTerrain(scene);
+const terrain = buildTerrain(scene, ASSET);
 const water = buildWater(scene);
-const world = buildWorld(scene);
+const world = buildWorld(scene, ASSET);
 const effects = new Effects(scene, camera);
 const audio = new AudioSys();
 const hud = new Hud();
@@ -116,7 +120,7 @@ const enemies = new Enemies(scene, effects, audio, player, {
     }
   },
 });
-enemies.init(world.T.stone);
+enemies.init(ASSET.tex['rock_wall_02']);
 game.enemies = enemies;
 
 const quests = new Quests(game);
@@ -434,6 +438,8 @@ window.__sky = {
   activeEffects() { return { rings: effects.rings.filter(r => r.active).length, trail: effects.trailPts.length, shake: +effects.shakeAmp.toFixed(3) }; },
   // verification helper: skip rendering so logic tests run fast under software WebGL (screenshots re-enable it)
   devLowFx(on) { devSkipRender = !!on; return devSkipRender; },
+  // render N frames synchronously on demand (keeps the main thread idle between frames so headless captures never starve)
+  renderOnce(n = 1) { for (let i = 0; i < n; i++) composer.render(); return true; },
 };
 function hudEl() { return document.getElementById('hud'); }
 

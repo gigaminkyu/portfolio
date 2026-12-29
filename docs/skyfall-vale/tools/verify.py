@@ -32,7 +32,7 @@ if os.path.isdir('/workspace/.pklibs/usr/lib/x86_64-linux-gnu'):
 HANGUL = re.compile(r'[\uac00-\ud7a3\u3131-\u318e]')
 SRC_FILES = ['index.html', 'style.css', 'favicon.svg', 'src/main.js', 'src/world.js', 'src/terrain.js', 'src/player.js',
              'src/enemies.js', 'src/quests.js', 'src/sky.js', 'src/effects.js', 'src/audio.js', 'src/hud.js',
-             'src/textures.js', 'src/util.js']
+             'src/textures.js', 'src/util.js', 'src/assets.js']
 
 results = []
 def check(name, ok, detail=''):
@@ -73,6 +73,13 @@ if MODE != 'live':
     check('static: no rounded pill cards in CSS (border-radius absent)', 'border-radius' not in css)
     check('static: vendor three.module.min.js bundled locally', (ROOT / 'vendor/three.module.min.js').exists() and (ROOT / 'vendor/three.module.min.js').stat().st_size > 500000)
     check('static: bloom/effect addons bundled locally', all((ROOT / 'vendor/three/addons/postprocessing' / n).exists() for n in ['EffectComposer.js', 'RenderPass.js', 'UnrealBloomPass.js', 'OutputPass.js']))
+    check('static: GLTFLoader + BufferGeometryUtils addons bundled locally', all((ROOT / p).exists() for p in ['vendor/three/addons/loaders/GLTFLoader.js', 'vendor/three/addons/utils/BufferGeometryUtils.js']))
+    tex_n = len(list((ROOT / 'vendor/assets/tex').glob('*_diff.jpg')))
+    txt_ok = all((ROOT / 'vendor/assets/tex' / f'{t}_{k}.jpg').exists() for t in ['white_sandstone_bricks', 'leafy_grass', 'marble_cliff_01'] for k in ['diff', 'nor', 'arm'])
+    check('static: v2 CC0 PBR texture sets bundled (diff/nor/arm, >=14 sets)', tex_n >= 14 and txt_ok, f'{tex_n} sets')
+    mods = [m for m in ['rock_moss_set_01', 'gothic_statue', 'large_castle_door'] if (ROOT / f'vendor/assets/models/{m}/{m}_1k.gltf').exists()]
+    check('static: v2 CC0 glTF models bundled locally (rock_moss_set_01, gothic_statue, large_castle_door)', len(mods) == 3, mods)
+    check('static: CREDITS.md lists the CC0 sources', (ROOT / 'CREDITS.md').exists() and 'polyhaven.com' in (ROOT / 'CREDITS.md').read_text(encoding='utf-8'))
 
 # ══════════════ runtime checks ══════════════
 logs, errors, webgl_err = [], [], []
@@ -87,18 +94,25 @@ with sync_playwright() as p:
         if 'WebGL' in m.text and ('INVALID' in m.text or 'error' in m.text.lower()): webgl_err.append(m.text)
     page.on('console', on_console)
     page.on('pageerror', lambda e: errors.append('PAGEERROR: ' + str(e)))
+    net_external = []
+    def on_request(r):
+        u = r.url
+        if not u.startswith((f'http://127.0.0.1:{PORT}/', BASE, 'data:', 'blob:')):
+            net_external.append(u)
+    page.on('request', on_request)
 
     def st(): return page.evaluate('window.__sky.state()')
     def ev(js): return page.evaluate(js)
     def shot(name, quality=True, settle=0.15):
+        # v2: the main loop stays in devLowFx (render-skip) mode; full-quality frames are rendered on demand so the
+        # headless capture never starves behind a continuously rendering software-GL main thread.
         if quality:
-            ev('window.__sky.devLowFx(false)')
             if settle > 0: sleep(settle)
+            ev('window.__sky.renderOnce(2)')
+            time.sleep(0.35)
         path = OUT / name
-        page.screenshot(path=str(path))
+        page.screenshot(path=str(path), timeout=180000)
         shots.append(str(path))
-        if quality:
-            ev('window.__sky.devLowFx(true)')
         return path
     # Headless Chromium throttles rAF while the driver sleeps, so advance the game by pumping frames inside the page.
     # sleep(s) waits until the in-game clock has advanced by s seconds; wait(js) polls the condition once per frame.
@@ -113,6 +127,7 @@ with sync_playwright() as p:
     page.wait_for_function('window.__skyReady === true', timeout=180000)
     boot_s = time.time() - t0
     check('boot: world built and first frame rendered', True, f'{boot_s:.1f}s')
+    ev('window.__sky.devLowFx(true)')   # v2: skip per-frame rendering; frames are rendered on demand in shot()
     sleep(1.2)  # let the title fade-in and the vista settle
 
     # ── title screen ──
@@ -258,7 +273,7 @@ with sync_playwright() as p:
     sleep(1.4)  # roar finishes → chase
     # staged combat screenshot: stand before the Warden, strike, capture the hit frame in full quality
     wx = ev('window.__sky.enemies.warden.x'); wz = ev('window.__sky.enemies.warden.z')
-    ev(f"window.__sky.enemies.warden.attackCd = 5; window.__sky.teleport({wx}, {wz + 2.8}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0, 0.16, 7.2)")
+    ev(f"window.__sky.enemies.warden.attackCd = 5; window.__sky.player.invuln = 30; window.__sky.teleport({wx}, {wz + 2.8}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0, 0.16, 7.2)")
     sleep(0.3)
     prev = st()['stats']['hits']
     page.mouse.down(); page.mouse.up()
@@ -275,13 +290,15 @@ with sync_playwright() as p:
         cur = st()
         if cur['stage'] != 'warden': break
         wx = ev('window.__sky.enemies.warden.x'); wz = ev('window.__sky.enemies.warden.z')
-        ev(f"window.__sky.teleport({wx}, {wz + 2.7}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0, 0.16, 7.5)")
+        # invuln keeps the test player standing in the warden's slam so a respawn can never reset the duel mid-test
+        ev(f"window.__sky.player.invuln = 30; window.__sky.teleport({wx}, {wz + 2.7}, 0); window.__sky.face({wx}, {wz}); window.__sky.setHp(1); window.__sky.setCam(0, 0.16, 7.5)")
         sleep(0.1)
         wst = ev('window.__sky.enemies.warden.state')
         if wst == 'telegraph': telescoped = True
         page.mouse.down(); page.mouse.up()
         got = wait(f"window.__sky.state().stats.hits > {prev_hits}", 1200)
         if got: prev_hits = st()['stats']['hits']
+        else: print(f'   duel iter {i}: miss (warden state={wst}, hp={st()["wardenHp"]}, player hp={st()["hp"]}, mode={st()["mode"]})', flush=True)
         sleep(0.3)
     sw2 = st()
     check('quest 2: the Ancient Warden is struck down (stage=rings)', sw2['stage'] == 'rings', f"stage={sw2['stage']} wardenHp={sw2['wardenHp']} warden={sw2['wardenState']}")
@@ -339,6 +356,7 @@ with sync_playwright() as p:
     check('audio: full-session peak after master compressor is below clipping (< 0.98) and sound was produced', 0.01 < fin['peakEver'] < 0.98 and fin['played'] > 40, fin)
 
     # ── error counters ──
+    check('network: zero third-party / external requests during the whole session', len(net_external) == 0, net_external[:4])
     check('console: zero console errors during the whole session', len(errors) == 0, errors[:3])
     check('console: zero WebGL errors / INVALID_OPERATION warnings', len(webgl_err) == 0, webgl_err[:3])
 
