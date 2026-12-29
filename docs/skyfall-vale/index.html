@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyfall Vale — 3D Fantasy Open-World</title>
+<meta name="description" content="Skyfall Vale: a browser-playable 3D fantasy mini open-world. Climb a white citadel above a multi-tiered waterfall, kindle three sky lanterns, face the Ancient Warden, and glide the wind rings back down to the vale.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#141018">
+<link rel="canonical" href="https://gigaminkyu.github.io/portfolio/skyfall-vale/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Skyfall Vale — 3D Fantasy Open-World">
+<meta property="og:description" content="A white citadel above the falls. A glider, a wind, and three lanterns gone dark.">
+<meta property="og:url" content="https://gigaminkyu.github.io/portfolio/skyfall-vale/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }</script>
+</head>
+<body>
+<canvas id="stage" aria-label="Skyfall Vale 3D world. WASD to move, Shift to sprint, Space to jump, G to glide, left click to strike, Ctrl or right click to roll, E to interact, T to change the hour, M to mute."></canvas>
+<div id="vignette" aria-hidden="true"></div>
+<div id="hurtFlash" aria-hidden="true"></div>
+
+<!-- ───────── HUD ───────── -->
+<section id="hud" aria-label="Game heads-up display">
+  <div id="vitals">
+    <span class="vlabel">VITALITY</span>
+    <div class="bar hp" role="meter" aria-label="Health"><i id="hpFill"></i></div>
+    <div class="bar st" role="meter" aria-label="Stamina"><i id="stFill"></i></div>
+  </div>
+  <div id="questBox" aria-live="polite">
+    <span id="questTitle">THE SILENT LANTERNS</span>
+    <span id="questObj">Speak with Elder Maren in the village</span>
+  </div>
+  <div id="prompt"><b id="promptKey">E</b><span id="promptText"></span></div>
+  <div id="toast" role="status"></div>
+  <div id="timeLabel"></div>
+  <div id="glideMeter"><span><b id="glideSpeed">0</b> km/h</span><span>ALT <b id="glideAlt">0</b> m</span></div>
+  <div id="hints">WASD Move · Shift Sprint · Space Jump · G Glide · LMB Strike · Ctrl/RMB Roll · E Interact · T Hour · M Mute</div>
+  <div id="dialogue" aria-live="polite">
+    <div id="dlgName"></div>
+    <div id="dlgText"></div>
+    <div id="dlgNext">[E] continue</div>
+  </div>
+  <div id="muteTag">SOUND OFF</div>
+</section>
+
+<!-- ───────── title screen ───────── -->
+<div id="titleScreen">
+  <div class="title-inner">
+    <p class="eyebrow">A MINI OPEN-WORLD TALE</p>
+    <h1>SKYFALL VALE</h1>
+    <p class="tagline">A white citadel above the falls. A glider, a wind, and three lanterns gone dark.</p>
+    <button id="startBtn" type="button">Enter the Vale</button>
+    <ul class="controls">
+      <li><b>WASD</b> Move</li><li><b>Mouse</b> Look</li><li><b>Shift</b> Sprint</li><li><b>Space</b> Jump / hold in air to Glide</li>
+      <li><b>G</b> Glide</li><li><b>LMB</b> Strike</li><li><b>Ctrl / RMB</b> Roll</li><li><b>E</b> Interact</li><li><b>T</b> Hour</li><li><b>M</b> Mute</li>
+    </ul>
+    <p class="footnote">Desktop · keyboard &amp; mouse · click the world to capture the mouse · Esc releases it</p>
+  </div>
+</div>
+
+<!-- ───────── quest complete ───────── -->
+<div id="clearScreen" class="hidden">
+  <div class="clear-inner">
+    <p class="eyebrow">THE VALE IS YOURS</p>
+    <h2>The sky remembers you, Windrunner.</h2>
+    <dl class="stats">
+      <div><dt>TIME</dt><dd id="clearTime">0:00</dd></div>
+      <div><dt>FOES FELLED</dt><dd id="clearKills">0</dd></div>
+      <div><dt>WIND RINGS</dt><dd id="clearRings">3/3</dd></div>
+      <div><dt>FALLS</dt><dd id="clearDeaths">0</dd></div>
+    </dl>
+    <button id="keepBtn" type="button">Keep exploring</button>
+  </div>
+</div>
+
+<div id="fade" aria-hidden="true"></div>
+<div id="loading">Lighting the lanterns…</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
