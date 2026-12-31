@@ -273,8 +273,13 @@ window.addEventListener('keydown', (e) => {
     if (game.started && !game.over) setPaused(!game.uiPaused);
     return;
   }
-  if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
+  if (game.killcam && game.killcam.active && !game.defeat) { game.skipKillcam(); return; }
   if (game.introActive) { game.skipIntro(); return; }
+  // v4.4 #14 INSTANT RETRY — on defeat one press of R or Enter restarts immediately (no confirm, no fade, no menu)
+  if (game.defeat && (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
+    if (!e.repeat) restart();
+    return;
+  }
   if (e.code === 'Enter' || e.code === 'NumpadEnter') {
     if (!game.started) { startGame(); return; }
     if (game.endShown) { restart(); return; }
@@ -295,6 +300,7 @@ window.addEventListener('keydown', (e) => {
     case 'KeyK': game.tryHeavy(); break;
     case 'KeyE': game.tryCinder(); break;
     case 'KeyQ': game.tryLance(); break;
+    case 'KeyG': game.tryMend(); break;
     case 'KeyF': case 'KeyL': game.tryParry(); break;
     case 'Space': case 'ShiftLeft': case 'ShiftRight': game.tryContext(); break;
     case 'KeyR': game.tryEstus(); break;
@@ -328,6 +334,8 @@ function requestLock() {
 let rmbDrag = null;
 canvas.addEventListener('mousedown', (e) => {
   if (!game.started) { startGame(); return; }
+  // v4.4 #14: a click during the death cam / defeat screen is a retry (one click, no confirmation)
+  if (game.defeat) { restart(); return; }
   if (game.killcam && game.killcam.active) { game.skipKillcam(); return; }
   if (game.introActive) { game.skipIntro(); return; }
   if (game.endShown) { restart(); return; }
@@ -392,10 +400,13 @@ function startGame(forceTutorial = false) {
   requestLock();
 }
 function restart() {
+  const t0 = performance.now();
   game.reset();
   game.resume();
   audio.setMusicState('p1');
   hud.setEnd(null);
+  game.lastRetryMs = +(performance.now() - t0).toFixed(2);
+  game.retryCount = (game.retryCount || 0) + 1;
 }
 startBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
 // v3.1: title TRAINING button starts the hall straight into Practice Beats (?tutorial=1 also forces it)
@@ -499,6 +510,8 @@ window.__SOULS_DEBUG__ = {
   attackHeavy: () => game.tryHeavy(),
   cinder: () => game.tryCinder(),
   lance: () => game.tryLance(),
+  mend: () => game.tryMend(),
+  retry: () => { restart(); return game.getState(); },
   setEmber: (v) => game.setEmber(v),
   pressParry: () => game.tryParry(),
   roll: () => game.tryContext(),

@@ -16,6 +16,7 @@ MODE = 'live' if '--live' in sys.argv else ('docs' if '--docs' in sys.argv else 
 ROOTS = {'local': '/workspace/work/joseon-exorcism-arpg', 'docs': '/workspace/gh/portfolio/docs/exorcist-arpg', 'live': '/workspace/work/joseon-exorcism-arpg'}
 ROOT = pathlib.Path(ROOTS[MODE])
 OUT = pathlib.Path('/workspace/reports/evidence-2026-12-30'); OUT.mkdir(parents=True, exist_ok=True)
+EV44 = pathlib.Path('/workspace/reports/evidence-2026-12-31'); EV44.mkdir(parents=True, exist_ok=True)
 PORT = 8941
 BASE = 'https://gigaminkyu.github.io/portfolio/exorcist-arpg/'
 URL = BASE if MODE == 'live' else f'http://127.0.0.1:{PORT}/index.html'
@@ -97,6 +98,9 @@ if IS_LOCAL:
     check('static: enemies.js drives AnimationMixer state machines (no whole-body tilt hack)', all(k in en for k in ('AnimationMixer', 'cloneSkeletal', 'fadeIn', 'clampWhenFinished')) and 'group.rotation.x' not in en and 'inner.rotation' not in en)
     # concept art + proposal artifacts
     check('static: concept art target-view.png present', (ROOT / 'concept/target-view.png').exists() and (ROOT / 'concept/target-view.png').stat().st_size > 100000)
+    pl_txt = (ROOT / 'src/player.js').read_text(encoding='utf-8')
+    check('static: v4.4 shared SPIRIT has no passive regen (PLAYER_REGEN_SPIRIT removed) + parry / mend / gainSpirit present',
+          'PLAYER_REGEN_SPIRIT' not in pl_txt and 'gainSpirit(' in pl_txt and 'PARRY_PERFECT' in pl_txt and 'MEND_COST' in pl_txt and 'PERFECT_DODGE_WINDOW' in pl_txt, '')
 
 # ══════════════ runtime ══════════════
 logs, errors, webgl_err, net_external = [], [], [], []
@@ -126,9 +130,9 @@ with sync_playwright() as p:
             if ev(cond): return True
             step(dt); t += dt
         return bool(ev(cond))
-    def shot(name, full=None):
+    def shot(name, full=None, out_dir=None):
         ev('window.__ex.renderOnce(1)')
-        path = OUT / (full or f'exorcist-arpg-{name}.png')
+        path = (out_dir or OUT) / (full or f'exorcist-arpg-{name}.png')
         page.screenshot(path=str(path))
         shots.append(str(path))
         return path
@@ -345,6 +349,316 @@ with sync_playwright() as p:
     page.keyboard.press('KeyM'); step(0.05)
     check('runtime: M toggles mute and back', m1 is True and st()['audio']['muted'] is False, m1)
 
+    # ══════════════ v4.4 ADDICTION PASS — #4 perfect timing · #8 shared SPIRIT · #13 near-miss · #14 instant retry ══════════════
+    def fresh_run():
+        ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.2, 3.14)')
+        step(0.05)
+
+    # ── #8 shared SPIRIT gauge: starts at 35, no passive regen, only landing hits fill it ──
+    fresh_run()
+    s35 = st()
+    check('v44_spirit_starts_35_not_100', abs(s35['player']['spirit'] - 35) < 0.05 and s35['player']['maxSpirit'] == 100, s35['player']['spirit'])
+    step(3.0)
+    check('v44_spirit_no_passive_regen_3s', abs(st()['player']['spirit'] - 35) < 0.05, st()['player']['spirit'])
+    ev('window.__ex.setSpirit(20)'); step(2.0)
+    check('v44_spirit_no_passive_regen_from_20', abs(st()['player']['spirit'] - 20) < 0.05, st()['player']['spirit'])
+
+    fresh_run()
+    ev('window.__ex.setSpirit(0); window.__ex.spawnEnemy("ghoul", 0, 6.4, {hp: 200}); window.__ex.setAim(0, 6.4)'); step(0.05)
+    ev('window.__ex.input.attackPressed = true'); step(0.14)
+    s_hit = st(); ev('window.__ex.input.attackPressed = false'); step(0.5)
+    check('v44_spirit_gain_from_sword_hit_7', abs(s_hit['player']['spirit'] - 7) < 0.05 and s_hit['enemies'][0]['hp'] < 200, s_hit['player']['spirit'])
+
+    fresh_run()
+    ev('window.__ex.clearEnemies(); window.__ex.setSpirit(30); window.__ex.spawnEnemy("ghoul", 0, 5.0, {hp: 200}); window.__ex.spawnEnemy("wraith", 0.4, 4.4); window.__ex.setAim(0, 4.0)'); step(0.08)
+    ev('window.__ex.input.drawPressed = true'); step(0.08)
+    s_draw = st(); step(0.6)
+    check('v44_spirit_gain_from_draw_4_per_enemy', abs(s_draw['player']['spirit'] - 8) < 0.1 and sum(1 for e in s_draw['enemies'] if e['hp'] < 200) >= 2, s_draw['player']['spirit'])
+
+    fresh_run()
+    ev('window.__ex.setSpirit(20); window.__ex.spawnEnemy("ghoul", -0.6, 4.6, {hp: 200}); window.__ex.spawnEnemy("wraith", 0.6, 4.6); window.__ex.setAim(0, 4.6)'); step(0.05)
+    ev('window.__ex.input.talismanPressed = true'); step(0.12 + 0.18 + 0.45 + 0.08)
+    s_seal = st()
+    check('v44_talisman_seal_costs_20_gains_nothing', abs(s_seal['player']['spirit']) < 0.05 and s_seal['seals'] == 0 and any(e['hp'] < 200 for e in s_seal['enemies']), (s_seal['player']['spirit'], [e['hp'] for e in s_seal['enemies']]))
+
+    # MEND (R): 35 SPIRIT → +24 HP after 0.28 s, committed 0.5 s; refused below cost or at full HP
+    fresh_run()
+    ev('window.__ex.setSpirit(30); window.__ex.player.hp = 40'); step(1/60)
+    page.keyboard.press('KeyR'); step(1/60)
+    s_m0 = st()
+    check('v44_mend_refused_below_35_spirit', s_m0['player']['state'] == 'idle' and s_m0['player']['hp'] == 40 and abs(s_m0['player']['spirit'] - 30) < 0.05, (s_m0['player']['state'], s_m0['player']['spirit'], s_m0['player']['hp']))
+    ev('window.__ex.setSpirit(50)'); step(1/60)
+    page.keyboard.press('KeyR'); step(1/60)
+    s_m1 = st()
+    step(0.30); s_m2 = st()
+    step(0.25); s_m3 = st()
+    check('v44_mend_spends_35_heals_24_commits_0_5s', s_m1['player']['state'] == 'mend' and abs(s_m1['player']['spirit'] - 15) < 0.05 and s_m1['player']['hp'] == 40
+          and s_m2['player']['state'] == 'mend' and s_m2['player']['hp'] == 64 and s_m3['player']['state'] == 'idle' and s_m3['player']['hp'] == 64 and s_m3['player']['mendCount'] == 1,
+          {'m1': (s_m1['player']['state'], s_m1['player']['spirit'], s_m1['player']['hp']), 'm2': (s_m2['player']['state'], s_m2['player']['hp']), 'm3': (s_m3['player']['state'], s_m3['player']['hp'], s_m3['player']['mendCount'])})
+    ev('window.__ex.player.hp = 100; window.__ex.setSpirit(60)'); step(1/60)
+    page.keyboard.press('KeyR'); step(0.05)
+    s_m4 = st()
+    check('v44_mend_refused_at_full_hp', s_m4['player']['state'] == 'idle' and s_m4['player']['hp'] == 100 and abs(s_m4['player']['spirit'] - 60) < 0.05, (s_m4['player']['state'], s_m4['player']['spirit'], s_m4['player']['hp']))
+
+    # the trade-off: after MEND (50 → 15) neither Seal (20) nor Spirit Draw (30) is affordable
+    fresh_run()
+    ev('window.__ex.player.hp = 40; window.__ex.setSpirit(50)'); step(1/60)
+    page.keyboard.press('KeyR'); step(0.6)
+    page.keyboard.press('KeyQ'); step(0.1)
+    page.keyboard.press('KeyE'); step(0.1)
+    s_tr = st()
+    check('v44_one_gauge_tradeoff_mend_blocks_seal_and_draw', s_tr['player']['state'] == 'idle' and s_tr['seals'] == 0 and abs(s_tr['player']['spirit'] - 15) < 0.05 and s_tr['player']['hp'] == 64, (s_tr['player']['state'], s_tr['player']['spirit'], s_tr['seals']))
+    # reverse: 50 SPIRIT → Seal (20) leaves 30 → Spirit Draw (30) can follow; Mend (35) is out of reach
+    fresh_run()
+    ev('window.__ex.player.hp = 40; window.__ex.setSpirit(50)'); step(1/60)
+    page.keyboard.press('KeyQ'); step(0.35)
+    s_r1 = st()
+    page.keyboard.press('KeyE'); step(0.05)
+    s_r2 = st()
+    step(0.9)
+    page.keyboard.press('KeyR'); step(0.05)
+    s_r3 = st()
+    check('v44_one_gauge_tradeoff_seal_then_draw_blocks_mend', abs(s_r1['player']['spirit'] - 30) < 0.05 and s_r2['player']['state'] == 'draw' and abs(s_r2['player']['spirit']) < 0.05
+          and s_r3['player']['state'] == 'idle' and abs(s_r3['player']['spirit']) < 0.05 and s_r3['player']['hp'] == 40,
+          {'afterSeal': s_r1['player']['spirit'], 'drawState': s_r2['player']['state'], 'afterDraw': s_r2['player']['spirit'], 'afterMendTry': (s_r3['player']['state'], s_r3['player']['spirit'], s_r3['player']['hp'])})
+
+    # ── #4 PERFECT TIMING: F parry — general 0.03-0.20 s · PERFECT 0.03-0.13 s (100 ms) ──
+    fresh_run()
+    ev('window.__ex.input.parryPressed = true'); step(1/60)
+    s_pe0 = st()
+    ev('window.__ex.player.hurt(9, 0, 9)'); step(1/60)
+    s_pe = st()
+    check('v44_parry_too_early_takes_the_hit', s_pe0['player']['state'] == 'parry' and s_pe0['player']['parryActive'] is False and s_pe['player']['hp'] == 91
+          and s_pe['player']['parryCount'] == 0 and s_pe['player']['state'] == 'idle', {'pre': s_pe0['player']['stateT'], 'hp': s_pe['player']['hp'], 'state': s_pe['player']['state']})
+
+    fresh_run()
+    parry_pc0 = st()['audio']['parryCount']
+    ev('window.__ex.input.parryPressed = true'); step(1/60); step(0.15)
+    s_pg0 = st()
+    ev('window.__ex.player.hurt(9, 0, 9)')
+    s_pg = st()
+    check('v44_parry_general_window_normal', s_pg0['player']['parryActive'] is True and 0.13 < s_pg0['player']['stateT'] <= 0.20 and s_pg['player']['hp'] == 100
+          and s_pg['player']['state'] == 'parry_success' and s_pg['player']['parryCount'] == 1 and s_pg['player']['parryPerfect'] == 0
+          and abs(s_pg['hitstop'] - 0.06) < 0.001 and s_pg['player']['counterT'] == 0 and s_pg['player']['lastParryPerfect'] is False
+          and s_pg['floatShow'] is False and s_pg['lastParry'] and s_pg['lastParry']['perfect'] is False and s_pg['audio']['parryCount'] == parry_pc0 + 1,
+          {'t': s_pg0['player']['stateT'], 'hp': s_pg['player']['hp'], 'pc': s_pg['player']['parryCount'], 'pp': s_pg['player']['parryPerfect'], 'hs': s_pg['hitstop'], 'ct': s_pg['player']['counterT']})
+
+    fresh_run()
+    ev('window.__ex.spawnEnemy("ghoul", 0, 6.9, {hp: 200}); window.__ex.setAim(0, 6.4)'); step(0.05)
+    ev('window.__ex.input.parryPressed = true'); step(1/60); step(2/60)
+    s_pp0 = st()
+    sfx0 = s_pp0['audio']['perfectCount']
+    ev('window.__ex.player.hurt(9, 0, 9)')
+    s_pp = st()
+    flash0 = s_pp['flashOpacity']; fk0 = s_pp['perfectFlashK']
+    ev('window.__ex.step(1/60)'); s_pp1 = st()
+    ev('window.__ex.step(1/60)'); s_pp2 = st()
+    ev('window.__ex.step(1/60)'); s_pp3 = st()
+    check('v44_parry_perfect_window', s_pp0['player']['parryActive'] is True and 0.03 <= s_pp0['player']['stateT'] <= 0.13 and s_pp['player']['hp'] == 100
+          and s_pp['player']['state'] == 'parry_success' and s_pp['player']['parryCount'] == 1 and s_pp['player']['parryPerfect'] == 1 and s_pp['player']['lastParryPerfect'] is True
+          and abs(s_pp['hitstop'] - 0.11) < 0.001 and abs(s_pp['player']['counterT'] - 2.0) < 0.03 and s_pp['player']['counterMul'] == 2
+          and s_pp['audio']['perfectCount'] == sfx0 + 1 and s_pp['audio']['lastPerfect'] and s_pp['audio']['lastPerfect']['hi'] > s_pp['audio']['lastPerfect']['lo']
+          and s_pp['floatWord'] == 'PERFECT' and s_pp['floatShow'] is True and flash0 >= 0.5 and fk0 > 0
+          and s_pp['enemies'][0]['state'] == 'stagger' and s_pp1['flashOpacity'] > 0 and s_pp3['flashOpacity'] == 0 and s_pp3['perfectFlashK'] == 0
+          and s_pp['lastParry'] and s_pp['lastParry']['perfect'] is True,
+          {'t': s_pp0['player']['stateT'], 'pp': s_pp['player']['parryPerfect'], 'ct': s_pp['player']['counterT'], 'hs': s_pp['hitstop'],
+           'flash': [flash0, s_pp1['flashOpacity'], s_pp2['flashOpacity'], s_pp3['flashOpacity']], 'enemy': s_pp['enemies'][0]['state'], 'audio': s_pp['audio']['lastPerfect']})
+
+    # the PERFECT window arms a 2.0 s ×2 counter: the next sword hit deals 17 × 2 = 34 and consumes it
+    step(0.4)
+    ev('window.__ex.setAim(0, 6.4)')
+    hpA0 = st()['enemies'][0]['hp']
+    ev('window.__ex.input.attackPressed = true'); step(0.14)
+    s_c1 = st(); ev('window.__ex.input.attackPressed = false'); step(0.5)
+    hpA1 = s_c1['enemies'][0]['hp']
+    check('v44_perfect_counter_x2_sword_hit', abs((hpA0 - hpA1) - 34) < 0.51 and s_c1['player']['counterHits'] == 1 and s_c1['player']['counterT'] == 0
+          and s_c1['lastCounterHit'] and s_c1['lastCounterHit']['mul'] == 2 and abs(s_c1['lastCounterHit']['dmg'] - 34) < 0.01,
+          {'hp0': hpA0, 'hp1': hpA1, 'hit': s_c1['lastCounterHit']})
+    ev('window.__ex.spawnEnemy("ghoul", 0, 6.4, {hp: 200}); window.__ex.setAim(0, 6.4)'); step(0.05)
+    idx = len(st()['enemies']) - 1
+    hpB0 = st()['enemies'][idx]['hp']
+    ev('window.__ex.input.attackPressed = true'); step(0.14)
+    s_c2 = st(); ev('window.__ex.input.attackPressed = false'); step(0.5)
+    hpB1 = s_c2['enemies'][idx]['hp']
+    check('v44_counter_consumed_next_hit_base_17', abs((hpB0 - hpB1) - 17) < 0.51 and s_c2['player']['counterHits'] == 1 and abs(s_c2['player']['counterT']) < 0.01, {'hp0': hpB0, 'hp1': hpB1})
+
+    fresh_run()
+    ev('window.__ex.input.parryPressed = true'); step(1/60); step(13/60)
+    s_pl0 = st()
+    ev('window.__ex.player.hurt(9, 0, 9)'); step(1/60)
+    s_pl = st()
+    check('v44_parry_late_takes_the_hit', s_pl0['player']['stateT'] > 0.20 and s_pl0['player']['parryActive'] is False and s_pl['player']['hp'] == 91
+          and s_pl['player']['parryCount'] == 0 and s_pl['player']['state'] == 'idle', {'t': s_pl0['player']['stateT'], 'hp': s_pl['player']['hp']})
+
+    # just-dodge: a blow inside the first 100 ms of the dash i-frames is PERFECT; a later dash still dodges but is not PERFECT
+    fresh_run()
+    sfx_d0 = st()['audio']['perfectCount']
+    ev('window.__ex.input.dashPressed = true'); step(1/60)
+    s_pd0 = st()
+    ev('window.__ex.player.hurt(9, 0, 9)')
+    s_pd = st()
+    check('v44_perfect_dodge_first_100ms', s_pd0['player']['state'] == 'dash' and s_pd0['player']['stateT'] <= 0.10 and s_pd['player']['hp'] == 100
+          and s_pd['player']['perfectDodge'] == 1 and abs(s_pd['player']['counterT'] - 2.0) < 0.03 and s_pd['floatWord'] == 'PERFECT' and s_pd['floatShow'] is True
+          and s_pd['audio']['perfectCount'] == sfx_d0 + 1 and s_pd['lastDodge'] and s_pd['lastDodge']['perfect'] is True and s_pd['hitstop'] > 0,
+          {'t': s_pd0['player']['stateT'], 'pd': s_pd['player']['perfectDodge'], 'ct': s_pd['player']['counterT'], 'hs': s_pd['hitstop']})
+    fresh_run()
+    ev('window.__ex.input.dashPressed = true'); step(1/60); step(0.15)
+    s_pdl0 = st()
+    ev('window.__ex.player.hurt(9, 0, 9)')
+    s_pdl = st()
+    check('v44_late_dash_dodges_without_perfect', s_pdl0['player']['state'] == 'dash' and s_pdl0['player']['stateT'] > 0.10 and s_pdl['player']['hp'] == 100
+          and s_pdl['player']['perfectDodge'] == 0 and s_pdl['floatShow'] is False, {'t': s_pdl0['player']['stateT'], 'pd': s_pdl['player']['perfectDodge']})
+
+    # ── #13 NEAR-MISS BAR (death overlay) + #14 INSTANT RETRY ──
+    ev("() => { const pr = window.__ex.game.profile; pr.bestPct = 0; pr.bestWave = 0; pr.runs = 0; pr.victories = 0; localStorage.setItem('talisman.v1.profile', JSON.stringify(pr)); }")
+    NM_JS = """() => ({ tag: document.getElementById('nm-tag').textContent, label: document.getElementById('nm-label').textContent, fill: document.getElementById('nm-fill').style.width,
+        mark: document.getElementById('nm-best').style.left, now: document.getElementById('nm-now').textContent, bestVal: document.getElementById('nm-best-val').textContent,
+        line: document.getElementById('nm-line').textContent, deadShown: !document.getElementById('dead').classList.contains('hidden'),
+        newbest: document.getElementById('dead-near').classList.contains('newbest'), stored: JSON.parse(localStorage.getItem('talisman.v1.profile') || '{}').bestPct }) """
+    SNAP_JS = """() => { const ex = window.__ex, s = ex.state(), p = ex.player, g = ex.game, fx = ex.effects;
+        return { mode: s.mode, ms: s.lastStartMs, hp: s.player.hp, spirit: s.player.spirit, stamina: s.player.stamina, state: s.player.state, wave: s.wave, kills: s.kills, waveKills: s.waveKills,
+          enemies: s.enemyCount, enemiesList: s.enemies.length, seals: s.seals, loot: s.loot.length, hitstop: s.hitstop, slowmo: s.slowmo, cdT: s.player.cdTalisman, cdD: s.player.cdDraw, cdDash: s.player.cdDash,
+          parryCount: s.player.parryCount, parryPerfect: s.player.parryPerfect, mendCount: s.player.mendCount, counterT: s.player.counterT, combo: s.player.combo, comboHits: s.player.counterHits,
+          deadHidden: document.getElementById('dead').classList.contains('hidden'), floatShow: s.floatShow, floatWord: s.floatWord, flash: s.flashOpacity,
+          telegraphs: fx.telegraphs.length, decals: fx.decals.length, comboHud: s.comboHud, embers: s.embers, relics: s.relics, cardsTaken: s.cardsTaken,
+          profile: s.profile, boss: s.boss, lastRun: s.lastRun, fireballs: s.fireballs, toasts: document.getElementById('toasts').children.length,
+          dmgOn: ex.hud.dnums.filter(d => d.on).length, bannerHidden: document.getElementById('banner').classList.contains('hidden') }; }"""
+    def pctv(s): return float(str(s).replace('%', '') or 0)
+
+    # attempt A — wave 1, 8 of 16 kills → 16.7 % → NEW BEST
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14)'); step(0.1)
+    ev("() => { const ex = window.__ex; for (let i = 0; i < 8; i++) ex.spawnEnemy(i % 3 === 0 ? 'ghoul' : 'wraith', -4 + i * 1.1, 2.0); }"); step(0.1)
+    ev('window.__ex.killAll()'); step(0.05)
+    s_a0 = st()
+    ev('window.__ex.hurtPlayer(500)'); step(0.3)
+    s_a = st()
+    nm_a = ev(NM_JS)
+    shot('v44-01-nearmiss-newbest', full='talisman-v44-01-nearmiss-newbest.png', out_dir=EV44)
+    check('v44_nearmiss_wave1_new_best', s_a['mode'] == 'dead' and s_a0['kills'] == 8 and s_a0['waveKills'] == 8 and s_a['lastRun'] and abs(s_a['lastRun']['pct'] - 16.7) < 0.05
+          and s_a['lastRun']['newBest'] is True and abs(s_a['lastRun']['best'] - 16.7) < 0.05 and s_a['lastRun']['boss'] is False
+          and nm_a['deadShown'] is True and nm_a['newbest'] is True and nm_a['tag'] == 'NEW BEST' and abs(pctv(nm_a['fill']) - 16.7) < 0.05 and nm_a['now'] == '17%'
+          and nm_a['bestVal'] == 'BEST 17%' and nm_a['line'] == 'FIRST MARK SET' and abs(nm_a['stored'] - 16.7) < 0.05 and abs(s_a['profile']['bestPct'] - 16.7) < 0.05,
+          {'run': s_a['lastRun'], 'nm': nm_a})
+    page.keyboard.press('KeyR'); step(0.05)
+    ra = ev(SNAP_JS)
+    check('v44_instant_retry_key_r_under_1s', ra['mode'] == 'play' and 0 <= ra['ms'] <= 500 and ra['deadHidden'] is True, {'ms': ra['ms'], 'mode': ra['mode']})
+    check('v44_retry_full_state_reset', ra['hp'] == 100 and abs(ra['spirit'] - 35) < 0.05 and ra['stamina'] >= 99 and ra['state'] == 'idle' and ra['wave'] == 1 and ra['kills'] == 0 and ra['waveKills'] == 0
+          and ra['enemies'] == 0 and ra['enemiesList'] == 0 and ra['seals'] == 0 and ra['loot'] == 0 and ra['hitstop'] == 0 and ra['slowmo'] == 0
+          and ra['cdT'] == 0 and ra['cdD'] == 0 and ra['cdDash'] == 0 and ra['parryCount'] == 0 and ra['parryPerfect'] == 0 and ra['mendCount'] == 0 and ra['counterT'] == 0
+          and ra['combo']['count'] == 0 and ra['comboHits'] == 0 and ra['floatShow'] is False and ra['floatWord'] == '' and ra['flash'] == 0
+          and ra['telegraphs'] == 0 and ra['decals'] == 0 and ra['comboHud']['show'] is False and ra['embers'] == 0 and ra['relics'] == 0
+          and ra['cardsTaken'] == 0 and ra['boss'] is None and ra['lastRun'] is None and ra['fireballs'] == 0 and ra['toasts'] == 0 and ra['dmgOn'] == 0,
+          {k: ra[k] for k in ['mode', 'ms', 'hp', 'spirit', 'state', 'wave', 'kills', 'enemies', 'seals', 'telegraphs', 'decals', 'floatShow', 'combo', 'embers', 'relics', 'cardsTaken', 'toasts', 'dmgOn']})
+    check('v44_retry_keeps_best_record', abs(ra['profile']['bestPct'] - 16.7) < 0.05 and ra['profile']['runs'] == 1, ra['profile'])
+
+    # attempt B — wave 2, 10 of 20 kills → 50.0 % → NEW BEST, 33.3 % deeper than the previous mark
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14); window.__ex.startWave(2)'); step(0.1)
+    ev("() => { const ex = window.__ex; for (let i = 0; i < 10; i++) ex.spawnEnemy(i % 2 ? 'wraith' : 'ghoul', -5 + i, 1.0); }"); step(0.1)
+    ev('window.__ex.killAll()'); step(0.05)
+    s_b0 = st()
+    ev('window.__ex.hurtPlayer(500)'); step(0.3)
+    s_b = st()
+    nm_b = ev(NM_JS)
+    check('v44_nearmiss_wave2_new_best_50', s_b0['waveKills'] == 10 and s_b['lastRun'] and abs(s_b['lastRun']['pct'] - 50.0) < 0.05 and s_b['lastRun']['newBest'] is True
+          and abs(s_b['lastRun']['prevBest'] - 16.7) < 0.05 and abs(s_b['lastRun']['best'] - 50.0) < 0.05 and nm_b['newbest'] is True and nm_b['tag'] == 'NEW BEST'
+          and abs(pctv(nm_b['fill']) - 50.0) < 0.05 and nm_b['now'] == '50%' and nm_b['bestVal'] == 'BEST 50%' and 'NEW BEST' in nm_b['line'] and '33.3% DEEPER' in nm_b['line']
+          and abs(nm_b['stored'] - 50.0) < 0.05, {'run': s_b['lastRun'], 'nm': nm_b})
+    page.keyboard.press('KeyR'); step(0.05)
+
+    # attempt C — messy run, wave 2 with 2 of 20 kills → 36.7 % → NOT a new best: BEST 50 % line vs 36.7 % fill → ALMOST THERE
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14); window.__ex.startWave(2)'); step(0.1)
+    ev("() => { const ex = window.__ex; ex.spawnEnemy('ghoul', 0, 6.4, {hp: 200}); ex.spawnEnemy('wraith', 0.4, 4.2); }"); step(0.1)
+    ev('window.__ex.killAll()'); step(0.05)
+    ev("""() => { const ex = window.__ex, g = ex.game, p = ex.player; ex.setSpirit(60); p.hp = 44; p.cdTalisman = 2.0; p.cdDraw = 3.0; p.cdDash = 0.5; p.comboQueue = true;
+        g.effects.telegraphCircle(0, 0, 3.2, 2.0, [0.86, 0.08, 0.10]); g.effects.burnDecal(1, 1, 2.4, 3.0, [1.0, 0.3, 0.1]);
+        g.hitstop = 0.05; g.slowmoT = 0.3; g.kills = 77; g.embers = 55; g.relics = 3; g.cardsTaken = 2; p.stats.comboCount = 9; p.stats.comboT = 2.5;
+        ex.castSeal(0.5, 5.5); p.invuln = 0; p.hurt(500); }""")
+    step(0.45)
+    s_c = st()
+    nm_c = ev(NM_JS)
+    shot('v44-02-nearmiss-almost', full='talisman-v44-02-nearmiss-almost.png', out_dir=EV44)
+    check('v44_nearmiss_best_line_almost_there', s_c['lastRun'] and abs(s_c['lastRun']['pct'] - 36.7) < 0.05 and s_c['lastRun']['newBest'] is False
+          and abs(s_c['lastRun']['prevBest'] - 50.0) < 0.05 and abs(s_c['lastRun']['best'] - 50.0) < 0.05
+          and nm_c['deadShown'] is True and nm_c['newbest'] is False and nm_c['tag'] == 'BEST 50%' and abs(pctv(nm_c['fill']) - 36.7) < 0.05 and abs(pctv(nm_c['mark']) - 50.0) < 0.05
+          and nm_c['now'] == '37%' and nm_c['bestVal'] == 'BEST 50%' and 'ALMOST THERE' in nm_c['line'] and '13.3% SHORT' in nm_c['line'] and abs(nm_c['stored'] - 50.0) < 0.05,
+          {'run': s_c['lastRun'], 'nm': nm_c})
+    page.click('#btn-retry'); step(0.05)
+    rc = ev(SNAP_JS)
+    check('v44_retry_click_cleans_messy_run', rc['mode'] == 'play' and rc['deadHidden'] is True and 0 <= rc['ms'] <= 500 and rc['hp'] == 100 and abs(rc['spirit'] - 35) < 0.05 and rc['state'] == 'idle'
+          and rc['wave'] == 1 and rc['kills'] == 0 and rc['waveKills'] == 0 and rc['enemies'] == 0 and rc['seals'] == 0 and rc['loot'] == 0 and rc['hitstop'] == 0 and rc['slowmo'] == 0
+          and rc['cdT'] == 0 and rc['cdD'] == 0 and rc['cdDash'] == 0 and rc['parryCount'] == 0 and rc['mendCount'] == 0 and rc['counterT'] == 0 and rc['combo']['count'] == 0
+          and rc['floatShow'] is False and rc['flash'] == 0 and rc['telegraphs'] == 0 and rc['decals'] == 0 and rc['comboHud']['show'] is False
+          and rc['embers'] == 0 and rc['relics'] == 0 and rc['cardsTaken'] == 0 and rc['boss'] is None and rc['lastRun'] is None and rc['toasts'] == 0 and rc['dmgOn'] == 0
+          and abs(rc['profile']['bestPct'] - 50.0) < 0.05, {k: rc[k] for k in ['mode', 'ms', 'hp', 'spirit', 'state', 'wave', 'seals', 'telegraphs', 'decals', 'embers', 'relics', 'cardsTaken', 'toasts', 'dmgOn', 'combo']})
+
+    # attempt D — boss wave with the Warden at 410 / 820 HP (50 % broken) → 83.3 % → NEW BEST with the boss bar
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14); window.__ex.startWave(3)'); step(3.4)
+    ev('window.__ex.hurtBoss(410)'); step(0.1)
+    s_d0 = st()
+    ev('window.__ex.hurtPlayer(500)'); step(0.4)
+    s_d = st()
+    nm_d = ev(NM_JS)
+    check('v44_nearmiss_boss_hp_progress_new_best', s_d0['boss'] is not None and s_d['lastRun'] and s_d['lastRun']['boss'] is True and abs(s_d['lastRun']['bossPct'] - 50.0) < 0.1
+          and abs(s_d['lastRun']['pct'] - 83.3) < 0.1 and s_d['lastRun']['newBest'] is True and nm_d['newbest'] is True and nm_d['tag'] == 'NEW BEST'
+          and abs(pctv(nm_d['fill']) - 83.3) < 0.1 and nm_d['now'] == '83%' and nm_d['bestVal'] == 'BEST 83%' and 'WARDEN 50% BROKEN' in nm_d['line'] and 'NEW BEST' in nm_d['line']
+          and abs(nm_d['stored'] - 83.3) < 0.1, {'run': s_d['lastRun'], 'nm': nm_d})
+    page.keyboard.press('KeyR'); step(0.05)
+
+    # attempt E — zero kills death → 0 % (honest), no record beaten
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14)'); step(0.1)
+    ev('window.__ex.hurtPlayer(500)'); step(0.4)
+    s_e = st()
+    nm_e = ev(NM_JS)
+    check('v44_nearmiss_zero_progress_honest', s_e['lastRun'] and s_e['lastRun']['pct'] == 0 and s_e['lastRun']['newBest'] is False and abs(s_e['lastRun']['best'] - 83.3) < 0.1
+          and nm_e['tag'] == 'BEST 83%' and abs(pctv(nm_e['fill'])) < 0.05 and nm_e['now'] == '0%' and abs(pctv(nm_e['mark']) - 83.3) < 0.05 and '83.3% SHORT OF BEST' in nm_e['line'], {'run': s_e['lastRun'], 'nm': nm_e})
+    page.keyboard.press('KeyR'); step(0.05)
+
+    # ── #9 TELEGRAPH AUDIT (horde windup + boss slam circle) + #3 combo meter ──
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(true); window.__ex.teleport(0, 8.2, 3.14)'); step(0.05)
+    tele = ev("""() => { const ex = window.__ex, g = ex.game, out = {};
+        const measure = (type) => {
+            ex.clearEnemies(); ex.teleport(0, 8.2, 3.14); ex.god(true);
+            const i = ex.spawnEnemy(type, 0, 6.2); const e = ex.enemies.list[i]; e.atkCd = 0;
+            let wind = 0, strike = 0, rec = 0, prev = e.state, done = false; const dt = 1/60;
+            for (let n = 0; n < 500; n++) {
+                ex.step(dt); const cur = e.state;
+                if (prev === 'windup') wind += dt; else if (prev === 'strike') strike += dt; else if (prev === 'recover') rec += dt;
+                if (prev === 'recover' && cur === 'chase') { done = true; break; }
+                prev = cur;
+            }
+            return { type, wind: +wind.toFixed(2), strike: +strike.toFixed(2), rec: +rec.toFixed(2), done };
+        };
+        out.ghoul = measure('ghoul'); out.wraith = measure('wraith');
+        ex.clearEnemies(); ex.god(true); ex.startWave(3); ex.step(3.4);
+        ex.bossStartPattern('slam'); let ptg = 0, pwind = 0, prec = 0, prevB = '';
+        for (let n = 0; n < 400; n++) {
+            const b = g.boss; prevB = b.state;
+            ex.step(1/60);
+            if (prevB === 'windup') pwind += 1/60; else if (prevB === 'recover') prec += 1/60;
+            ptg = Math.max(ptg, g.effects.telegraphs.length);
+            if (prevB === 'recover' && b.state === 'idle') break;
+        }
+        out.bossSlam = { wind: +pwind.toFixed(2), recover: +prec.toFixed(2), telegraphs: ptg };
+        return out; }""")
+    check('v44_telegraph_audit', tele['ghoul']['done'] is True and 0.48 <= tele['ghoul']['wind'] <= 0.62 and 0.36 <= tele['ghoul']['strike'] <= 0.48 and 0.62 <= tele['ghoul']['rec'] <= 0.80
+          and tele['wraith']['done'] is True and 0.36 <= tele['wraith']['wind'] <= 0.50 and 0.28 <= tele['wraith']['strike'] <= 0.40 and 0.52 <= tele['wraith']['rec'] <= 0.70
+          and 0.88 <= tele['bossSlam']['wind'] <= 1.02 and 0.88 <= tele['bossSlam']['recover'] <= 1.02 and tele['bossSlam']['telegraphs'] >= 1, tele)
+
+    fresh_run()
+    ev("() => { const ex = window.__ex; ex.spawnEnemy('ghoul', 0, 6.4, {hp: 200}); ex.spawnEnemy('wraith', 0.5, 6.2); ex.setAim(0, 6.4); }"); step(0.08)
+    ev('window.__ex.input.attackPressed = true'); step(0.05); ev('window.__ex.input.attackPressed = false'); step(0.12)
+    s_cm1 = st()
+    ev('window.__ex.input.attackPressed = true'); step(0.05); ev('window.__ex.input.attackPressed = false'); step(0.22)
+    ev('window.__ex.input.attackPressed = true'); step(0.05); ev('window.__ex.input.attackPressed = false'); step(0.24)
+    s_cm2 = st()
+    step(2.6)
+    s_cm3 = st()
+    check('v44_combo_meter_hud_refill_and_decay', s_cm1['player']['combo']['count'] >= 1 and s_cm2['player']['combo']['count'] >= 2 and s_cm2['comboHud']['show'] is True
+          and s_cm2['comboHud']['n'] == str(s_cm2['player']['combo']['count']) and s_cm2['player']['combo']['max'] >= 2 and s_cm2['player']['combo']['t'] > 1.9
+          and s_cm3['player']['combo']['count'] == 0 and s_cm3['comboHud']['show'] is False,
+          {'c1': s_cm1['player']['combo'], 'c2': s_cm2['player']['combo'], 'hud': s_cm2['comboHud'], 'c3': s_cm3['player']['combo']})
+
+
     # ══════════════ evidence screenshots (staged, deterministic) ══════════════
     # 03 — horde + Talisman Seal detonation
     ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(true); window.__ex.teleport(0, 8.4, 3.14)')
@@ -398,12 +712,53 @@ with sync_playwright() as p:
     shot('06-loot-choice')
     check('evidence: 06-loot-choice captured (3 verdict talisman cards)', ev('document.querySelectorAll("#cards-row .card").length') == 3)
 
+    # ══════════════ v4.4 EVIDENCE SHOTS → reports/evidence-2026-12-31 ══════════════
+    # 03 — PERFECT parry: floating PERFECT, gold flash, horde staggered / blown back
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14)')
+    step(3.0)
+    ev("""() => { const ex = window.__ex; ex.clearEnemies(); ex.teleport(0, 8.4, 3.14); ex.setSpirit(60);
+        const a = ex.spawnEnemy('ghoul', -0.5, 6.5, {hp: 200}); const b = ex.spawnEnemy('wraith', 0.7, 6.3, {hp: 200});
+        ex.enemies.list[a].atkCd = 99; ex.enemies.list[b].atkCd = 99; ex.setAim(0, 5.0); }""")
+    step(0.3)
+    ev('window.__ex.input.parryPressed = true'); step(1/60); step(2/60)
+    ev('window.__ex.player.hurt(9, 0, 9)'); step(1/60)
+    page.wait_for_timeout(170)
+    shot('v44-03-perfect-parry', full='talisman-v44-03-perfect-parry.png', out_dir=EV44)
+    s_ev3 = st()
+    check('evidence v44: 03-perfect-parry captured (PERFECT float word, flash, horde staggered)',
+          s_ev3['player']['parryPerfect'] >= 1 and s_ev3['floatWord'] == 'PERFECT' and s_ev3['floatShow'] is True and s_ev3['flashOpacity'] > 0
+          and any(e['state'] == 'stagger' for e in s_ev3['enemies']), {'pp': s_ev3['player']['parryPerfect'], 'float': s_ev3['floatWord'], 'flash': s_ev3['flashOpacity'], 'en': [e['state'] for e in s_ev3['enemies']]})
+
+    # 04 — the ×2 counter lands: 17 × 2 = 34
+    step(0.45)
+    ev('window.__ex.setAim(0, 5.0)')
+    ev('window.__ex.input.attackPressed = true'); step(0.14)
+    ev('window.__ex.input.attackPressed = false')
+    shot('v44-04-perfect-counter-x2', full='talisman-v44-04-perfect-counter-x2.png', out_dir=EV44)
+    s_ev4 = st()
+    check('evidence v44: 04-perfect-counter-x2 captured (34 dmg ×2 hit)',
+          s_ev4['lastCounterHit'] is not None and s_ev4['lastCounterHit']['mul'] == 2 and abs(s_ev4['lastCounterHit']['dmg'] - 34) < 0.01 and s_ev4['player']['counterHits'] >= 1,
+          s_ev4['lastCounterHit'])
+
+    # 05 — shared SPIRIT HUD: SPIRIT 50, 40 HP, MEND + parry slots lit
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(true); window.__ex.teleport(0, 8.4, 3.14)')
+    step(3.0)
+    ev("() => { const ex = window.__ex; ex.clearEnemies(); ex.teleport(0, 8.4, 3.14); ex.player.hp = 40; ex.setSpirit(50); }")
+    step(0.05)
+    shot('v44-05-spirit-mend', full='talisman-v44-05-spirit-mend.png', out_dir=EV44)
+    s_ev5 = st()
+    check('evidence v44: 05-spirit-mend captured (SPIRIT 50 at 40 HP, MEND ready)',
+          s_ev5['skillReady']['mend'] is True and abs(s_ev5['player']['spirit'] - 50) < 0.05 and s_ev5['player']['hp'] == 40, {'spirit': s_ev5['player']['spirit'], 'ready': s_ev5['skillReady']})
+
     # final: console errors, webgl errors, external requests, DOM Hangul
     check('runtime: zero console errors / page errors', len(errors) == 0, errors[:3])
     check('runtime: zero WebGL INVALID/error messages', len(webgl_err) == 0, webgl_err[:3])
     check('runtime: zero external network requests during the whole session', len(net_external) == 0, net_external[:5])
     check('runtime: DOM has zero Hangul at the end', not HANGUL.search(ev('document.body.innerText')), '')
     check('runtime: all 6 evidence screenshots exist', all((OUT / f).exists() and (OUT / f).stat().st_size > 40000 for f in ['exorcist-arpg-01-title-live.png', 'exorcist-arpg-02-yard-vista.png', 'exorcist-arpg-03-horde-talisman.png', 'exorcist-arpg-04-spirit-draw.png', 'exorcist-arpg-05-boss-combat.png', 'exorcist-arpg-06-loot-choice.png']), shots)
+    v44_files = ['talisman-v44-01-nearmiss-newbest.png', 'talisman-v44-02-nearmiss-almost.png', 'talisman-v44-03-perfect-parry.png',
+                 'talisman-v44-04-perfect-counter-x2.png', 'talisman-v44-05-spirit-mend.png']
+    check('v44_evidence_shot_files', all((EV44 / f).exists() and (EV44 / f).stat().st_size > 40000 for f in v44_files), [f for f in v44_files if not (EV44 / f).exists()])
     browser.close()
 
 if srv: srv.shutdown()

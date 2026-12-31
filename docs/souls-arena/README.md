@@ -1,11 +1,22 @@
-# The Pillar Warden — 기둥의 파수꾼 (v4.3 · PC 전용 · CC0 GLB 리메이크 · 비주얼 폴리시 패스)
+# The Pillar Warden — 기둥의 파수꾼 (v4.4 · PC 전용 · CC0 GLB 리메이크 · 비주얼 폴리시 패스 · 중독 트릭 패스)
 
-**3D 소울류 1룸 보스 아레나 v4.3 — PC 전용(키보드·마우스) · CC0 PBR `.glb` 기사/보스 · 평면 반사·웜 셰인·모션 블러 · 스쿼시&스트레치 + 피격 리액션 + 천/바닥 클리핑 방지.**
+**3D 소울류 1룸 보스 아레나 v4.4 — PC 전용(키보드·마우스) · CC0 PBR `.glb` 기사/보스 · 평면 반사·웜 셰인·모션 블러 · 스쿼시&스트레치 + 피격 리액션 + 천/바닥 클리핑 방지 · 중독 트릭 4종(#13·#14·#4·#8).**
 
 - 라이브: <https://gigaminkyu.github.io/portfolio/souls-arena/>
 - 원본: `work/souls-arena/` · 배포: `portfolio/docs/souls-arena/`
 - 스택: 순수 HTML5 + ES Modules + **Three.js r160 로컬 번들**(`vendor/three.module.min.js`, MIT) + `GLTFLoader`/`BufferGeometryUtils`/`ShaderPass`(MIT, `vendor/three/addons/`)
 - 외부 요청 0 — 모델 10.3 MB(CC0 GLB 9개) + PBR 텍스처 4.7 MB(Poly Haven CC0 6장) + 절차 텍스처/오디오. 출처·라이선스 전문은 [`CREDITS.md`](./CREDITS.md).
+
+## v4.4 — 중독 트릭 패스 (2026-12-31) — #13 아슬아슬한 실패 · #14 즉시 재도전 · #4 완벽한 타이밍 · #8 하나의 자원 두 용도
+
+v4.3의 비주얼 폴리시·v4.2 그래픽/필·오디오·밸런스는 전부 그대로다.
+
+- **#13 니어미스 바.** 죽음 화면(`YOU DIED`)에 **WARDEN BROKEN 0~100 %** 진행도 바(보스 HP 실제 값만 사용)와 `localStorage`에 저장되는 `BEST` 마커(얇은 금선 + BEST 라벨)를 표시. 이번 판이 최고 기록이면 `NEW BEST` + `NEW BEST — n% DEEPER`(첫 기록은 `FIRST MARK SET`), 아니면 현재 지점(붉은 채움)과 최고 기록 선을 나란히 두고 `ALMOST THERE — n% SHORT`(15 % 이내) / `n% SHORT OF BEST`. 격노·최후의 불씨 단계는 보스 HP 0으로 치지 않고 실제 HP만 반영. 프로필 키 `pillarwarden.v3.profile`의 `bestBossPct`.
+- **#14 즉시 재도전.** 사망 즉시(킬캠 첫 프레임부터) `PRESS R — RETRY` 힌트가 뜨고 **`R`·`Enter`·화면 클릭·`RETRY R` 버튼 한 번**으로 확인 창·페이드·메뉴 없이 그 자리에서 재시작. 사망 화면 등장도 킬캠 1.1 s 뒤 1.2 s → **0.35 s**. 상태 리셋 실측 **0.2~0.4 ms**(키다운→핸들러 종료 0.5 ms) — HP·EMBER·에스투스·스태미나·보스 HP/자세/페이즈/화상·기둥 6/6·화로 4·화재·파편·콤보·리본 잔상·이펙트 풀·글린트·히트스톱·슬로모·쿨다운·글린트·최고 기록(유지) 전부 초기 상태 일치 검증.
+- **#4 완벽한 타이밍.** `F` 패링 판정은 0.03~0.20 s(기존 170 ms 유지), 그 앞 **100 ms(0.03~0.13 s)가 PERFECT 구간**. 퍼펙트 시 ⓐ 2프레임 금색 섬광(0.034 s에 소멸) ⓑ Web Audio 고음(2093/2794 Hz)+저음(104→46 Hz) 타격음 `perfectParry()` ⓒ 히트스톱 0.13 → **0.17 s** ⓓ 자세 피해 ×2(30→60, KNEEL 서약 중에도 즉시 STAGGER) ⓔ EMBER 24→**48** ⓕ `PERFECT PARRY / COUNTER ×2 · J` 배너 + `PERFECT` 플로팅 ⓖ **2.0 s 카운터 창**: 다음 RIPOSTE 110→**220**(`PERFECT RIPOSTE ×2`, 카운터 히트에도 ×2 적용 후 소모). 글린트(160 ms 전) 반응은 일반 패링, 한 박자 늦춘 패링이 PERFECT.
+- **#8 하나의 EMBER, 세 가지 용도.** EMBER는 공격 적중으로만 차고(자연 회복 0). Cinder 40 · Lance 35 외에 신규 **`G` MEND = EMBER 60을 태워 30 회복**(0.5 s 무장, 0.25 s 시점 회복). 가득 찬 EMBER로 회복을 고르면 반격기가 사라지고, 스킬을 고르면 회복이 사라진다. 스킬바에 `G MEND` 슬롯(준비 시 금색), HP 60 % 미만·엑스투스 0일 때 `G — MEND · EMBER 60` 프롬프트.
+- **보강 점검(#9/#3).** 예고: 스위프 0.72 s(복구 0.62 s)·슬램 0.88~0.90 s(0.84 s)·차지 0.68~0.70 s·회전 0.88~0.90 s — 0.5 s 이상 유지, 추가 변경 없음. 콤보 미터: 2.4 s 타이머 + 적중 리필 + CHAIN ×1.35 그대로.
+- 검증: **167/167 PASS** (`python3 tools/verify.py --docs`), v4.4 신규 37항목 포함, 콘솔/페이지 에러 0. 증거 스크린샷: `reports/evidence-2026-12-31/souls-v44-01..07`.
 
 ## v4.3 — 비주얼 폴리시 패스 (2026-12-31) — "번지는 주황 안개"와 바닥 룬 경쟁 제거
 

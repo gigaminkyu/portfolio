@@ -636,6 +636,28 @@ export class ChoirOfAsh {
     this.duck(0.30, 0.16);
   }
   parryFail() { this._tone({ type: 'triangle', freq: 320, freqEnd: 140, dur: 0.12, gain: 0.25 }); this._noise({ dur: 0.08, type: 'lowpass', freq: 700, gain: 0.25 }); }
+  /** v4.4 #4 PERFECT parry: a high bell slice over a low chest thump (high + low layered strike), short choir duck. */
+  perfectParry() {
+    this.perfectParryCount = (this.perfectParryCount || 0) + 1;
+    this.lastPerfectParry = { hi: 2093, mid: 2794, lo: 104, at: this.ctx ? +this.ctx.currentTime.toFixed(3) : 0 };
+    if (!this._ok()) return;
+    // high: bright sharp partials (a beat brighter than the normal parry's 1568 Hz bell)
+    this._tone({ type: 'sine', freq: 2093, dur: 0.34, gain: 0.16, attack: 0.001, send: true });
+    this._tone({ type: 'triangle', freq: 2793.8, dur: 0.22, gain: 0.09, attack: 0.001, send: true });
+    this._tone({ type: 'sine', freq: 4186, dur: 0.12, gain: 0.04, attack: 0.001 });
+    this._noise({ dur: 0.035, type: 'highpass', freq: 3200, q: 0.7, gain: 0.42, attack: 0.001 });
+    // low: sub thump under the ring
+    this._tone({ type: 'sine', freq: 104, freqEnd: 46, dur: 0.2, gain: 0.44, attack: 0.002 });
+    this._noise({ dur: 0.09, type: 'lowpass', freq: 820, freqEnd: 120, q: 0.6, gain: 0.3, attack: 0.002 });
+    this.duck(0.26, 0.18);
+  }
+  /** v4.4 #8 MEND: warm rising triad — the same EMBER gauge spent on survival instead of a skill. */
+  mend() {
+    this.mendCount = (this.mendCount || 0) + 1;
+    if (!this._ok()) return;
+    [392, 523.3, 659.3].forEach((f, i) => this._tone({ type: 'sine', freq: f, dur: 0.5, gain: 0.14, attack: 0.02, delay: i * 0.06, send: true }));
+    this._noise({ dur: 0.34, type: 'bandpass', freq: 520, freqEnd: 1500, q: 0.8, gain: 0.1, attack: 0.08 });
+  }
   roll() { this._noise({ dur: 0.26, type: 'bandpass', freq: 620, freqEnd: 130, q: 1.1, gain: 0.3, attack: 0.03 }); this._tone({ type: 'sine', freq: 90, freqEnd: 50, dur: 0.12, gain: 0.22 }); }
   /** v4 dodge: low cloth-and-stone snap — short air cut + boot scuff, no tumble rumble. */
   quickstep() {

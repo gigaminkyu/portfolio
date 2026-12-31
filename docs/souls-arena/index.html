@@ -18,10 +18,11 @@
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
-<canvas id="stage" aria-label="3D souls-like boss arena for desktop. WASD to move, Space or Shift to quickstep, roll, leap or vault, J light attack, K heavy attack, E Cinder Arc, Q Lance Dash, F parry, R estus, Tab lock-on."></canvas>
+<canvas id="stage" aria-label="3D souls-like boss arena for desktop. WASD to move, Space or Shift to quickstep, roll, leap or vault, J light attack, K heavy attack, E Cinder Arc, Q Lance Dash, G Mend, F parry, R estus, Tab lock-on."></canvas>
 <div class="vignette" aria-hidden="true"></div>
 <div class="grain" aria-hidden="true"></div>
 <div class="hurt-flash" id="hurtFlash" aria-hidden="true"></div>
+<div class="perfect-flash" id="perfectFlash" aria-hidden="true"></div>
 <div class="letterbox top" id="letterTop" aria-hidden="true"></div>
 <div class="letterbox bottom" id="letterBottom" aria-hidden="true"></div>
 
@@ -64,6 +65,11 @@
     <div class="sk-txt"><b>LANCE</b></div>
     <i class="sk-cd" id="cdQ"></i>
   </div>
+  <div class="skill" id="skillG" title="Mend — EMBER 60, restores 30 health">
+    <kbd>G</kbd>
+    <div class="sk-txt"><b>MEND</b></div>
+    <i class="sk-cd" id="cdG"></i>
+  </div>
 </section>
 
 <!-- ───────────── combo / chain counter ───────────── -->
@@ -103,15 +109,17 @@
 <div class="inscription" id="inscription" aria-live="polite"></div>
 <div class="hint-strip" id="hintStrip"></div>
 <div class="dmg-num" id="dmgNum" aria-hidden="true"></div>
+<div class="float-word" id="floatWord" aria-hidden="true"></div>
 <div class="prompt" id="prompt" hidden></div>
+<div class="retry-hint" id="retryHint" hidden><kbd>R</kbd> RETRY</div>
 
 <!-- ───────────── legend (hidden by default, H toggles) ───────────── -->
 <aside class="legend hidden" id="legend" aria-label="Controls" aria-hidden="true">
   <div><kbd>WASD</kbd> move · <kbd>TAB</kbd> lock-on</div>
   <div><kbd>J</kbd> combo → <kbd>K</kbd> branch heavy</div>
   <div><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> parry</div>
-  <div><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance</div>
-  <div><kbd>F</kbd> parry → <kbd>J</kbd> riposte</div>
+  <div><kbd>E</kbd> Cinder 40 · <kbd>Q</kbd> Lance 35 · <kbd>G</kbd> Mend 60 (heal 30)</div>
+  <div><kbd>F</kbd> parry — the tighter the timing, the harder the riposte</div>
   <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd> quickstep · roll · leap · vault</div>
   <div><kbd>R</kbd> estus · <kbd>M</kbd> mute · <kbd>P</kbd> pause</div>
 </aside>
@@ -151,8 +159,10 @@
         <li><kbd>WASD</kbd> move · <kbd>SPACE</kbd> / <kbd>SHIFT</kbd> dodge — quickstep, roll, leap, vault</li>
         <li><kbd>LMB</kbd> light · <kbd>RMB</kbd> heavy · <kbd>MMB</kbd> / <kbd>F</kbd> parry</li>
         <li><kbd>J</kbd>·<kbd>J</kbd>·<kbd>J</kbd> combo → <kbd>K</kbd> thrust · sunder</li>
-        <li><kbd>E</kbd> Cinder · <kbd>Q</kbd> Lance · <kbd>J</kbd> after a perfect dodge counter-steps</li>
-        <li><kbd>R</kbd> estus · <kbd>TAB</kbd> lock-on · <kbd>P</kbd> pause · <kbd>H</kbd> controls</li>
+        <li><kbd>E</kbd> Cinder 40 · <kbd>Q</kbd> Lance 35 · <kbd>G</kbd> Mend 60 — one EMBER gauge feeds all three</li>
+        <li><kbd>F</kbd> parry — a perfect parry breaks posture and doubles the riposte</li>
+        <li><kbd>J</kbd> after a perfect dodge counter-steps · <kbd>R</kbd> estus</li>
+        <li><kbd>TAB</kbd> lock-on · <kbd>P</kbd> pause · <kbd>H</kbd> controls</li>
       </ul>
     </details>
     <div class="vow-row" id="vowRow" hidden>
@@ -177,6 +187,15 @@
     <p class="eyebrow" id="endEyebrow"></p>
     <h1 id="endTitle"></h1>
     <p class="subline" id="endSub"></p>
+    <div class="near-miss" id="nearMiss" hidden>
+      <div class="nm-head"><span class="nm-label" id="nmLabel">WARDEN BROKEN</span><span class="nm-tag" id="nmTag">NEW BEST</span></div>
+      <div class="nm-track" id="nmTrack">
+        <i class="nm-fill" id="nmFill"></i>
+        <b class="nm-best" id="nmBestMark"></b>
+      </div>
+      <div class="nm-foot"><span class="nm-now" id="nmNow">0%</span><span class="nm-best-val" id="nmBestVal">BEST —</span></div>
+      <p class="nm-line" id="nmLine"></p>
+    </div>
     <div class="end-stats" id="endStats"></div>
     <button type="button" id="endBtn" class="btn-primary">WALK THE HALL AGAIN <span>ENTER</span></button>
   </div>

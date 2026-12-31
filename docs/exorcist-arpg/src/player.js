@@ -10,6 +10,15 @@ export const PLAYER = {
   TAL_CD: 3.2, TAL_COST: 20, TAL_RANGE: 9.0,
   DRAW_CD: 6.5, DRAW_COST: 30, DRAW_DIST: 7.8, DRAW_TIME: 0.12, DRAW_HOLD: 0.55, DRAW_DMG: 56, DRAW_WIDTH: 1.35,
   DASH_CD: 0.75, DASH_COST: 18, DASH_DIST: 5.4, DASH_TIME: 0.2,
+  // ---- v4.4 #8 ONE SPIRIT, THREE USES: the gauge never regenerates on its own — only landing hits fills it.
+  //      Talisman Seal 20 · Spirit Draw 30 · Mend 35 (heal 24). Healing always costs the skill you were saving for.
+  SPIRIT_MAX: 100, SPIRIT_START: 35,
+  MEND_COST: 35, MEND_HEAL: 24, MEND_TIME: 0.5, MEND_APPLY: 0.28,
+  GAIN_SWORD: 7, GAIN_DRAW: 4,
+  // ---- v4.4 #4 PERFECT TIMING: F parry window 0.03-0.20 s (170 ms); its front 0.10 s (0.03-0.13) is PERFECT.
+  //      A dash / draw that slips a blow in its first 0.10 s is a PERFECT DODGE. Both arm a 2.0 s ×2 counter.
+  PARRY_COST: 8, PARRY_DUR: 0.38, PARRY_ACTIVE_START: 0.03, PARRY_WINDOW: 0.20, PARRY_PERFECT: 0.10, PARRY_CD: 0.22,
+  PERFECT_DODGE_WINDOW: 0.10, COUNTER_TIME: 2.0, COUNTER_MUL: 2,
 };
 
 const _tip = new THREE.Vector3();
@@ -25,7 +34,7 @@ export class Player {
     this.state = 'idle'; // idle | move | attack | talisman | draw | hold | dash | dead
     this.stateT = 0;
     this.maxHp = 100; this.hp = 100;
-    this.maxSpirit = 100; this.spirit = 100;
+    this.maxSpirit = PLAYER.SPIRIT_MAX; this.spirit = PLAYER.SPIRIT_START;
     this.maxStamina = 100; this.stamina = 100;
     this.cdTalisman = 0; this.cdTalismanMax = PLAYER.TAL_CD;
     this.cdDraw = 0; this.cdDrawMax = PLAYER.DRAW_CD;
@@ -40,6 +49,11 @@ export class Player {
     this.dead = false; this.deadT = 0;
     this.time = 0; this.trailOn = false;
     this.moveSpeed = 0;
+    // v4.4 perfect timing / shared spirit state
+    this.parryActive = false; this.parryDone = false; this.lastParryPerfect = false; this.parryCd = 0;
+    this.perfectDodgeDone = false; this.counterT = 0; this.counterMul = PLAYER.COUNTER_MUL;
+    this.mendDone = true;
+    this.counters = { parry: 0, perfect: 0, perfectDodge: 0, mend: 0, counterHits: 0, parryAttempts: 0 };
     this.up = {
       dmg: 1, cdRate: 1, talRadius: 1, burnMult: 1, comboMult: 1, drawCdMult: 1, drawWidth: 1,
       chain: 0, lifesteal: 0, dashCdMult: 1, dashCostMult: 1, spRegen: 1, maxHpBonus: 0,
@@ -89,10 +103,13 @@ export class Player {
 
   reset() {
     this.pos.set(1.2, 0, 8.6); this.vel.set(0, 0, 0); this.yaw = Math.PI;
-    this.maxHp = 100; this.hp = 100; this.spirit = 100; this.stamina = 100;
+    this.maxHp = 100; this.hp = 100; this.spirit = PLAYER.SPIRIT_START; this.stamina = 100;
     this.state = 'idle'; this.stateT = 0; this.dead = false; this.deadT = 0; this.invuln = 0;
     this.cdTalisman = 0; this.cdDraw = 0; this.cdDash = 0;
     this.attackT = -1; this.attackIdx = 0; this.comboQueue = false; this.comboTimer = 0; this.trailOn = false;
+    this.parryActive = false; this.parryDone = false; this.lastParryPerfect = false; this.parryCd = 0;
+    this.perfectDodgeDone = false; this.counterT = 0; this.counterMul = PLAYER.COUNTER_MUL; this.mendDone = true;
+    this.counters = { parry: 0, perfect: 0, perfectDodge: 0, mend: 0, counterHits: 0, parryAttempts: 0 };
     this.up = { dmg: 1, cdRate: 1, talRadius: 1, burnMult: 1, comboMult: 1, drawCdMult: 1, drawWidth: 1, chain: 0, lifesteal: 0, dashCdMult: 1, dashCostMult: 1, spRegen: 1, maxHpBonus: 0 };
     this.stats = { hits: 0, maxCombo: 0, comboCount: 0, comboT: 0 };
     this._clearPose();
@@ -108,10 +125,34 @@ export class Player {
 
   heal(n) { this.hp = Math.min(this.maxHp, this.hp + n); }
 
+  /** v4.4 #8: SPIRIT only comes from landing hits (sword 7 / enemy, Spirit Draw 4 / enemy); nothing regenerates over time. */
+  gainSpirit(n) {
+    if (n <= 0) return 0;
+    const before = this.spirit;
+    this.spirit = Math.min(this.maxSpirit, this.spirit + n * this.up.spRegen);
+    return this.spirit - before;
+  }
+
   hurt(n, fromX = null, fromZ = null) {
-    if (this.dead || this.invuln > 0 || this.game.state !== 'play' || this.game.god) return false;
+    if (this.dead || this.game.state !== 'play' || this.game.god) return false;
+    // v4.4 #4 PERFECT TIMING — an F parry in its active window turns the blow away; the front 100 ms is PERFECT
+    if (this.state === 'parry' && this.parryActive && !this.parryDone) {
+      const perfect = this.stateT >= PLAYER.PARRY_ACTIVE_START - 1e-6 && this.stateT <= PLAYER.PARRY_ACTIVE_START + PLAYER.PARRY_PERFECT + 1e-6;
+      this.game.onPlayerParry(perfect, n, fromX, fromZ, this.stateT);
+      return false;
+    }
+    if (this.invuln > 0) {
+      // v4.4 #4 — just-dodge: a blow that sweeps through the first 100 ms of dash / draw i-frames is PERFECT
+      if (!this.perfectDodgeDone && this.stateT <= PLAYER.PERFECT_DODGE_WINDOW + 1e-6 && (this.state === 'dash' || this.state === 'draw')) {
+        this.perfectDodgeDone = true;
+        this.game.onPerfectDodge(n, fromX, fromZ);
+      }
+      return false;
+    }
     this.hp = Math.max(0, this.hp - n);
     this.invuln = 0.65; this.hurtFlash = 0.3;
+    // v4.4: an early / late parry that misses its window is punished — the guard breaks into a flinch
+    if (this.state === 'parry') { this.state = 'idle'; this.stateT = 0; this.parryActive = false; }
     this.hud.damage(this.pos.x, 2.0, this.pos.z, `-${Math.round(n)}`, 'player');
     this.audio.hurt(); this.effects.shake(0.22, 0.22);
     this.effects.hitSparks(this.pos.x, 1.2, this.pos.z, 0, 0, 8, [1.0, 0.2, 0.2], 4);
@@ -160,6 +201,8 @@ export class Player {
       }
       // lifesteal
       if (this.up.lifesteal > 0) this.heal(this.up.lifesteal * res.hits);
+      // v4.4 #8: landing sword hits are the only way to fill SPIRIT (+7 per enemy struck)
+      this.gainSpirit(PLAYER.GAIN_SWORD * res.hits);
       // combo counter
       this.stats.comboT = 2.4; this.stats.comboCount++; if (this.stats.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.stats.comboCount;
     }
@@ -194,7 +237,7 @@ export class Player {
       tx = t.x; tz = t.z;
     }
     this.drawTo.set(tx, 0, tz);
-    this.state = 'draw'; this.stateT = 0; this.drawHitDone = false;
+    this.state = 'draw'; this.stateT = 0; this.drawHitDone = false; this.perfectDodgeDone = false;
     this.spirit = Math.max(0, this.spirit - PLAYER.DRAW_COST); this.spiritDelay = 0.7;
     this.cdDrawMax = PLAYER.DRAW_CD; this.cdDraw = PLAYER.DRAW_CD * this.up.drawCdMult;
     this.invuln = Math.max(this.invuln, PLAYER.DRAW_TIME + PLAYER.DRAW_HOLD + 0.05);
@@ -218,7 +261,7 @@ export class Player {
     const l = Math.hypot(dx, dz) || 1;
     this.dashDir.set(dx / l, dz / l);
     this.dashFrom.copy(this.pos);
-    this.state = 'dash'; this.stateT = 0;
+    this.state = 'dash'; this.stateT = 0; this.perfectDodgeDone = false;
     this.invuln = Math.max(this.invuln, 0.30);
     this.stamina = Math.max(0, this.stamina - PLAYER.DASH_COST * this.up.dashCostMult); this.staminaDelay = 0.45;
     this.cdDashMax = PLAYER.DASH_CD; this.cdDash = PLAYER.DASH_CD * this.up.dashCdMult;
@@ -228,6 +271,31 @@ export class Player {
     this.hud.pulse('dash');
   }
 
+  /** v4.4 #4 F — Spirit Ward parry: a sharp raised-blade guard, 0.03-0.20 s active, first 0.10 s PERFECT. */
+  _startParry() {
+    if (this.parryCd > 0 || this.stamina < PLAYER.PARRY_COST) return false;
+    this._faceAim();
+    this.stamina = Math.max(0, this.stamina - PLAYER.PARRY_COST); this.staminaDelay = 0.45;
+    this.parryCd = PLAYER.PARRY_CD;
+    this.state = 'parry'; this.stateT = 0; this.parryActive = false; this.parryDone = false; this.lastParryPerfect = false;
+    this.counters.parryAttempts++;
+    this._play('Interact', 0.03, 3.6, true);
+    this.audio.parrySwing();
+    return true;
+  }
+
+  /** v4.4 #8 R — MEND: the same SPIRIT gauge (35) spent on a short heal (+24 vitality at 0.28 s), committed for 0.5 s. */
+  _startMend() {
+    if (this.hp >= this.maxHp || this.spirit < PLAYER.MEND_COST) return false;
+    this._faceAim();
+    this.state = 'mend'; this.stateT = 0; this.mendDone = false;
+    this.spirit = Math.max(0, this.spirit - PLAYER.MEND_COST); this.spiritDelay = 0.7;
+    this._play('Interact', 0.06, 2.4, true);
+    this.audio.mend();
+    this.hud.pulse('mend');
+    return true;
+  }
+
   // ── main update ──
   update(dt, input, time) {
     this.time = time;
@@ -235,10 +303,11 @@ export class Player {
     this.cdTalisman = Math.max(0, this.cdTalisman - dt * this.up.cdRate);
     this.cdDraw = Math.max(0, this.cdDraw - dt * this.up.cdRate);
     this.cdDash = Math.max(0, this.cdDash - dt * this.up.cdRate);
+    if (this.parryCd > 0) this.parryCd = Math.max(0, this.parryCd - dt);
+    if (this.counterT > 0) this.counterT = Math.max(0, this.counterT - dt);
     if (this.comboTimer > 0) { this.comboTimer -= dt; if (this.comboTimer <= 0) this.attackIdx = 0; }
     if (this.stats.comboT > 0) { this.stats.comboT -= dt; if (this.stats.comboT <= 0) this.stats.comboCount = 0; }
-    // resources
-    this.spirit = Math.min(this.maxSpirit, this.spirit + PLAYER_REGEN_SPIRIT * this.up.spRegen * dt);
+    // resources — v4.4 #8: SPIRIT has NO passive regeneration (the gauge only fills from landing hits); stamina still recovers
     this.staminaDelay = Math.max(0, this.staminaDelay - dt);
     if (this.staminaDelay <= 0) this.stamina = Math.min(this.maxStamina, this.stamina + 26 * dt);
 
@@ -297,6 +366,8 @@ export class Player {
           this.effects.talismanScraps(this.pos.x, 1.0, this.pos.z, 14, 5.5);
           this.effects.ring(this.pos.x, 0.1, this.pos.z, 0.5, 4.2, 0.36, 0xff4040, 0.95);
           if (this.up.lifesteal > 0) this.heal(this.up.lifesteal * res.hits);
+          // v4.4 #8: the Spirit Draw feeds a little SPIRIT back per enemy pierced (+4)
+          this.gainSpirit(PLAYER.GAIN_DRAW * res.hits);
           this.stats.comboCount += res.hits; if (this.stats.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.stats.comboCount; this.stats.comboT = 2.4;
         } else { this.effects.shake(0.18, 0.2); }
       }
@@ -322,6 +393,24 @@ export class Player {
       this.pos.x = t.x; this.pos.z = t.z;
       if (Math.random() < 0.85) this.effects.afterimage(this.pos.x, this.pos.z, 0.36, this.yaw, 0xff3a30, 0.95);
       if (this.stateT >= PLAYER.DASH_TIME) { this.state = 'idle'; this.stateT = 0; this._play('Idle_Loop', 0.12, 1); }
+    } else if (this.state === 'parry') {
+      busy = true;
+      this.parryActive = this.stateT >= PLAYER.PARRY_ACTIVE_START && this.stateT <= PLAYER.PARRY_WINDOW;
+      if (this.stateT >= PLAYER.PARRY_DUR) { this.parryActive = false; this.state = 'idle'; this.stateT = 0; this._play('Idle_Loop', 0.12, 1); }
+    } else if (this.state === 'parry_success') {
+      busy = true;
+      if (this.stateT >= 0.32) { this.state = 'idle'; this.stateT = 0; this._play('Idle_Loop', 0.1, 1); }
+    } else if (this.state === 'mend') {
+      busy = true;
+      if (!this.mendDone && this.stateT >= PLAYER.MEND_APPLY) {
+        this.mendDone = true;
+        this.heal(PLAYER.MEND_HEAL);
+        this.counters.mend++;
+        this.effects.ring(this.pos.x, 0.1, this.pos.z, 0.4, 2.6, 0.34, 0xffd27a, 0.85);
+        this.effects.flash(this.pos.x, 1.2, this.pos.z, 0xffd27a, 2.4, 0.24);
+        this.effects.emberBurst(this.pos.x, 1.1, this.pos.z, 12, [1.0, 0.85, 0.45], 2.6, 2.6);
+      }
+      if (this.stateT >= PLAYER.MEND_TIME) { this.state = 'idle'; this.stateT = 0; this._play('Idle_Loop', 0.14, 1); }
     }
 
     if (!busy) {
@@ -329,6 +418,8 @@ export class Player {
       if (input.attackPressed) { this._startAttack(this.comboTimer > 0 ? Math.min(2, this.attackIdx + 1) : 0); }
       else if ((input.talismanPressed || input.talismanHeld) && this.cdTalisman <= 0 && this.spirit >= PLAYER.TAL_COST) { this._startTalisman(); }
       else if (input.drawPressed && this.cdDraw <= 0 && this.spirit >= PLAYER.DRAW_COST) { this._startDraw(); }
+      else if (input.parryPressed) { this._startParry(); if (this.state !== 'parry' && (input.dashPressed && this.cdDash <= 0 && this.stamina >= PLAYER.DASH_COST * this.up.dashCostMult)) this._startDash(); }
+      else if (input.mendPressed && this.spirit >= PLAYER.MEND_COST && this.hp < this.maxHp) { this._startMend(); }
       else if (input.dashPressed && this.cdDash <= 0 && this.stamina >= PLAYER.DASH_COST * this.up.dashCostMult) { this._startDash(); }
       else {
         // movement
@@ -392,5 +483,3 @@ export class Player {
     for (const c of this.cloth) c.update(this.time, sway, 1 + this.moveSpeed * 0.12);
   }
 }
-
-const PLAYER_REGEN_SPIRIT = 13;

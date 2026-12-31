@@ -8,7 +8,7 @@ export class Hud {
       hpFill: $('hpFill'), hpGhost: $('hpGhost'), staminaFill: $('staminaFill'),
       estusCount: $('estusCount'), estusBox: $('estusBox'),
       emberFill: $('emberFill'), emberVal: $('emberVal'), emberBar: $('emberBar'),
-      skillE: $('skillE'), skillQ: $('skillQ'), cdE: $('cdE'), cdQ: $('cdQ'),
+      skillE: $('skillE'), skillQ: $('skillQ'), skillG: $('skillG'), cdE: $('cdE'), cdQ: $('cdQ'), cdG: $('cdG'),
       skillBar: $('skillBar'),
       combo: $('comboCounter'), comboHits: $('comboHits'), comboName: $('comboName'), comboChain: $('comboChain'),
       hudBoss: $('hudBoss'), bossFill: $('bossFill'), bossGhost: $('bossGhost'),
@@ -20,11 +20,15 @@ export class Hud {
       startScreen: $('startScreen'), endScreen: $('endScreen'),
       endEyebrow: $('endEyebrow'), endTitle: $('endTitle'), endSub: $('endSub'), endStats: $('endStats'),
       endCrest: $('endCrest'), endBtn: $('endBtn'),
-      pausedNote: $('pausedNote'), hurtFlash: $('hurtFlash'),
+      pausedNote: $('pausedNote'), hurtFlash: $('hurtFlash'), perfectFlash: $('perfectFlash'),
+      floatWord: $('floatWord'), retryHint: $('retryHint'),
+      nearMiss: $('nearMiss'), nmLabel: $('nmLabel'), nmTag: $('nmTag'), nmFill: $('nmFill'),
+      nmBestMark: $('nmBestMark'), nmNow: $('nmNow'), nmBestVal: $('nmBestVal'), nmLine: $('nmLine'),
       titleSigils: $('titleSigils'), oathCodex: $('oathCodex'), oathCodexList: $('oathCodexList'),
       titleProgress: $('titleProgress'),
     };
     this.hpGhost = 100; this.bossGhost = 1000;
+    this.pflash = 0; this._floatT = 0; this.floatWordText = '';
     this.bannerT = 0;
     this.flash = 0;
     this.bossVisible = false;
@@ -61,11 +65,13 @@ export class Hud {
     const qp = s.qMaxCd > 0 ? Math.max(0, Math.min(1, s.qCd / s.qMaxCd)) : 0;
     if (this.el.cdE) this.el.cdE.style.height = (ep * 100).toFixed(1) + '%';
     if (this.el.cdQ) this.el.cdQ.style.height = (qp * 100).toFixed(1) + '%';
-    const state = (s.eReady ? '1' : '0') + (s.qReady ? '1' : '0') + (s.eCd > 0 ? '1' : '0') + (s.qCd > 0 ? '1' : '0');
+    const state = (s.eReady ? '1' : '0') + (s.qReady ? '1' : '0') + (s.eCd > 0 ? '1' : '0') + (s.qCd > 0 ? '1' : '0') + (s.mendReady ? '1' : '0');
     if (state !== this._skillState) {
       this._skillState = state;
       if (this.el.skillE) { this.el.skillE.classList.toggle('ready', !!s.eReady); this.el.skillE.classList.toggle('cooling', s.eCd > 0); this.el.skillE.classList.toggle('low', !s.eReady && !(s.eCd > 0)); }
       if (this.el.skillQ) { this.el.skillQ.classList.toggle('ready', !!s.qReady); this.el.skillQ.classList.toggle('cooling', s.qCd > 0); this.el.skillQ.classList.toggle('low', !s.qReady && !(s.qCd > 0)); }
+      // v4.4 MEND — the third use of the same EMBER gauge: burns EMBER 60 for a short heal
+      if (this.el.skillG) { this.el.skillG.classList.toggle('ready', !!s.mendReady); this.el.skillG.classList.toggle('low', !s.mendReady); }
     }
   }
 
@@ -170,6 +176,25 @@ export class Hud {
 
   hurt(strength = 0.8) { this.flash = Math.max(this.flash, strength); }
 
+  /** v4.4: 2-frame gold flash on a perfect parry (opacity decays in ~0.034 s ≈ 2 frames at 60 fps). */
+  perfectFlash() { if (!this.el.perfectFlash) return; this.pflash = 0.034; this.el.perfectFlash.style.opacity = '0.9'; }
+
+  /** v4.4: one floating word (PERFECT / ×2) at a screen point, rising and fading once. */
+  floatWord(text, x, y, kind = 'perfect') {
+    const el = this.el.floatWord; if (!el) return;
+    this.floatWordText = text;
+    el.textContent = text;
+    el.className = 'float-word ' + kind;
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
+    void el.offsetWidth;
+    el.classList.add('show');
+    this._floatT = 0.9;
+  }
+
+  /** v4.4: the retry affordance during the death cam / defeat screen. */
+  setRetryHint(v) { if (this.el.retryHint) this.el.retryHint.hidden = !v; }
+
   setStart(v) {
     this.el.startScreen.classList.toggle('out', !v);
     if (v) this.el.startScreen.hidden = false;
@@ -218,7 +243,33 @@ export class Hud {
       this.el.endSub.innerHTML = 'Six oaths, and nothing left to hold him.<br>The hall is only stone now.';
     }
     if (this.el.endCrest) this.el.endCrest.classList.toggle('show', isB);
-    if (this.el.endBtn) this.el.endBtn.innerHTML = 'WALK THE HALL AGAIN <span>ENTER</span>';
+    if (this.el.endBtn) this.el.endBtn.innerHTML = kind === 'defeat' ? 'RETRY <span>R</span>' : 'WALK THE HALL AGAIN <span>ENTER</span>';
+    // v4.4 #13 NEAR-MISS BAR — honest boss-HP progress (0-100%) against the stored best attempt
+    const nm = stats && stats.nearMiss;
+    if (this.el.nearMiss) {
+      if (kind === 'defeat' && nm) {
+        const pct = Math.max(0, Math.min(100, nm.pct || 0));
+        const best = Math.max(0, Math.min(100, nm.best || 0));
+        const prev = Math.max(0, Math.min(100, nm.prevBest || 0));
+        const gap = Math.max(0, best - pct);
+        this.el.nearMiss.hidden = false;
+        this.el.nearMiss.classList.toggle('newbest', !!nm.newBest);
+        this.el.nmFill.style.width = pct.toFixed(1) + '%';
+        this.el.nmBestMark.style.left = best.toFixed(2) + '%';
+        this.el.nmNow.textContent = Math.round(pct) + '%';
+        this.el.nmBestVal.textContent = 'BEST ' + (best > 0 ? Math.round(best) + '%' : '—');
+        this.el.nmTag.textContent = nm.newBest ? 'NEW BEST' : 'BEST ' + (best > 0 ? Math.round(best) + '%' : '—');
+        this.el.nmLabel.textContent = 'WARDEN BROKEN';
+        let line;
+        if (nm.newBest) line = prev > 0 ? 'NEW BEST — ' + (pct - prev).toFixed(1) + '% DEEPER' : 'FIRST MARK SET';
+        else if (gap <= 0.05) line = best <= 0 ? 'NO WOUNDS LANDED' : 'MATCHED YOUR BEST';
+        else if (gap <= 15) line = 'ALMOST THERE — ' + gap.toFixed(1) + '% SHORT';
+        else line = gap.toFixed(1) + '% SHORT OF BEST';
+        this.el.nmLine.textContent = line;
+      } else {
+        this.el.nearMiss.hidden = true;
+      }
+    }
     if (stats) {
       const total = stats.endingsTotal ?? 2;
       const found = stats.endingsFound ?? 0;
@@ -276,6 +327,14 @@ export class Hud {
       this.flash = Math.max(0, this.flash - dt * 2.4);
       this.el.hurtFlash.style.opacity = (this.flash * 0.9).toFixed(3);
     }
+    if (this.pflash > 0) {
+      this.pflash = Math.max(0, this.pflash - dt);
+      if (this.el.perfectFlash) this.el.perfectFlash.style.opacity = this.pflash > 0 ? (0.9 * this.pflash / 0.034).toFixed(3) : '0';
+    }
+    if (this._floatT > 0) {
+      this._floatT -= dt;
+      if (this._floatT <= 0 && this.el.floatWord) this.el.floatWord.classList.remove('show');
+    }
   }
 
   resetTransient() {
@@ -293,5 +352,10 @@ export class Hud {
     if (this.el.dmgNum) this.el.dmgNum.classList.remove('show');
     this._dmgT = 0;
     this._oathState = '';
+    this.pflash = 0; this._floatT = 0; this.floatWordText = '';
+    if (this.el.perfectFlash) this.el.perfectFlash.style.opacity = '0';
+    if (this.el.floatWord) this.el.floatWord.classList.remove('show');
+    this.setRetryHint(false);
+    if (this.el.nearMiss) this.el.nearMiss.hidden = true;
   }
 }

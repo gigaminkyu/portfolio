@@ -41,6 +41,22 @@ function drawIcon(canvas, kind) {
     g.strokeStyle = 'rgba(255,240,220,0.9)'; g.lineWidth = 2.5;
     g.beginPath(); g.moveTo(8, 40); g.quadraticCurveTo(34, 31, 58, 19); g.stroke();
     g.fillStyle = '#dcb848'; g.fillRect(44, 42, 7, 12); g.fillRect(52, 36, 5, 9);
+  } else if (kind === 'parry') {
+    // v4.4: raised blade + gold crossguard + crimson deflect arc + spark
+    g.strokeStyle = '#cfe2ff'; g.lineWidth = 4;
+    g.beginPath(); g.moveTo(32, 8); g.lineTo(32, 54); g.stroke();
+    g.strokeStyle = '#c8a85a'; g.lineWidth = 4;
+    g.beginPath(); g.moveTo(18, 41); g.lineTo(46, 41); g.stroke();
+    g.strokeStyle = '#ff5a48'; g.lineWidth = 2.5;
+    g.beginPath(); g.arc(32, 34, 21, -0.95, 0.0); g.stroke();
+    g.fillStyle = '#ffe6a8'; g.fillRect(29, 24, 6, 6);
+  } else if (kind === 'mend') {
+    // v4.4: gold spirit-drop over a rising vitality pulse
+    g.strokeStyle = '#c8a85a'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(32, 7); g.quadraticCurveTo(50, 26, 32, 40); g.quadraticCurveTo(14, 26, 32, 7); g.stroke();
+    g.fillStyle = 'rgba(220,184,72,0.5)'; g.beginPath(); g.arc(32, 26, 6, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#e2b85e'; g.lineWidth = 3.5;
+    g.beginPath(); g.moveTo(8, 50); g.lineTo(20, 50); g.lineTo(26, 42); g.lineTo(34, 57); g.lineTo(40, 49); g.lineTo(56, 49); g.stroke();
   } else {
     g.strokeStyle = '#8fc0ff'; g.lineWidth = 4;
     for (let i = 0; i < 3; i++) { g.globalAlpha = 1 - i * 0.28; g.beginPath(); g.moveTo(12 + i * 12, 18); g.lineTo(26 + i * 12, 32); g.lineTo(12 + i * 12, 46); g.stroke(); }
@@ -66,11 +82,19 @@ export class Hud {
       talisman: { el: $('sk-talisman'), cd: $('sk-talisman').querySelector('.cd'), t: $('sk-talisman').querySelector('.cdt') },
       draw: { el: $('sk-draw'), cd: $('sk-draw').querySelector('.cd'), t: $('sk-draw').querySelector('.cdt') },
       dash: { el: $('sk-dash'), cd: $('sk-dash').querySelector('.cd'), t: $('sk-dash').querySelector('.cdt') },
+      parry: { el: $('sk-parry'), cd: $('sk-parry').querySelector('.cd'), t: $('sk-parry').querySelector('.cdt') },
+      mend: { el: $('sk-mend'), cd: $('sk-mend').querySelector('.cd'), t: $('sk-mend').querySelector('.cdt') },
     };
     drawIcon(this.skills.combo.el.querySelector('canvas'), 'combo');
     drawIcon(this.skills.talisman.el.querySelector('canvas'), 'talisman');
     drawIcon(this.skills.draw.el.querySelector('canvas'), 'draw');
     drawIcon(this.skills.dash.el.querySelector('canvas'), 'dash');
+    drawIcon(this.skills.parry.el.querySelector('canvas'), 'parry');
+    drawIcon(this.skills.mend.el.querySelector('canvas'), 'mend');
+    // v4.4: floating word, perfect flash, combo meter, near-miss bar
+    this.flashEl = $('perfect-flash'); this.floatWordEl = $('float-word');
+    this.comboEl = $('combo'); this.comboNEl = $('combo-n'); this.comboFillEl = $('combo-fill');
+    this.pflash = 0; this._floatT = 0; this.floatWordText = ''; this._comboOn = false; this._comboN = '';
     // damage number DOM pool
     for (let i = 0; i < 26; i++) {
       const el = document.createElement('div'); el.className = 'dnum'; el.style.opacity = '0'; el.style.display = 'none';
@@ -81,6 +105,15 @@ export class Hud {
   }
 
   setMode(mode) {
+    if (mode === 'dead') {
+      // v4.4: a clean death card — no stray damage numbers, toasts, combo meter, float word or wave banner bleeding through
+      for (const d of this.dnums) { d.on = false; d.el.style.display = 'none'; d.el.style.opacity = '0'; }
+      this.toastLayer.innerHTML = ''; this.toasts = [];
+      this._comboOn = false; this._comboN = ''; if (this.comboEl) this.comboEl.classList.remove('show', 'hot');
+      if (this.floatWordEl) this.floatWordEl.classList.remove('show');
+      if (this.bannerEl) this.bannerEl.classList.add('hidden');
+      this.bannerT = 0;
+    }
     this.hud.classList.toggle('hidden', mode === 'title');
     this.title.classList.toggle('hidden', mode !== 'title');
     this.cards.classList.toggle('hidden', mode !== 'cards');
@@ -140,6 +173,49 @@ export class Hud {
     s.el.classList.remove('pulse'); void s.el.offsetWidth; s.el.classList.add('pulse');
   }
 
+  /** v4.4: 2-frame gold flash on a PERFECT parry / just-dodge (opacity decays in 0.034 s ≈ 2 frames at 60 fps). */
+  perfectFlash() { this.pflash = 0.034; if (this.flashEl) this.flashEl.style.opacity = '0.9'; }
+
+  /** v4.4: one floating word (PERFECT) at a screen point, rising and fading once. */
+  floatWord(text, x, y) {
+    const el = this.floatWordEl; if (!el) return;
+    this.floatWordText = text; el.textContent = text;
+    el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px';
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    this._floatT = 0.9;
+  }
+
+  /** v4.4 #13: fill the death-screen near-miss bar from an honest run-progress record. */
+  showNearMiss(run) {
+    if (!run) return;
+    const pct = clamp(run.pct || 0, 0, 100), best = clamp(run.best || 0, 0, 100), prev = clamp(run.prevBest || 0, 0, 100);
+    const gap = Math.max(0, best - pct);
+    const box = $('dead-near'); if (!box) return;
+    box.classList.toggle('newbest', !!run.newBest);
+    $('nm-fill').style.width = pct.toFixed(1) + '%';
+    $('nm-best').style.left = best.toFixed(2) + '%';
+    $('nm-now').textContent = Math.round(pct) + '%';
+    $('nm-best-val').textContent = 'BEST ' + (best > 0 ? Math.round(best) + '%' : '\u2014');
+    $('nm-tag').textContent = run.newBest ? 'NEW BEST' : 'BEST ' + (best > 0 ? Math.round(best) + '%' : '\u2014');
+    $('nm-label').textContent = 'NIGHT PROGRESS';
+    const gapText = run.newBest ? (prev > 0 ? 'NEW BEST \u2014 ' + (pct - prev).toFixed(1) + '% DEEPER' : 'FIRST MARK SET')
+      : (gap <= 0.05 ? (best <= 0 ? 'NO GROUND GAINED' : 'MATCHED YOUR BEST') : (gap <= 15 ? 'ALMOST THERE \u2014 ' + gap.toFixed(1) + '% SHORT' : gap.toFixed(1) + '% SHORT OF BEST'));
+    $('nm-line').textContent = (run.boss ? 'WARDEN ' + Math.round(run.bossPct) + '% BROKEN \u00b7 ' : '') + gapText;
+  }
+
+  /** v4.4 #14: wipe every transient visual before an instant retry (no leftover numbers, toasts, banners, flashes). */
+  resetTransient() {
+    this.pflash = 0; this._floatT = 0; this.floatWordText = '';
+    if (this.flashEl) this.flashEl.style.opacity = '0';
+    if (this.floatWordEl) { this.floatWordEl.classList.remove('show'); this.floatWordEl.textContent = ''; }
+    this._comboOn = false; this._comboN = '';
+    if (this.comboEl) this.comboEl.classList.remove('show', 'hot');
+    for (const d of this.dnums) { d.on = false; d.el.style.display = 'none'; d.el.style.opacity = '0'; }
+    this.toastLayer.innerHTML = ''; this.toasts = [];
+    if (this.bannerEl) { this.bannerEl.classList.add('hidden'); this.bannerEl.classList.remove('fade'); }
+    this.bannerT = 0;
+  }
+
   update(dt, game, camera, W, H) {
     this._tickBanner(dt);
     const p = game.player;
@@ -163,6 +239,28 @@ export class Hud {
       const k = p.attackT >= 0 ? clamp(p.attackT / p.attackDur, 0, 1) : 0;
       s.cd.style.setProperty('--p', `${(k * 360).toFixed(0)}deg`);
       s.t.textContent = '';
+    }
+    // v4.4: parry / mend have no cooldown dial — they light up when affordable
+    if (this.skills.parry) this.skills.parry.el.classList.toggle('ready', p.parryCd <= 0 && p.stamina >= 8);
+    if (this.skills.mend) this.skills.mend.el.classList.toggle('ready', p.spirit >= 35 && p.hp < p.maxHp);
+    // v4.4 #3 combo meter: big count + a thin 2.4 s bar that every hit refills
+    const cst = p.stats;
+    const cOn = cst.comboCount >= 2 && cst.comboT > 0 && game.state === 'play';
+    if (cOn !== this._comboOn) { this._comboOn = cOn; if (this.comboEl) this.comboEl.classList.toggle('show', cOn); }
+    if (cOn) {
+      const ct = String(cst.comboCount);
+      if (ct !== this._comboN) { this._comboN = ct; if (this.comboNEl) this.comboNEl.textContent = ct; }
+      if (this.comboEl) this.comboEl.classList.toggle('hot', cst.comboCount >= 10);
+      if (this.comboFillEl) this.comboFillEl.style.width = (clamp(cst.comboT / 2.4, 0, 1) * 100).toFixed(1) + '%';
+    }
+    // v4.4: perfect flash (2 frames) + floating word lifetime
+    if (this.pflash > 0) {
+      this.pflash = Math.max(0, this.pflash - dt);
+      if (this.flashEl) this.flashEl.style.opacity = this.pflash > 0 ? (0.9 * this.pflash / 0.034).toFixed(3) : '0';
+    }
+    if (this._floatT > 0) {
+      this._floatT -= dt;
+      if (this._floatT <= 0 && this.floatWordEl) this.floatWordEl.classList.remove('show');
     }
 
     // boss bar

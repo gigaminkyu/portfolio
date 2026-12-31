@@ -61,6 +61,22 @@ const HITSTOP = { light: [0.045, 0.06, 0.075], heavy: 0.095, parry: 0.13, ripost
 // ---- v4.1 affordance pass — the cross glint fires this long before a parryable strike lands, so a press on the glint
 //      lands inside the 0.03–0.20 s parry window (0.16 s lead → hit arrives ≈ 0.15-0.18 s after the press)
 const PARRY_GLINT_LEAD = 0.16;
+// ---- v4.4 ADDICTION PASS: #4 perfect timing · #8 one gauge two uses · #13 near-miss · #14 instant retry
+//   PARRY: the generous window is 0.03-0.20 s after the press (170 ms); the PERFECT sub-window is the first
+//   100 ms of it (0.03-0.13 s). Pressing on the pre-strike glint (160 ms early) lands in the general window;
+//   waiting a beat and pressing into the blow itself earns PERFECT.
+const PARRY_ACTIVE_START = 0.03;
+const PERFECT_PARRY = 0.10;               // 100 ms perfect sub-window (inside the card's 80-120 ms range)
+const HITSTOP_PERFECT_PARRY = 0.17;       // micro hit-stop on top of the 130 ms parry
+const PERFECT_POSTURE_MULT = 2;           // 50 -> 100 posture: a perfect parry breaks the Warden outright
+const PERFECT_EMBER_MULT = 2;             // 24 -> 48 EMBER
+const PERFECT_COUNTER_WINDOW = 2.0;       // seconds to land the ×2 counter after a perfect parry
+const PERFECT_RIPOSTE_MULT = 2;           // 110 -> 220 riposte execution
+//   EMBER is one gauge with three mouths: Cinder 40 · Lance 35 · Mend 60 (heal 30). There is never enough for both.
+const MEND_COST = 60;
+const MEND_HEAL = 30;
+const MEND_DUR = 0.5;
+const MEND_APPLY_T = 0.25;
 // ---- v4.2 graphical / hit-feel pass (steering 2026-12-28): squash & stretch · hit reaction · motion blur
 //   muted souls-like elastic, never cartoonish: body squash ≤ 9.5 % (boss) / 7.5 % (player), ~140 ms decay
 const V42_SQUASH = { playerMax: 0.075, bossMax: 0.095, dur: 0.14, kneelBoss: 0.22 };
@@ -160,6 +176,9 @@ export class Game {
     this.quality = 'mid';
     this.vow = 'none';
     this.playerParryWindow = 0.20;
+    // v4.4: perfect-parry telemetry + the last near-miss record shown on the death screen
+    this.lastParryPerfect = false;
+    this.lastNearMiss = null;
     // v4.1 affordance: parry-window glint state (set when the Warden's blade / chest rune flashes before a parryable strike)
     this.parryGlint = { active: false, t: 0, dur: 0.20, kind: '', stateDur: 0, lead: 0, x: 0, y: 0, z: 0, chest: [0, 0, 0] };
     this.parryGlintCount = 0;
@@ -219,6 +238,8 @@ export class Game {
       attackMult: 1, dashDir: { x: 0, z: -1 }, dashDist: 0,
       chainFrom: null, chainT: 0, ripStep: null, ghostN: 0,
       lastParryT: -9, parryWindow: 0.20, parrySpam: false, lastAttackT: -9,
+      // v4.4: perfect-parry counter window (×2 on the next riposte / counter hit) + mend cast state
+      perfectCounterT: 0, lastParryPerfect: false, mendDone: true, mendHeal: 0, mendHealed: 0,
       // v3.1 motion physics: gait blend (0 idle … 1 sprint), stride phase, banking roll, settle timer
       gait: 0, gaitPhase: 0, bank: 0, turnRate: 0, settleT: 0, prevGait: 0, sprintT: 0,
       // v4.0 dodge / feel: quickstep vs roll, perfect dodge, counter-step window, oneshot guard, drift assist
@@ -310,6 +331,8 @@ export class Game {
       lightCount: 0, heavyCount: 0, hitCount: 0, dodgeCount: 0,
       pillarShatterCount: 0, crateBreakCount: 0, brazierToppleCount: 0, blockedCount: 0,
       bossStaggerCount: 0, phase2Count: 0, estusUsed: 0,
+      // v4.4
+      parryPerfectCount: 0, parryNormalCount: 0, perfectRiposteCount: 0, perfectCounterHits: 0, mendCount: 0,
       // v2 arts
       thrustCount: 0, sunderCount: 0, rollSlashCount: 0, riposteCount: 0,
       cinderCount: 0, lanceCount: 0, chainCount: 0, vaultCleaveCount: 0, lanceGhostCount: 0,
@@ -579,12 +602,13 @@ export class Game {
 
   // ================================================================ v3 profile / vow / oaths
   loadProfile() {
-    const def = { bestTime: 0, clears: 0, endings: 0, seenIntro: false, seenTutorial: false, quality: '', volume: { master: 1, music: 1, sfx: 1 }, muted: false, inscriptions: [], telemetry: { deaths: 0, oathOrder: [], endings: [] } };
+    const def = { bestTime: 0, clears: 0, endings: 0, bestBossPct: 0, seenIntro: false, seenTutorial: false, quality: '', volume: { master: 1, music: 1, sfx: 1 }, muted: false, inscriptions: [], telemetry: { deaths: 0, oathOrder: [], endings: [] } };
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PROFILE_KEY) : null;
       if (!raw) return def;
       const p = JSON.parse(raw);
       def.bestTime = Number(p.bestTime) || 0; def.clears = Number(p.clears) || 0; def.endings = Number(p.endings) || 0;
+      def.bestBossPct = Math.max(0, Math.min(100, Number(p.bestBossPct) || 0));
       def.seenIntro = !!p.seenIntro; def.seenTutorial = !!p.seenTutorial; def.quality = p.quality || ''; def.muted = !!p.muted;
       if (p.volume) { def.volume.master = p.volume.master ?? 1; def.volume.music = p.volume.music ?? 1; def.volume.sfx = p.volume.sfx ?? 1; }
       if (Array.isArray(p.inscriptions)) def.inscriptions = p.inscriptions.slice(0, 6);
@@ -743,7 +767,7 @@ export class Game {
       document.body.style.removeProperty('--killcam');
       this._camInit = false; this._lowHpK = 0;
       if (this.victory) this._startEpilogue();
-      else if (this.defeat) { this.endT = 1.2; }
+      else if (this.defeat) { this.endT = 0.35; }      // v4.4 #14: the RETRY card arrives 0.35 s after the death cam (was 1.2 s)
     }
   }
 
@@ -866,6 +890,7 @@ export class Game {
     this.comboCount = 0; this.comboT = 0; this.comboLabel = ''; this.chainFlashT = 0;
     this.over = false; this.victory = false; this.defeat = false; this.endShown = false; this.endT = 0;
     this.counters = this._zeroCounters();
+    this.lastParryPerfect = false; this.lastNearMiss = null;
     this.lastAction = 'reset';
     this.lockOn = true;
     this.camYaw = 0; this.camPitch = this.touchMode ? 0.32 : 0.19;
@@ -913,6 +938,7 @@ export class Game {
     p.lastParryT = -9; p.lastAttackT = -9; p.parryWindow = 0.20; p.parrySpam = false;
     p.dodgeKind = 'roll'; p.perfectDodgeDone = false; p.perfectDodgeT = 0; p.perfectFlashT = 0;
     p.counterWindow = 0; p.counterStepT = 0; p.oneshotUsed = false; p.driftAssist = false; p.lastAimAssist = false; p.rollCancelAt = 0;
+    p.perfectCounterT = 0; p.lastParryPerfect = false; p.mendDone = true; p.mendHeal = 0; p.mendHealed = 0;
   }
 
   _resetBoss() {
@@ -1422,6 +1448,26 @@ export class Game {
     return true;
   }
 
+  /** v4.4 #8 MEND — the same EMBER gauge that feeds Cinder 40 / Lance 35 can instead be burned (60) to heal 30.
+   *  Attack hits are the only source of EMBER, so healing always costs the counter-attack you were saving for. */
+  tryMend() {
+    if (!this.started || this.over) return false;
+    const p = this.player;
+    if (p.dead || p.state === 'dead') return false;
+    if (!(p.state === 'idle' || p.state === 'run')) return false;
+    if (p.hp >= p.maxHp) { this.lastAction = 'mend_full'; return false; }
+    if (p.ember < MEND_COST) { this.audio.noStamina(); this.lastAction = 'mend_no_ember'; return false; }
+    p.lastParryT = -9;
+    p.ember -= MEND_COST; p.mendDone = false; p.mendHeal = MEND_HEAL;
+    p.state = 'mend'; p.stateT = 0; p.dur = MEND_DUR; p.buffer = null; p.bufferT = 0;
+    p.rollSlashWindow = 0; p.combo = 0;
+    this.counters.mendCount++;
+    this.lastAction = 'mend';
+    this.audio.mend();
+    this.effects.embers(new THREE.Vector3(p.pos.x, 1.0, p.pos.z), { count: 8, spread: 0.4, up: 1.4, size: 0.16, life: 0.6, color: 0xffc060 });
+    return true;
+  }
+
   tryLight() {
     if (this.killcam.active) { this.skipKillcam(); return false; }
     if (this.choiceActive) { this.chooseEnding('sunder'); return true; }
@@ -1430,7 +1476,7 @@ export class Game {
     if (p.dead || p.state === 'dead') return false;
     if (p.state === 'leap') return this.doPlunge();
     if (p.state === 'vault') { if (p.stateT >= 0.1) return this.doVaultCleave(); return false; }
-    if (p.state === 'plunge' || p.state === 'hurt' || p.state === 'knock' || p.state === 'estus'
+    if (p.state === 'plunge' || p.state === 'hurt' || p.state === 'knock' || p.state === 'estus' || p.state === 'mend'
       || p.state === 'sunder' || p.state === 'riposte' || p.state === 'thrust' || p.state === 'lance' || p.state === 'cinder') return false;
     // ★ RIPOSTE — J while the warden is posture-broken / stunned and in reach
     if (this._canRiposteNow() && (p.state === 'idle' || p.state === 'run' || p.state === 'parry_success' || p.state === 'roll_slash')) return this.startRiposte();
@@ -1849,7 +1895,9 @@ export class Game {
     const p = this.player, b = this.boss;
     const dx = b.pos.x - p.pos.x, dz = b.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1;
     const cp = new THREE.Vector3(b.pos.x - (dx / d) * 0.9, 2.6, b.pos.z - (dz / d) * 0.9);
-    const ripDmg = (b.state === 'stunned') ? RIPOSTE_STUNNED_DMG : RIPOSTE_DMG;
+    const perfectCounter = (p.perfectCounterT || 0) > 0;
+    const ripDmg = ((b.state === 'stunned') ? RIPOSTE_STUNNED_DMG : RIPOSTE_DMG) * (perfectCounter ? PERFECT_RIPOSTE_MULT : 1);
+    if (perfectCounter) { p.perfectCounterT = 0; this.counters.perfectRiposteCount++; this.counters.perfectCounterHits++; }
     if (b.state !== 'dead') {
       this.damageBoss(ripDmg, 0, 'riposte');
       this.counters.hitCount++;
@@ -1885,7 +1933,7 @@ export class Game {
       this._triggerBossReel(1.15, 0.5);
       this._bossBuckle(0.62, 1.0);
     }
-    this.announce('RIPOSTE', '', 'gold', 1.5, false, true);
+    this.announce(perfectCounter ? 'PERFECT RIPOSTE' : 'RIPOSTE', perfectCounter ? '×2' : '', 'gold', 1.5, false, true);
   }
 
   /** E — Cinder Arc: fiery fan that lights nearby braziers and shatters props. */
@@ -2179,7 +2227,17 @@ export class Game {
   playerDie() {
     const p = this.player, b = this.boss;
     p.hp = 0; p.state = 'dead'; p.stateT = 0; p.dead = true; p.y = 0; p.vy = 0;
-    this.over = true; this.defeat = true; this.endT = 1.2; this.endShown = false;
+    this.over = true; this.defeat = true; this.endT = 0.35; this.endShown = false;
+    // v4.4 #13 NEAR-MISS — record how much of the Warden's vitality this attempt broke (real boss HP only).
+    const pct = Math.max(0, Math.min(100, (1 - Math.max(0, b.hp) / b.maxHp) * 100));
+    const prevBest = Math.max(0, Math.min(100, Number(this.profile.bestBossPct) || 0));
+    const newBest = pct > prevBest + 1e-6;
+    if (newBest) this.profile.bestBossPct = +pct.toFixed(1);
+    this.lastNearMiss = {
+      pct: +pct.toFixed(1), prevBest: +prevBest.toFixed(1), best: +(this.profile.bestBossPct || 0).toFixed(1),
+      newBest, bossHp: Math.round(Math.max(0, b.hp)), bossMaxHp: b.maxHp, bossPct: +pct.toFixed(1),
+    };
+    if (newBest) try { this.saveProfile(); } catch (e) { /* */ }
     this.setBossState('idle', 0); b.cooldown = 999; b.wave = null;
     this._hideWarnings();
     this.lastAction = 'player_defeated';
@@ -2187,6 +2245,7 @@ export class Game {
     this.audio.setMusicState('defeat');
     this.effects.shake(0.5);
     this.hud.hurt(1);
+    this.hud.setRetryHint(true);          // v4.4 #14: R — RETRY is on screen from the first frame of the death cam
     this.playKillcam('death');
     this.hud.banner('YOU DIED', 'The hall keeps its keeper.', 'red', 2.0, false);
     this.bannerCd = 2.0;
@@ -2209,9 +2268,11 @@ export class Game {
       this.onParrySuccess();
       return 'parried';
     }
-    // active parry window
+    // active parry window — v4.4: the front 100 ms of the 170 ms window is PERFECT
     if (opts.parryable && p.state === 'parry' && p.parryActive && !p.parryDone) {
-      this.onParrySuccess();
+      const sincePress = p.stateT;
+      const perfect = sincePress >= PARRY_ACTIVE_START - 1e-6 && sincePress <= PARRY_ACTIVE_START + PERFECT_PARRY + 1e-6;
+      this.onParrySuccess(perfect);
       return 'parried';
     }
     // v3 NEW VOW: VOW OF THE UNBOUND — imprecise parry (0.20 - 0.34 s early) chips 40% damage, no posture
@@ -2275,12 +2336,16 @@ export class Game {
     return 'hit';
   }
 
-  onParrySuccess() {
+  onParrySuccess(perfect = false) {
     const p = this.player, b = this.boss;
     this.counters.parryCount++;
+    if (perfect) this.counters.parryPerfectCount++; else this.counters.parryNormalCount++;
+    this.lastParryPerfect = !!perfect;
+    p.lastParryPerfect = !!perfect;
     this.lastAction = 'parry';
-    // v4 parry beat: 130 ms hit-stop, 0.25 s slow-mo at 0.35×, choir ducked ~-10.5 dB + bell (audio.parry), EMBER +24
-    this.hitstop = Math.max(this.hitstop, HITSTOP.parry);
+    // v4 parry beat: 130 ms hit-stop (v4.4 PERFECT: 170 ms micro hit-stop), 0.25 s slow-mo at 0.35×, choir ducked
+    // ~-10.5 dB + bell (audio.parry), EMBER +24 (PERFECT ×2 = +48); PERFECT also arms a 2.0 s ×2 counter window
+    this.hitstop = Math.max(this.hitstop, perfect ? HITSTOP_PERFECT_PARRY : HITSTOP.parry);
     this.slowmoT = Math.max(this.slowmoT, 0.25); this.slowmoScale = 0.35;
     // v3.1 Practice Beats: a tutorial parry pays out with a longer 0.3 s slow-motion beat
     if (this.tutorial.active && this.tutorial.step === 3 && !this.tutorial.parryDone) {
@@ -2316,11 +2381,30 @@ export class Game {
     this.effects.glow(cp, { size: 0.8, life: 0.12, color: 0xfff2cc, o0: 0.14 });
     this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.3, r1: 2.4, dur: 0.3, color: 0xfff0c0, opacity: 0.72 });
     this.audio.parry();
-    this._addEmber(24);
-    // boss recoils, posture surges (KNEEL oath may cap the posture gain)
+    // v4.4 #4 PERFECT — 2-frame gold flash, high+low strike sound, float word, ×2 EMBER and ×2 posture (instant stagger),
+    // plus a 2.0 s window in which the riposte / counter hit deals ×2.
+    if (perfect) {
+      this.audio.perfectParry();
+      this.hud.perfectFlash();
+      this.effects.glint(cp, { size: 2.6, life: 0.22, color: 0xffe9a8, o0: 0.92, rot: Math.PI / 8 });
+      this.effects.shockwave({ x: p.pos.x + fx * 0.6, z: p.pos.z + fz * 0.6, r0: 0.4, r1: 3.6, dur: 0.36, color: 0xffe6a8, opacity: 0.85 });
+      p.perfectFlashT = 0.34;
+      p.perfectCounterT = PERFECT_COUNTER_WINDOW;
+      try {
+        const v = this._v2.copy(cp).project(this.camera);
+        const sw = window.innerWidth, sh = window.innerHeight;
+        this.hud.floatWord('PERFECT', (v.x * 0.5 + 0.5) * sw, (-v.y * 0.5 + 0.5) * sh - 52, 'perfect');
+      } catch (e) { /* projection is cosmetic only */ }
+    }
+    this._addEmber(perfect ? 24 * PERFECT_EMBER_MULT : 24);
+    // boss recoils, posture surges (KNEEL oath may cap the posture gain); PERFECT doubles the posture surge
     if (b.state !== 'dead') {
       b.postureTimer = 0;
-      if (b.state !== 'stagger' && b.state !== 'stunned') b.posture = Math.min(b.postureMax, b.posture + this._parryPostureGain());
+      if (b.state !== 'stagger' && b.state !== 'stunned') {
+        // PERFECT: x2 the parry posture (30 -> 60 under the KNEEL oath, 50 -> 100 without it) and never less than a full break
+        const gain = perfect ? Math.max(this._parryPostureGain() * PERFECT_POSTURE_MULT, b.postureMax) : this._parryPostureGain();
+        b.posture = Math.min(b.postureMax, b.posture + gain);
+      }
       if (b.posture >= b.postureMax) {
         this.enterBossStagger();
       } else {
@@ -2328,7 +2412,8 @@ export class Game {
         this.effects.sparks(new THREE.Vector3(b.pos.x, 3.0, b.pos.z), { count: 16, color: 0xffd27a, speed: 7, life: 0.4, size: 0.22, up: 1 });
       }
     }
-    this.announce('PARRY', '', 'gold', 0.95, true, true);
+    if (perfect) this.announce('PERFECT PARRY', 'COUNTER ×2 · J', 'gold', 1.05, true, true);
+    else this.announce('PARRY', '', 'gold', 0.95, true, true);
   }
 
   /** P2-1 hook: KNEEL oath intact -> parry posture +30 instead of +50. */
@@ -2880,6 +2965,7 @@ export class Game {
     if (p.counterWindow > 0) { p.counterWindow = Math.max(0, p.counterWindow - dt); if (p.counterWindow === 0) p.lastAction = p.lastAction === 'perfect_dodge' ? 'counter_expired' : p.lastAction; }
     if (p.perfectDodgeT > 0) p.perfectDodgeT = Math.max(0, p.perfectDodgeT - dt);
     if (p.perfectFlashT > 0) p.perfectFlashT = Math.max(0, p.perfectFlashT - dt);
+    if (p.perfectCounterT > 0) p.perfectCounterT = Math.max(0, p.perfectCounterT - dt);
     // stamina regen
     if (p.staminaDelay > 0) p.staminaDelay -= dt;
     else if (p.stamina < p.maxStamina && p.state !== 'dead') p.stamina = Math.min(p.maxStamina, p.stamina + 34 * dt);
@@ -3036,6 +3122,21 @@ export class Game {
           p.healApplied = true;
           p.hp = Math.min(p.maxHp, p.hp + p.healLeft);
           this.effects.sparks(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { count: 8, color: 0xf7dc8c, speed: 1.6, life: 0.6, size: 0.14, gravity: -1.5, up: 1.8 });
+        }
+        if (p.stateT >= p.dur) { p.state = 'idle'; p.stateT = 0; this._tryConsumeBuffer(); }
+        break;
+      }
+      case 'mend': {
+        // v4.4 #8: the EMBER payout lands mid-cast, a committed 0.5 s kneel — the price of spending attack fuel on survival
+        if (!p.mendDone && p.stateT >= MEND_APPLY_T) {
+          p.mendDone = true;
+          const before = p.hp;
+          p.hp = Math.min(p.maxHp, p.hp + p.mendHeal);
+          this.effects.glow(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { size: 2.6, life: 0.34, color: 0xffc46a, o0: 0.55 });
+          this.effects.sparks(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), { count: 14, color: 0xffd98a, speed: 2.4, life: 0.6, size: 0.16, gravity: -2.2, up: 2.2 });
+          this.effects.shockwave({ x: p.pos.x, z: p.pos.z, r0: 0.3, r1: 1.9, dur: 0.32, color: 0xffc46a, opacity: 0.7 });
+          this.lastAction = 'mend_healed';
+          p.mendHealed = +(p.hp - before).toFixed(1);
         }
         if (p.stateT >= p.dur) { p.state = 'idle'; p.stateT = 0; this._tryConsumeBuffer(); }
         break;
@@ -3605,6 +3706,17 @@ export class Game {
         armRx = -0.35; armRz = -0.2; elbowRx = -0.55;
         kneeLx = 0.15; kneeRx = 0.15;
         lambda = 26;
+        break;
+      }
+      case 'mend': {
+        // v4.4 #8: a short planted kneel — both hands gather the ember at the chest, knees bend, sword kept low
+        const k = clamp(p.stateT / p.dur, 0, 1);
+        const lift = Math.sin(Math.min(1, k * 1.5) * Math.PI * 0.5) * (1 - Math.max(0, (k - 0.72) / 0.28));
+        armLx = lerp(-0.14, -1.72, lift); armLz = lerp(-0.15, 0.24, lift); elbowLx = lerp(-0.26, -1.28, lift);
+        armRx = lerp(-0.34, -0.82, lift); armRz = lerp(-0.12, 0.3, lift); elbowRx = lerp(-0.5, -0.95, lift);
+        bodyX = 0.09 * lift; bodyY = 0.92 - 0.11 * lift; headX = 0.2 * lift; spineX = 0.07 * lift;
+        kneeLx = 0.42 * lift; kneeRx = 0.42 * lift; legLx = 0.1 * lift; legRx = -0.1 * lift;
+        lambda = 24;
         break;
       }
       case 'leap': {
@@ -4516,6 +4628,7 @@ export class Game {
       this.saveProfile();
     }
     const found = (pr.endings & 1 ? 1 : 0) + (pr.endings & 2 ? 1 : 0);
+    if (kind === 'defeat') this.hud.setRetryHint(false);
     this.hud.setEnd(kind, {
       time: this.time,
       parries: c.parryCount,
@@ -4523,6 +4636,7 @@ export class Game {
       debris: this.arena.debrisCount(),
       endingsFound: found, endingsTotal: 2,
       bestTime: pr.bestTime || 0,
+      nearMiss: kind === 'defeat' ? this.lastNearMiss : null,
     });
   }
 
@@ -4533,7 +4647,8 @@ export class Game {
     this.hud.setSkills({
       eCd: p.cdE, eMaxCd: CINDER_CD, qCd: p.cdQ, qMaxCd: LANCE_CD,
       eReady: p.ember >= CINDER_COST && p.cdE <= 0, qReady: p.ember >= LANCE_COST && p.cdQ <= 0,
-      eCost: CINDER_COST, qCost: LANCE_COST, ember: p.ember,
+      mendReady: p.ember >= MEND_COST && p.hp < p.maxHp && (p.state === 'idle' || p.state === 'run'),
+      eCost: CINDER_COST, qCost: LANCE_COST, mendCost: MEND_COST, ember: p.ember,
     });
     const chainOpen = !!(p.chainFrom && p.chainT > 0);
     this.hud.setCombo({
@@ -4565,6 +4680,7 @@ export class Game {
         else if (ctx.type === 'vault') prompt = (t ? 'ROLL button — ' : 'SPACE — ') + 'VAULT';
         else if (b.state === 'stagger') prompt = t ? 'LIGHT — RIPOSTE' : 'J — RIPOSTE';
         else if (p.hp < p.maxHp * 0.35 && p.estus > 0) prompt = (t ? 'ESTUS ×' + p.estus : 'R — ESTUS ×' + p.estus);
+        else if (p.hp < p.maxHp * 0.6 && p.ember >= MEND_COST && p.estus <= 0) prompt = (t ? 'MEND — EMBER ' + MEND_COST : 'G — MEND · EMBER ' + MEND_COST);
       }
     }
     this.hud.prompt(prompt);
@@ -4635,11 +4751,12 @@ export class Game {
       blockedCount: c.blockedCount, bossStaggerCount: c.bossStaggerCount, phase2Count: c.phase2Count,
       // ---- v2 combo / ember / skills state
       ember: Math.round(p.ember * 10) / 10, emberMax: EMBER_MAX,
+      mendCost: MEND_COST, mendHeal: MEND_HEAL, mendCount: c.mendCount, mendHealed: +(p.mendHealed || 0), mendReady: p.ember >= MEND_COST && p.hp < p.maxHp && (p.state === 'idle' || p.state === 'run'),
       skillECd: +p.cdE.toFixed(2), skillQCd: +p.cdQ.toFixed(2),
       attackKind: p.attackKind, attackIndex: p.attackIndex, attackT: +p.stateT.toFixed(3), attackHitDone: p.attackHitDone,
       playerInvuln: p.iframe, rollSlashWindow: +p.rollSlashWindow.toFixed(2),
       chainFrom: p.chainFrom, chainActive: !!(p.chainFrom && p.chainT > 0), chainT: +p.chainT.toFixed(2), attackMult: p.attackMult || 1,
-      comboHits: this.comboCount, comboLabel: this.comboLabel, chainFlash: +this.chainFlashT.toFixed(2),
+      comboHits: this.comboCount, comboLabel: this.comboLabel, comboT: +Math.max(0, this.comboT).toFixed(2), chainFlash: +this.chainFlashT.toFixed(2),
       thrustCount: c.thrustCount, sunderCount: c.sunderCount, rollSlashCount: c.rollSlashCount, riposteCount: c.riposteCount,
       cinderCount: c.cinderCount, lanceCount: c.lanceCount, chainCount: c.chainCount, vaultCleaveCount: c.vaultCleaveCount,
       lanceGhosts: c.lanceGhostCount,
@@ -4660,6 +4777,18 @@ export class Game {
       // ---- v3
       quality: this.quality, vow: this.vow, slowmoScale: this.slowmoScale, letterbox: +this.letterboxT.toFixed(2),
       playerParryWindow: +this.playerParryWindow.toFixed(2), parrySpam: !!this.player.parrySpam,
+      // ---- v4.4 addiction pass (#4 perfect timing · #13 near-miss · #14 instant retry · #8 shared EMBER)
+      parryActiveStart: PARRY_ACTIVE_START, parryPerfectWindow: PERFECT_PARRY, parryPerfectEnd: +(PARRY_ACTIVE_START + PERFECT_PARRY).toFixed(2),
+      parryPerfectCount: c.parryPerfectCount, parryNormalCount: c.parryNormalCount, lastParryPerfect: !!this.lastParryPerfect,
+      perfectCounterT: +(p.perfectCounterT || 0).toFixed(2), perfectRiposteCount: c.perfectRiposteCount, perfectCounterHits: c.perfectCounterHits,
+      perfectSfxCount: this.audio.perfectParryCount || 0, lastPerfectSfx: this.audio.lastPerfectParry || null,
+      parryPostureGain: this._parryPostureGain(), perfectPostureMult: PERFECT_POSTURE_MULT, perfectEmberMult: PERFECT_EMBER_MULT, perfectRiposteMult: PERFECT_RIPOSTE_MULT,
+      floatWord: this.hud && this.hud.el.floatWord ? this.hud.el.floatWord.textContent : '', floatWordShown: !!(this.hud && this.hud.el.floatWord && this.hud.el.floatWord.classList.contains('show')),
+      perfectFlashK: this.hud ? +this.hud.pflash.toFixed(3) : 0, retryHintVisible: !!(this.hud && this.hud.el.retryHint && !this.hud.el.retryHint.hidden),
+      bannerMain: this.hud && this.hud.el.bannerMain ? this.hud.el.bannerMain.textContent : '',
+      endBtnText: this.hud && this.hud.el.endBtn ? this.hud.el.endBtn.textContent : '',
+      nearMiss: this.lastNearMiss ? { ...this.lastNearMiss } : null, bestBossPct: +(this.profile.bestBossPct || 0).toFixed(1),
+      lastRetryMs: +(this.lastRetryMs || 0), retryCount: this.retryCount || 0,
       musicState: this.audio.state || '', audioBuses: !!(this.audio.nodes && this.audio.nodes.sfx),
       doubleStage: this.doubleStage || 0, lastBossAttack: b.lastAttack || '',
       floorY: +this._floorY(p.pos.x, p.pos.z).toFixed(2), basinActive: !!(this.arena.basinActive), chimneys: this.arena.chimneyCount ? this.arena.chimneyCount() : 0,
@@ -4780,7 +4909,7 @@ export class Game {
         pos: [this.parryGlint.x, this.parryGlint.y, this.parryGlint.z], chest: this.parryGlint.chest || [0, 0, 0],
         last: this.effects.lastGlint || null,
       },
-      parryWindow: { start: 0.03, end: this.playerParryWindow, buffered: INPUT_BUFFER },
+      parryWindow: { start: PARRY_ACTIVE_START, end: this.playerParryWindow, perfect: PERFECT_PARRY, perfectEnd: +(PARRY_ACTIVE_START + PERFECT_PARRY).toFixed(2), buffered: INPUT_BUFFER },
     };
   }
 

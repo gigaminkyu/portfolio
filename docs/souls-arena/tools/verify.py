@@ -30,10 +30,11 @@ from playwright.sync_api import sync_playwright
 
 MODE = 'live' if '--live' in sys.argv else ('docs' if '--docs' in sys.argv else 'local')
 ROOT = pathlib.Path({'local': '/workspace/work/souls-arena',
-                     'docs': '/workspace/.work/portfolio/docs/souls-arena',
+                     'docs': '/workspace/gh/portfolio/docs/souls-arena',
                      'live': '/workspace/work/souls-arena'}[MODE])
 OUT = pathlib.Path('/workspace/reports/evidence-2026-12-28')
 OUT.mkdir(parents=True, exist_ok=True)
+EV44 = pathlib.Path('/workspace/reports/evidence-2026-12-31'); EV44.mkdir(parents=True, exist_ok=True)
 PORT = 8877
 BASE = 'https://gigaminkyu.github.io/portfolio/souls-arena/'
 URL = BASE if MODE == 'live' else f'http://127.0.0.1:{PORT}/index.html'
@@ -167,7 +168,7 @@ def main():
         except Exception:
             return False
 
-    def shot(page, fname, settle_ms=320, hide_banner=True, clear_text=True):
+    def shot(page, fname, settle_ms=320, hide_banner=True, clear_text=True, out_dir=None):
         if hide_banner:
             page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.hideBanner(); const c = document.getElementById('comboCounter'); if (c) c.style.transition = 'none'; }")
         if clear_text:
@@ -187,7 +188,7 @@ def main():
         except Exception:
             pass
         page.wait_for_timeout(settle_ms)
-        path = OUT / fname
+        path = (out_dir or OUT) / fname
         for attempt in range(4):
             try:
                 page.screenshot(path=str(path))
@@ -489,15 +490,17 @@ def main():
           const r3 = g.bossAttackPlayer(80, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
           out.oneshot = { first: r2, hpAfterFirst: os1.playerHp, saved: os1.oneshotSavedCount, used: os1.oneshotUsed, action: os1.lastAction, hitstop: os1.hitstop,
                           second: r3, dead: g.player.dead, hpAfterSecond: g.player.hp, playerFlash: os1.playerFlashT };
-          // 10. parry — 130 ms · 0.25 s @ 0.35 · duck 0.30 (-10.5 dB) + bell
+          // 10. parry (NORMAL window: pressed 9 frames = 0.15 s before the blow → past the 0.13 s perfect edge) — 130 ms · 0.25 s @ 0.35 · duck 0.30 (-10.5 dB) + bell
           reset(0,-2.0,0,-4.6,true);
           g.audio.init();
-          d.pressParry(); g.step(1/60); g.step(1/60);
+          d.pressParry(); for (let i = 0; i < 9; i++) g.step(1/60);
+          const pT = +g.player.stateT.toFixed(3);
           const pr = g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
           const pa = d.getState();
           out.parry = { result: pr, count: pa.parryCount, hitstop: pa.hitstop, slowmo: pa.slowmo, scale: pa.slowmoScale,
                         duck: pa.lastDuck && { amount: pa.lastDuck.amount, db: +pa.lastDuck.db.toFixed(1), hold: pa.lastDuck.hold },
-                        bell: g.audio.lastBell, rings: g.effects.rings.filter(r => r.active).length, action: pa.lastAction };
+                        bell: g.audio.lastBell, rings: g.effects.rings.filter(r => r.active).length, action: pa.lastAction,
+                        perfect: pa.lastParryPerfect, t: pT };
           // 11. recovery roll-cancel (heavy back half)
           reset(0,-2.0,0,-4.4,false); d.attackHeavy();
           let steps = 0;
@@ -545,7 +548,7 @@ def main():
         check('v4_oneshot_second_hit_kills', F['oneshot']['second'] == 'hit' and F['oneshot']['dead'] is True and F['oneshot']['hpAfterSecond'] == 0, F['oneshot'])
         check('v4_parry_130ms_slowmo_duck_bell', F['parry']['result'] == 'parried' and abs(F['parry']['hitstop'] - 0.13) < 0.001 and abs(F['parry']['slowmo'] - 0.25) < 0.02
               and abs(F['parry']['scale'] - 0.35) < 0.01 and F['parry']['duck'] and abs(F['parry']['duck']['amount'] - 0.30) < 0.01 and F['parry']['duck']['db'] <= -10 and F['parry']['bell'] is not None
-              and F['parry']['rings'] >= 1, F['parry'])
+              and F['parry']['rings'] >= 1 and F['parry']['perfect'] is False and 0.13 < F['parry']['t'] <= 0.20, F['parry'])
         check('v4_roll_cancel_back_half', F['rollCancel']['state'] == 'roll' and F['rollCancel']['count'] == 1, F['rollCancel'])
         check('v4_riposte_150ms', F['riposte']['state'] == 'riposte' and F['riposte']['count'] == 1 and F['riposte']['hit'] == 1 and abs(F['riposte']['hitstop'] - 0.15) < 0.001 and F['riposte']['camZoom'] > 0.5, F['riposte'])
         check('v4_dir_shake_decay', F['camFx']['dirShake'] is not None and (abs(F['camFx']['dirShake']['x']) + abs(F['camFx']['dirShake']['z'])) > 0.99 and abs(F['camFx']['dirShake']['amount'] - 0.55) < 0.2 and F['camFx']['decayedTo'] < 0.05 and F['camFx']['camPunch'] > 0.2, F['camFx'])
@@ -841,9 +844,9 @@ def main():
           guard = 0; while (g.counters.hitCount === 0 && guard++ < 30) g.step(1/60);
           const v3 = d.v42();
           out.light = { bossK: v3.squash.boss.k, bossY: v3.squash.boss.y, reel: v3.reaction.reel, reelShape: v3.reaction.reelShape, blurK: v3.blur.k };
-          // ---- 4. parry → boss compress + player stretch; then the knight is hurt → knight compress
+          // ---- 4. parry (NORMAL window: 9 frames = 0.15 s after the press → past the 0.13 s perfect edge) → boss compress + player stretch; then the knight is hurt → knight compress
           resetA(0, -2.0, 0, -4.6, true);
-          d.pressParry(); g.step(1/60); g.step(1/60);
+          d.pressParry(); for (let i = 0; i < 9; i++) g.step(1/60);
           g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
           g.step(1/60);
           const v4 = d.v42(); const mb4 = d.motionBlur();
@@ -1135,6 +1138,363 @@ def main():
         # capture pass runs on a clean renderer (prevents intermittent 'Page crashed' during the evidence shots)
         recycle_page()
 
+        # ==================================================================== v4.4 ADDICTION PASS — #4 perfect timing · #8 shared EMBER
+        V44 = page.evaluate(r"""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, out = {};
+          const reset = (px=0, pz=-2.0, bx=0, bz=-4.6, ember=0) => {
+            d.reset(); d.hideBanner(); g.pause(); g.boss.cooldown = 999; g.boss.lastAttack = '';
+            g.player.pos.set(px, 0, pz); g.boss.pos.set(bx, 0, bz); g.player.yaw = Math.PI; g.boss.yaw = 0;
+            g.lockOn = true; g.player.stamina = 100; g.player.ember = ember; g.player.hp = g.player.maxHp; g.player.estus = 3;
+            g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.hp = g.boss.maxHp; g.boss.phase = 1; g.boss.posture = 0;
+            g.input.x = 0; g.input.y = 0;
+            g.step(1/60); g.step(1/60);
+          };
+          d.pause(); g.audio.init();
+          d.getProfile().bestBossPct = 0; d.saveProfile();
+          let guard = 0;
+
+          // ================= #4 PERFECT TIMING WINDOW =================
+          out.window = d.affordance().parryWindow;
+          // (a) too early: press, 1 frame (stateT 0.017 < 0.03) → the blow lands
+          reset(); d.pressParry(); g.step(1/60);
+          const tEarly = +g.player.stateT.toFixed(3);
+          const rEarly = g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          out.early = { t: tEarly, result: rEarly, hp: g.player.hp, parryCount: g.counters.parryCount };
+
+          // (b) general window: press, 9 frames → stateT 0.15 (inside 0.03-0.20, past the 0.13 perfect edge) → NORMAL parry
+          reset(); d.pressParry(); for (let i = 0; i < 9; i++) g.step(1/60);
+          const tGen = +g.player.stateT.toFixed(3);
+          const embG0 = g.player.ember, postG0 = g.boss.posture, sfxG0 = g.audio.perfectParryCount || 0;
+          const rGen = g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          const sGen = d.getState();
+          out.general = { t: tGen, result: rGen, hp: sGen.playerHp, parryCount: sGen.parryCount, perfectCount: sGen.parryPerfectCount, normalCount: sGen.parryNormalCount,
+            hitstop: sGen.hitstop, slowmo: sGen.slowmo, emberGain: +(sGen.ember - embG0).toFixed(1), postureGain: +(sGen.bossPosture - postG0).toFixed(1),
+            bossState: sGen.bossState, counterT: sGen.perfectCounterT, lastPerfect: sGen.lastParryPerfect, floatShown: sGen.floatWordShown,
+            perfectSfx: (g.audio.perfectParryCount || 0) - sfxG0, perfectFlashK: sGen.perfectFlashK, banner: sGen.bannerMain, playerState: sGen.playerState };
+
+          // (c) PERFECT window: press, 3 frames → stateT 0.05 (inside 0.03-0.13) → PERFECT
+          reset(); d.pressParry(); for (let i = 0; i < 3; i++) g.step(1/60);
+          const tPerf = +g.player.stateT.toFixed(3);
+          const embP0 = g.player.ember, postP0 = g.boss.posture, sfxP0 = g.audio.perfectParryCount || 0, flashEl = document.getElementById('perfectFlash');
+          const rPerf = g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          const sPerf = d.getState();
+          out.perfect = { t: tPerf, result: rPerf, hp: sPerf.playerHp, parryCount: sPerf.parryCount, perfectCount: sPerf.parryPerfectCount, normalCount: sPerf.parryNormalCount,
+            hitstop: sPerf.hitstop, slowmo: sPerf.slowmo, emberGain: +(sPerf.ember - embP0).toFixed(1), postureGain: +(sPerf.bossPosture - postP0).toFixed(1),
+            bossState: sPerf.bossState, bossStaggerCount: sPerf.bossStaggerCount, counterT: sPerf.perfectCounterT, lastPerfect: sPerf.lastParryPerfect,
+            floatShown: sPerf.floatWordShown, floatWord: sPerf.floatWord, perfectSfx: (g.audio.perfectParryCount || 0) - sfxP0, lastPerfectSfx: g.audio.lastPerfectParry,
+            perfectFlashK: sPerf.perfectFlashK, flashOpacity: flashEl ? +(+flashEl.style.opacity).toFixed(2) : null, banner: sPerf.bannerMain, playerState: sPerf.playerState,
+            glints: sPerf.glintsActive, rings: g.effects.rings.filter(r => r.active).length };
+          // 2-frame flash: how many more 60 fps steps keep perfectFlashK > 0
+          let flashFrames = 0;
+          for (let i = 0; i < 10; i++) { g.step(1/60); if (d.getState().perfectFlashK > 0) flashFrames++; }
+          out.perfectFlashDecay = { framesAboveZero: flashFrames };
+
+          // (d) perfect parry → the Warden is staggered → J riposte deals 110 × 2 = 220
+          const hpRip0 = g.boss.hp;
+          d.attackLight();
+          const ripState = g.player.state;
+          guard = 0; while (g.player.state === 'riposte' && guard++ < 120) g.step(1/60);
+          const sRip = d.getState();
+          out.perfectRiposte = { ripState, dmg: +(hpRip0 - g.boss.hp).toFixed(1), riposteCount: sRip.riposteCount, perfectRiposteCount: sRip.perfectRiposteCount,
+            counterAfter: sRip.perfectCounterT, combo: sRip.comboLabel, banner: sRip.bannerMain, dmgNum: document.getElementById('dmgNum').textContent };
+
+          // (e) general parry leaves no counter: a plain stagger riposte deals the base 110
+          reset(); d.pressParry(); for (let i = 0; i < 9; i++) g.step(1/60);
+          g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          g.boss.state = 'stagger'; g.boss.stateDur = 2.6; g.boss.stateT = 0; g.player.state = 'idle'; g.player.stateT = 0;
+          const hpBase0 = g.boss.hp; d.attackLight();
+          guard = 0; while (g.player.state === 'riposte' && guard++ < 120) g.step(1/60);
+          out.normalRiposte = { dmg: +(hpBase0 - g.boss.hp).toFixed(1), perfectRiposteCount: g.counters.perfectRiposteCount };
+
+          // (f) after the 2.0 s counter window expires the ×2 bonus is gone (riposte back to 110)
+          reset(); d.pressParry(); for (let i = 0; i < 3; i++) g.step(1/60);
+          g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          g.hitstop = 0; g.slowmoT = 0; g.boss.stateDur = 99; g.boss.stateT = 0;
+          for (let i = 0; i < 140; i++) g.step(1/60);          // 2.33 s → the 2.0 s counter window has lapsed
+          g.boss.state = 'stagger'; g.boss.stateDur = 2.6; g.boss.stateT = 0; g.player.state = 'idle'; g.player.stateT = 0;
+          const hpExp0 = g.boss.hp; d.attackLight();
+          guard = 0; while (g.player.state === 'riposte' && guard++ < 120) g.step(1/60);
+          out.expiredCounter = { dmg: +(hpExp0 - g.boss.hp).toFixed(1), counterT: +g.player.perfectCounterT.toFixed(2), perfectRiposteCount: g.counters.perfectRiposteCount };
+
+          // (g) window expired: press, 14 frames (stateT 0.233 > 0.20) → the blow lands
+          reset(); d.pressParry(); for (let i = 0; i < 14; i++) g.step(1/60);
+          const tLate = +g.player.stateT.toFixed(3);
+          const rLate = g.bossAttackPlayer(22, { x: 0, z: 1 }, 0.3, { parryable: true, source: 'sweep' });
+          out.late = { t: tLate, result: rLate, hp: g.player.hp, parryCount: g.counters.parryCount };
+
+          // ================= #8 ONE GAUGE, TWO USES (EMBER) =================
+          // (a) no passive EMBER regen: 3 s idle at 25 stays 25
+          reset(0, -2.0, 0, -9.0, 25);
+          for (let i = 0; i < 180; i++) g.step(1/60);
+          out.noPassive = { start: 25, emberAfter3s: +g.player.ember.toFixed(1) };
+          // (b) a landing light hit feeds the gauge (J1 = +5)
+          reset(0, -2.0, 0, -4.2, 0);
+          d.attackLight();
+          guard = 0; while (g.counters.hitCount === 0 && guard++ < 30) g.step(1/60);
+          out.hitGain = { ember: +g.player.ember.toFixed(1), action: g.lastAction };
+          // (c) MEND at full HP is refused (nothing burned)
+          reset(0, -2.0, 0, -9.0, 80);
+          const mendFull = d.mend();
+          out.mendFull = { ok: mendFull, ember: +g.player.ember.toFixed(1), action: g.lastAction, state: g.player.state };
+          // (d) MEND below EMBER 60 is refused
+          reset(0, -2.0, 0, -9.0, 55); g.player.hp = 40;
+          const mendLow = d.mend();
+          out.mendLow = { ok: mendLow, ember: +g.player.ember.toFixed(1), hp: g.player.hp, action: g.lastAction, state: g.player.state };
+          // (e) MEND burns 60 EMBER, pays +30 HP at 0.25 s and commits for 0.5 s
+          reset(0, -2.0, 0, -9.0, 100); g.player.hp = 40;
+          const mendOk = d.mend();
+          const sM0 = d.getState();
+          for (let i = 0; i < 16; i++) g.step(1/60);
+          const sM1 = d.getState();
+          out.mend = { ok: mendOk, emberAfter: sM0.ember, hpStart: 40, hpAfter: sM1.playerHp, healed: sM1.mendHealed, stateAtCall: sM0.playerState,
+            stateMid: sM1.playerState, action: sM1.lastAction, mendCount: sM1.mendCount };
+          for (let i = 0; i < 24; i++) g.step(1/60);
+          out.mendAfter = { state: g.player.state, hp: g.player.hp, ember: +g.player.ember.toFixed(1) };
+          // (f) the trade-off on one gauge: 100 → MEND (60) leaves 40 → Cinder (40) leaves 0 → Lance (35) refused
+          reset(0, -2.0, 0, -9.0, 100); g.player.hp = 40;
+          d.mend(); for (let i = 0; i < 34; i++) g.step(1/60);
+          const afterMend = +g.player.ember.toFixed(1);
+          const cinderOk = d.cinder();
+          const sC = d.getState();
+          for (let i = 0; i < 48; i++) g.step(1/60);
+          const lanceAfter = d.lance();
+          const sL = d.getState();
+          out.tradeoff = { emberAfterMend: afterMend, cinderOk, emberAfterCinder: sC.ember, lanceOk: lanceAfter, emberAfterLance: sL.ember,
+            action: sL.lastAction, hp: g.player.hp, mendReady: sL.mendReady };
+          // (g) with 35 EMBER the same pool funds Lance instead of MEND
+          reset(0, -2.0, 0, -9.0, 35); g.player.hp = 40;
+          const lanceOk2 = d.lance(); const sL2 = d.getState();
+          for (let i = 0; i < 34; i++) g.step(1/60);
+          const mendAfterLance = d.mend();
+          out.lanceVsMend = { lanceOk: lanceOk2, emberAfter: sL2.ember, mendOk: mendAfterLance, emberStill: +g.player.ember.toFixed(1), action: g.lastAction };
+          // (h) HUD: the MEND slot reports ready only when EMBER >= 60 and HP is missing
+          reset(0, -2.0, 0, -9.0, 100); g.player.hp = 40; g.step(1/60);
+          const readyA = { ready: document.getElementById('skillG').classList.contains('ready'), low: document.getElementById('skillG').classList.contains('low'), ember: d.getState().ember };
+          reset(0, -2.0, 0, -9.0, 100); g.player.hp = 100; g.step(1/60);
+          const readyB = { ready: document.getElementById('skillG').classList.contains('ready'), low: document.getElementById('skillG').classList.contains('low') };
+          out.mendHud = { damaged: readyA, fullHp: readyB };
+
+          // ================= #9 TELEGRAPH / #3 COMBO METER AUDIT =================
+          const tele = {};
+          const measureTele = (name, stateName, dur) => {
+            reset(0, 2.2, 0, -0.6);
+            g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.stateDur = 0; g.boss.cooldown = 999; g.boss.lastAttack = name;
+            g.player.pos.set(0, 0, 2.2); g.player.hp = 100; g.player.state = 'idle'; g.player.stateT = 0;
+            g.setBossState(stateName, dur);
+            let frames = 0, seen = '';
+            while (frames < 120) { g.step(1/60); frames++; const st = g.boss.state; if (st !== stateName) { seen = st; break; } }
+            const t = +((frames - 1) / 60).toFixed(2);
+            let recFrames = 0, recDur = 0;
+            if (seen === 'sweep_hit' || seen === 'slam_hit') { while (g.boss.state !== 'recover' && recFrames < 80) { g.step(1/60); recFrames++; } recDur = +g.boss.stateDur.toFixed(2); }
+            return { t, seen, recDur };
+          };
+          tele.sweep = measureTele('sweep', 'sweep_tele', 0.72);
+          tele.slam = measureTele('slam', 'slam_tele', 0.9);
+          tele.charge = measureTele('charge', 'charge_tele', 0.7);
+          tele.whirl = measureTele('whirl', 'whirl_tele', 0.9);
+          out.telegraph = tele;
+          // combo meter: 2.4 s timer refilled by hits, dies when left alone
+          reset(0, -2.0, 0, -4.2, 0);
+          d.attackLight();
+          guard = 0; while (g.counters.hitCount === 0 && guard++ < 30) g.step(1/60);
+          const c0 = d.getState();
+          for (let i = 0; i < 36; i++) g.step(1/60);
+          const c1 = d.getState();
+          for (let i = 0; i < 150; i++) g.step(1/60);
+          const c2 = d.getState();
+          out.combo = { hitsAtHit: c0.comboHits, label: c0.comboLabel, tAtHit: c0.comboT, tLater: c1.comboT, hitsLater: c1.comboHits, hitsAfterDie: c2.comboHits, tAfterDie: c2.comboT };
+          return out;
+        }""")
+        report['v44'] = {'a': V44}
+        w_ = V44['window']; e_, gn, pf_, pp_, nr_, ex_, lt_ = (V44['early'], V44['general'], V44['perfect'], V44['perfectRiposte'],
+                                                            V44['normalRiposte'], V44['expiredCounter'], V44['late'])
+        check('v44_parry_window_split', w_['start'] == 0.03 and w_['end'] == 0.2 and abs(w_['perfect'] - 0.10) < 1e-9 and abs(w_['perfectEnd'] - 0.13) < 1e-9 and 0.08 <= w_['perfect'] <= 0.12, w_)
+        check('v44_parry_too_early_misses', e_['result'] == 'hit' and e_['hp'] < 100 and e_['parryCount'] == 0 and e_['t'] < 0.03, e_)
+        check('v44_parry_general_window_normal', gn['result'] == 'parried' and gn['hp'] == 100 and gn['parryCount'] == 1 and gn['perfectCount'] == 0 and gn['normalCount'] == 1
+              and abs(gn['hitstop'] - 0.13) < 0.001 and abs(gn['emberGain'] - 24) < 0.1 and abs(gn['postureGain'] - 30) < 0.5 and gn['bossState'] == 'recover'
+              and gn['counterT'] == 0 and gn['lastPerfect'] is False and gn['floatShown'] is False and gn['perfectSfx'] == 0 and gn['perfectFlashK'] == 0
+              and gn['playerState'] == 'parry_success' and 0.13 < gn['t'] <= 0.20, gn)
+        check('v44_parry_perfect_window', pf_['result'] == 'parried' and pf_['hp'] == 100 and pf_['parryCount'] == 1 and pf_['perfectCount'] == 1 and pf_['normalCount'] == 0
+              and abs(pf_['hitstop'] - 0.17) < 0.001 and abs(pf_['emberGain'] - 48) < 0.1 and abs(pf_['postureGain'] - 100) < 0.5 and pf_['bossState'] == 'stagger' and pf_['bossStaggerCount'] >= 1
+              and abs(pf_['counterT'] - 2.0) < 0.02 and pf_['lastPerfect'] is True and pf_['floatShown'] is True and pf_['floatWord'] == 'PERFECT'
+              and pf_['perfectSfx'] == 1 and pf_['lastPerfectSfx'] and pf_['lastPerfectSfx']['hi'] > pf_['lastPerfectSfx']['lo']
+              and pf_['perfectFlashK'] > 0 and pf_['flashOpacity'] is not None and pf_['flashOpacity'] >= 0.5 and 'PERFECT' in pf_['banner'] and pf_['glints'] >= 3
+              and pf_['playerState'] == 'parry_success' and 0.03 <= pf_['t'] <= 0.13, pf_)
+        check('v44_perfect_flash_2_frames', 1 <= V44['perfectFlashDecay']['framesAboveZero'] <= 2, V44['perfectFlashDecay'])
+        check('v44_perfect_riposte_x2', pp_['ripState'] == 'riposte' and pp_['riposteCount'] == 1 and pp_['perfectRiposteCount'] == 1 and abs(pp_['dmg'] - 220) < 0.5
+              and pp_['counterAfter'] == 0 and pp_['dmgNum'] == '220' and 'PERFECT RIPOSTE' in pp_['banner'], pp_)
+        check('v44_normal_riposte_base_110', abs(nr_['dmg'] - 110) < 0.5 and nr_['perfectRiposteCount'] == 0, nr_)
+        check('v44_counter_window_expires', abs(ex_['dmg'] - 110) < 0.5 and ex_['counterT'] == 0 and ex_['perfectRiposteCount'] == 0, ex_)
+        check('v44_parry_late_misses', lt_['result'] == 'hit' and lt_['hp'] < 100 and lt_['parryCount'] == 0 and lt_['t'] > 0.20, lt_)
+
+        nop_, hg_, mf_, ml_, md_, ma_, tr_, lm_, mh_ = (V44['noPassive'], V44['hitGain'], V44['mendFull'], V44['mendLow'], V44['mend'], V44['mendAfter'], V44['tradeoff'], V44['lanceVsMend'], V44['mendHud'])
+        check('v44_ember_no_passive_regen', nop_['emberAfter3s'] == 25, nop_)
+        check('v44_ember_gain_from_hit', abs(hg_['ember'] - 5) < 0.1, hg_)
+        check('v44_mend_refused_full_hp', mf_['ok'] is False and mf_['ember'] == 80 and mf_['state'] != 'mend' and mf_['action'] == 'mend_full', mf_)
+        check('v44_mend_refused_under_cost', ml_['ok'] is False and ml_['ember'] == 55 and ml_['hp'] == 40 and ml_['action'] == 'mend_no_ember', ml_)
+        check('v44_mend_spends_60_heals_30_commits', md_['ok'] is True and md_['emberAfter'] == 40 and md_['hpAfter'] == 70 and md_['healed'] == 30
+              and md_['stateAtCall'] == 'mend' and md_['stateMid'] == 'mend' and md_['action'] == 'mend_healed' and md_['mendCount'] == 1
+              and ma_['state'] == 'idle' and ma_['hp'] == 70 and ma_['ember'] == 40, {**md_, 'after': ma_})
+        check('v44_shared_gauge_tradeoff', tr_['emberAfterMend'] == 40 and tr_['cinderOk'] is True and tr_['emberAfterCinder'] == 0 and tr_['lanceOk'] is False
+              and tr_['emberAfterLance'] < 35 and tr_['action'] == 'lance_no_ember', tr_)
+        check('v44_shared_gauge_lance_vs_mend', lm_['lanceOk'] is True and lm_['emberAfter'] == 0 and lm_['mendOk'] is False and lm_['emberStill'] < 35 and lm_['action'] == 'mend_no_ember', lm_)
+        check('v44_mend_hud_ready_state', mh_['damaged']['ready'] is True and mh_['damaged']['low'] is False and mh_['fullHp']['ready'] is False and mh_['fullHp']['low'] is True, mh_)
+        tg_, cm_ = V44['telegraph'], V44['combo']
+        check('v44_telegraph_audit', 0.68 <= tg_['sweep']['t'] <= 0.76 and tg_['sweep']['seen'] == 'sweep_hit' and 0.55 <= tg_['sweep']['recDur'] <= 1.1
+              and 0.86 <= tg_['slam']['t'] <= 0.94 and tg_['slam']['seen'] == 'slam_hit'
+              and 0.66 <= tg_['charge']['t'] <= 0.74 and tg_['charge']['seen'] == 'charge_go'
+              and 0.86 <= tg_['whirl']['t'] <= 0.94 and tg_['whirl']['seen'] == 'whirl_spin', tg_)
+        check('v44_combo_meter_audit', cm_['hitsAtHit'] == 1 and cm_['label'] == 'J' and abs(cm_['tAtHit'] - 2.4) < 0.02 and 1.6 < cm_['tLater'] < 1.9
+              and cm_['hitsLater'] == 1 and cm_['hitsAfterDie'] == 0 and cm_['tAfterDie'] == 0, cm_)
+
+        # ==================================================================== v4.4 #13 NEAR-MISS BAR + #14 INSTANT RETRY (<1 s)
+        def click_center(pg, sel):
+            # real pointer click at the element's centre (Playwright's locator hit-test trips on the scrollable #endScreen overlay)
+            box = pg.evaluate("""(sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; }""", sel)
+            if not box or box['w'] <= 0:
+                raise RuntimeError('click target not visible: ' + sel)
+            pg.mouse.click(box['x'], box['y'])
+        RESET_SNAP = r"""() => { const d = window.__SOULS_DEBUG__, g = d.game; const s = d.getState(); const e = g.effects, body = document.body.classList;
+            return { started: s.started, defeat: s.defeat, victory: s.victory, endShown: s.endShown, killcam: s.killcam, letterbox: s.letterbox,
+              lastRetryMs: s.lastRetryMs, retryCount: s.retryCount,
+              hp: s.playerHp, ember: s.ember, estus: s.estus, stamina: s.stamina, playerState: s.playerState, time: s.time,
+              bossHp: s.bossHp, bossState: s.bossState, bossPhase: s.bossPhase, bossPosture: s.bossPosture, bossBurning: s.bossBurning,
+              intactPillars: s.intactPillars, brokenPillars: s.brokenPillars, braziersUpright: s.braziersUpright, activeFires: s.activeFires, debrisCount: s.debrisCount,
+              comboHits: s.comboHits, chainFlash: s.chainFlash, ribbonsActive: s.ribbonsActive, trailSamples: s.trailSamples, afterimagesActive: s.afterimagesActive,
+              hitstop: s.hitstop, slowmo: s.slowmo, skillECd: s.skillECd, skillQCd: s.skillQCd, perfectCounterT: s.perfectCounterT,
+              parryCount: s.parryCount, parryPerfectCount: s.parryPerfectCount, mendCount: s.mendCount, parryGlintActive: s.parryGlintActive, parryGlintCount: s.parryGlintCount,
+              sparks: e.sparkPool.filter(q => q.active).length, glows: e.glowPool.filter(q => q.active).length, rings: e.rings.filter(q => q.active).length,
+              glints: e.glintActiveCount(), afterimageCount: g.afterimage ? g.afterimage.activeCount() : 0,
+              ended: body.contains('ended'), killcamOn: body.contains('killcam-on'), letterboxOn: body.contains('letterbox-on'), introActive: s.introActive, tutorialActive: s.tutorialActive,
+              endHidden: document.getElementById('endScreen').hidden, nearMissHidden: document.getElementById('nearMiss').hidden, retryHintHidden: document.getElementById('retryHint').hidden,
+              floatShown: s.floatWordShown, lastNearMissNull: s.nearMiss === null, bestBossPct: s.bestBossPct, bossWave: !!g.boss.wave,
+              bannerShown: document.getElementById('banner').classList.contains('show') }; }"""
+
+        # ---- attempt A: die with the Warden at 70 % (300 / 1000 HP) during the death cam → press R
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.pause(); d.reset(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.profile.bestBossPct = 0; d.saveProfile();
+            g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.hp = 300; g.player.hp = 10; g.player.oneshotUsed = true; g.player.state = 'idle'; g.player.stateT = 0;
+            g.bossAttackPlayer(999, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+            window.__v44wd = { arm: false, t0: 0, t1: 0 };
+            window.addEventListener('keydown', (e) => { if (e.code === 'KeyR' && window.__v44wd.arm) { window.__v44wd.t0 = performance.now(); } }, true);
+            window.addEventListener('keydown', (e) => { if (e.code === 'KeyR' && window.__v44wd.t0 && !window.__v44wd.t1) { window.__v44wd.t1 = performance.now(); } }, false);
+        }""")
+        nmA = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, s = d.getState();
+            return { defeat: s.defeat, killcamActive: s.killcam && s.killcam.active, killcamKind: s.killcam && s.killcam.kind, killcamT: s.killcam && s.killcam.t, endShown: s.endShown,
+                     retryHint: s.retryHintVisible, retryHintDom: !document.getElementById('retryHint').hidden, nearMiss: s.nearMiss, bestBossPct: s.bestBossPct,
+                     profileSaved: JSON.parse(localStorage.getItem('pillarwarden.v3.profile') || '{}').bestBossPct }; }""")
+        report['v44']['nearMissA'] = nmA
+        check('v44_nearmiss_recorded_at_death', nmA['defeat'] is True and nmA['killcamActive'] is True and nmA['killcamKind'] == 'death'
+              and nmA['nearMiss'] and abs(nmA['nearMiss']['pct'] - 70.0) < 0.05 and abs(nmA['nearMiss']['bossHp'] - 300) < 0.5 and nmA['nearMiss']['newBest'] is True
+              and abs(nmA['nearMiss']['best'] - 70.0) < 0.05 and nmA['bestBossPct'] == 70 and nmA['profileSaved'] == 70, nmA)
+        check('v44_retry_hint_visible_during_death_cam', nmA['killcamActive'] is True and nmA['endShown'] is False and nmA['retryHint'] is True and nmA['retryHintDom'] is True, nmA)
+        page.evaluate("() => { window.__v44wd.arm = true; }")
+        page.keyboard.press('KeyR')
+        rtA = page.evaluate("""() => { const r = (""" + RESET_SNAP + """)(); const wd = window.__v44wd; r.handlerFired = wd.t1 > 0; r.keyMs = +(wd.t1 - wd.t0).toFixed(2); return r; }""")
+        report['v44']['retryA'] = rtA
+        check('v44_instant_retry_key_r_under_1s', rtA['handlerFired'] is True and rtA['keyMs'] < 1000 and 0 <= rtA['lastRetryMs'] <= 500 and rtA['retryCount'] == 1
+              and rtA['started'] is True and rtA['defeat'] is False and rtA['victory'] is False and rtA['endShown'] is False
+              and rtA['killcam']['active'] is False and rtA['letterbox'] == 0, {k: rtA[k] for k in ['handlerFired', 'keyMs', 'lastRetryMs', 'retryCount', 'defeat', 'victory', 'endShown', 'letterbox']})
+        check('v44_retry_full_state_reset', rtA['hp'] == 100 and rtA['ember'] == 0 and rtA['estus'] == 3 and rtA['stamina'] == 100 and rtA['playerState'] == 'idle'
+              and rtA['bossHp'] == 1000 and rtA['bossState'] == 'idle' and rtA['bossPhase'] == 1 and rtA['bossPosture'] == 0 and rtA['bossBurning'] is False
+              and rtA['intactPillars'] == 6 and rtA['brokenPillars'] == 0 and rtA['braziersUpright'] == 4 and rtA['activeFires'] == 0 and rtA['debrisCount'] == 0
+              and rtA['comboHits'] == 0 and rtA['chainFlash'] == 0 and rtA['ribbonsActive'] == 0 and rtA['trailSamples'] == 0 and rtA['afterimagesActive'] == 0 and rtA['afterimageCount'] == 0
+              and rtA['hitstop'] == 0 and rtA['slowmo'] == 0 and rtA['skillECd'] == 0 and rtA['skillQCd'] == 0 and rtA['perfectCounterT'] == 0
+              and rtA['parryCount'] == 0 and rtA['parryPerfectCount'] == 0 and rtA['mendCount'] == 0 and rtA['parryGlintActive'] is False and rtA['parryGlintCount'] == 0
+              and rtA['sparks'] == 0 and rtA['glows'] == 0 and rtA['rings'] == 0 and rtA['glints'] == 0
+              and rtA['ended'] is False and rtA['killcamOn'] is False and rtA['letterboxOn'] is False and rtA['introActive'] is False and rtA['tutorialActive'] is False
+              and rtA['endHidden'] is True and rtA['nearMissHidden'] is True and rtA['retryHintHidden'] is True and rtA['floatShown'] is False and rtA['lastNearMissNull'] is True
+              and rtA['bannerShown'] is False and rtA['bossWave'] is False,
+              {k: rtA[k] for k in ['hp', 'ember', 'estus', 'bossHp', 'intactPillars', 'braziersUpright', 'comboHits', 'sparks', 'glows', 'rings', 'glints', 'ended', 'killcamOn', 'endHidden', 'nearMissHidden', 'retryHintHidden']})
+        check('v44_retry_keeps_best_record', rtA['bestBossPct'] == 70 and rtA['lastNearMissNull'] is True, rtA['bestBossPct'])
+
+        # ---- attempt B: die at 90 % → NEW BEST on the death screen; capture and retry by clicking RETRY
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.pause(); d.reset(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.boss.hp = 100; g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.posture = 0;
+            g.player.hp = 10; g.player.oneshotUsed = true; g.player.state = 'idle'; g.player.stateT = 0;
+            g.bossAttackPlayer(999, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+            let n = 0; while (!g.endShown && n++ < 300) g.step(1/60);
+            window.__v44dFrames = n;
+        }""")
+        nmB = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, s = d.getState();
+            return { framesToEnd: window.__v44dFrames, endShown: s.endShown, nearMiss: s.nearMiss, bestBossPct: s.bestBossPct, boxVisible: !document.getElementById('nearMiss').hidden,
+              tag: document.getElementById('nmTag').textContent, fill: document.getElementById('nmFill').style.width, mark: document.getElementById('nmBestMark').style.left,
+              now: document.getElementById('nmNow').textContent, bestVal: document.getElementById('nmBestVal').textContent, line: document.getElementById('nmLine').textContent,
+              label: document.getElementById('nmLabel').textContent, newbestClass: document.getElementById('nearMiss').classList.contains('newbest'),
+              endBtn: document.getElementById('endBtn').textContent, endTitle: document.getElementById('endTitle').textContent,
+              profileSaved: JSON.parse(localStorage.getItem('pillarwarden.v3.profile') || '{}').bestBossPct,
+              bannerShown: document.getElementById('banner').classList.contains('show') }; }""")
+        report['v44']['nearMissB'] = nmB
+        shot(page, 'souls-v44-01-nearmiss-newbest.png', settle_ms=380, hide_banner=True, clear_text=True, out_dir=EV44)
+        check('v44_nearmiss_new_best_death_screen', nmB['endShown'] is True and nmB['boxVisible'] is True and nmB['endTitle'] == 'YOU DIED'
+              and abs(nmB['nearMiss']['pct'] - 90.0) < 0.05 and nmB['nearMiss']['newBest'] is True and abs(nmB['nearMiss']['best'] - 90.0) < 0.05
+              and abs(nmB['nearMiss']['prevBest'] - 70.0) < 0.05 and nmB['tag'] == 'NEW BEST' and nmB['newbestClass'] is True
+              and abs(float(nmB['fill'].replace('%', '')) - 90.0) < 0.05 and nmB['now'] == '90%' and nmB['bestVal'] == 'BEST 90%' and 'NEW BEST' in nmB['line'] and '20.0% DEEPER' in nmB['line']
+              and nmB['endBtn'].strip() == 'RETRY R' and nmB['profileSaved'] == 90, nmB)
+        check('v44_death_screen_appears_fast', nmB['framesToEnd'] // 60.0 <= 1.65, nmB['framesToEnd'])
+        click_center(page, '#endBtn')
+        rtB = page.evaluate(RESET_SNAP)
+        report['v44']['retryB_click'] = rtB
+        check('v44_retry_click_button_restarts', rtB['defeat'] is False and rtB['victory'] is False and rtB['endShown'] is False and rtB['hp'] == 100 and rtB['ember'] == 0
+              and rtB['killcam']['active'] is False and rtB['endHidden'] is True and rtB['retryCount'] == 2 and 0 <= rtB['lastRetryMs'] <= 500 and rtB['bestBossPct'] == 90,
+              {k: rtB[k] for k in ['defeat', 'hp', 'ember', 'endHidden', 'retryCount', 'lastRetryMs', 'bestBossPct']})
+
+        # ---- attempt C: messy arena, die at 82 % (boss 180 HP) → NOT a new best: BEST 90 % line vs 82 % fill → 'ALMOST THERE'
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.pause(); d.reset(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            d.triggerOathBroken(0); d.triggerOathBroken(1); d.triggerBrazierTopple(0);
+            g.setEmber(95); g.player.estus = 1; g.player.hp = 55; g.player.state = 'idle'; g.player.stateT = 0;
+            g.addBossPosture(40); g.comboCount = 5; g.comboT = 2.0; g.chainFlashT = 1.2;
+            d.attackLight(); let k = 0; while (g.counters.hitCount === 0 && k++ < 30) g.step(1/60);
+            g.boss.hp = 180; g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.stateDur = 0; g.boss.cooldown = 999;
+            g.hitstop = 0; g.slowmoT = 0; g.player.hp = 10; g.player.oneshotUsed = true; g.player.state = 'idle'; g.player.stateT = 0;
+            g.bossAttackPlayer(999, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+            let n = 0; while (!g.endShown && n++ < 300) g.step(1/60);
+        }""")
+        nmC = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, s = d.getState();
+            return { endShown: s.endShown, nearMiss: s.nearMiss, bestBossPct: s.bestBossPct, boxVisible: !document.getElementById('nearMiss').hidden,
+              tag: document.getElementById('nmTag').textContent, fill: document.getElementById('nmFill').style.width, mark: document.getElementById('nmBestMark').style.left,
+              now: document.getElementById('nmNow').textContent, bestVal: document.getElementById('nmBestVal').textContent, line: document.getElementById('nmLine').textContent,
+              newbestClass: document.getElementById('nearMiss').classList.contains('newbest'), endBtn: document.getElementById('endBtn').textContent,
+              profileSaved: JSON.parse(localStorage.getItem('pillarwarden.v3.profile') || '{}').bestBossPct }; }""")
+        report['v44']['nearMissC'] = nmC
+        shot(page, 'souls-v44-02-nearmiss-almost.png', settle_ms=380, hide_banner=True, clear_text=True, out_dir=EV44)
+        check('v44_nearmiss_best_line_and_almost_there', nmC['endShown'] is True and nmC['boxVisible'] is True and abs(nmC['nearMiss']['pct'] - 82.0) < 0.05
+              and nmC['nearMiss']['newBest'] is False and abs(nmC['nearMiss']['best'] - 90.0) < 0.05 and abs(nmC['nearMiss']['prevBest'] - 90.0) < 0.05
+              and nmC['tag'] == 'BEST 90%' and nmC['newbestClass'] is False and abs(float(nmC['fill'].replace('%', '')) - 82.0) < 0.05 and abs(float(nmC['mark'].replace('%', '')) - 90.0) < 0.05 and nmC['now'] == '82%'
+              and nmC['bestVal'] == 'BEST 90%' and 'ALMOST THERE' in nmC['line'] and '8.0% SHORT' in nmC['line'] and nmC['profileSaved'] == 90, nmC)
+        click_center(page, '#endBtn')
+        rtC = page.evaluate(RESET_SNAP)
+        report['v44']['retryC_click'] = rtC
+        check('v44_retry_cleans_broken_arena_and_resources', rtC['defeat'] is False and rtC['endShown'] is False and rtC['endHidden'] is True
+              and rtC['hp'] == 100 and rtC['ember'] == 0 and rtC['estus'] == 3 and rtC['stamina'] == 100 and rtC['playerState'] == 'idle'
+              and rtC['bossHp'] == 1000 and rtC['bossState'] == 'idle' and rtC['bossPhase'] == 1 and rtC['bossPosture'] == 0
+              and rtC['intactPillars'] == 6 and rtC['brokenPillars'] == 0 and rtC['braziersUpright'] == 4 and rtC['activeFires'] == 0 and rtC['debrisCount'] == 0
+              and rtC['comboHits'] == 0 and rtC['chainFlash'] == 0 and rtC['ribbonsActive'] == 0 and rtC['trailSamples'] == 0 and rtC['afterimagesActive'] == 0 and rtC['afterimageCount'] == 0
+              and rtC['hitstop'] == 0 and rtC['slowmo'] == 0 and rtC['sparks'] == 0 and rtC['glows'] == 0 and rtC['rings'] == 0 and rtC['glints'] == 0
+              and rtC['ended'] is False and rtC['killcamOn'] is False and rtC['letterboxOn'] is False and rtC['nearMissHidden'] is True and rtC['retryHintHidden'] is True
+              and rtC['lastNearMissNull'] is True and rtC['bestBossPct'] == 90 and rtC['retryCount'] == 3,
+              {k: rtC[k] for k in ['hp', 'ember', 'estus', 'bossHp', 'bossPosture', 'intactPillars', 'braziersUpright', 'activeFires', 'debrisCount', 'comboHits', 'sparks', 'glows', 'rings', 'glints', 'nearMissHidden', 'bestBossPct']})
+
+        # ---- attempt D: zero damage death → no record beaten, gap = full best (honest 0 %)
+        nmD = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.pause(); d.reset(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.player.hp = 10; g.player.oneshotUsed = true; g.player.state = 'idle'; g.player.stateT = 0;
+            g.bossAttackPlayer(999, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+            let n = 0; while (!g.endShown && n++ < 300) g.step(1/60);
+            const s = d.getState();
+            return { nearMiss: s.nearMiss, tag: document.getElementById('nmTag').textContent, line: document.getElementById('nmLine').textContent, fill: document.getElementById('nmFill').style.width, now: document.getElementById('nmNow').textContent };
+        }""")
+        report['v44']['nearMissD'] = nmD
+        check('v44_nearmiss_zero_damage_honest', nmD['nearMiss']['pct'] == 0 and nmD['nearMiss']['newBest'] is False and abs(nmD['nearMiss']['best'] - 90.0) < 0.05
+              and nmD['tag'] == 'BEST 90%' and abs(float(nmD['fill'].replace('%', ''))) < 0.05 and nmD['now'] == '0%' and '90.0% SHORT OF BEST' in nmD['line'], nmD)
+        page.keyboard.press('KeyR')
+        rtD = page.evaluate(RESET_SNAP)
+        check('v44_retry_key_r_from_end_screen', rtD['defeat'] is False and rtD['endShown'] is False and rtD['hp'] == 100 and rtD['endHidden'] is True and rtD['retryCount'] == 4
+              and rtD['bestBossPct'] == 90 and rtD['intactPillars'] == 6, {k: rtD[k] for k in ['defeat', 'hp', 'endHidden', 'retryCount', 'bestBossPct', 'intactPillars']})
+
         # ==================================================================== EVIDENCE SCREENSHOTS (1280x720, HIGH PBR)
         page.evaluate("() => { const d = window.__SOULS_DEBUG__; d.setQuality('high'); d.setPaused(false); d.reset(); d.pause(); d.hideBanner(); const g = d.game; g.bannerCd = 99; g.boss.cooldown = 999; }")
         page.wait_for_timeout(400)
@@ -1199,7 +1559,7 @@ def main():
             g.lockOn = false; g.camYaw = 1.05; g.camPitch = 0.12; g.camDistOverride = 6.0; g._camInit = false;
             g.player.stamina = 100;
             d.advanceN(50);
-            d.pressParry(); g.step(1/60); g.step(1/60);
+            d.pressParry(); for (let i = 0; i < 9; i++) g.step(1/60);   // v4.4: normal window (0.15 s) — the PERFECT shot lives in souls-v44-03
             g.bossAttackPlayer(22, { x: g.boss.pos.x - g.player.pos.x, z: g.boss.pos.z - g.player.pos.z }, 0.3, { parryable: true, source: 'sweep' });
             let pg = 0; while (g.hitstop > 0 && pg++ < 20) g.step(1/60);
             g.step(1/60); g.step(1/60); d.hideBanner(); d.renderOnce(); }""")
@@ -1395,6 +1755,80 @@ def main():
               s_ch['chimneyAura']['visible'] >= 1 and s_ch['chimneyAura']['maxK'] >= 0.3 and s_ch['reflection']['centerK'] <= 0.05 and s_ch['reflection']['meshVisible'] is True,
               report['states']['v42_chimney_shot'])
 
+        # ==================================================================== v4.4 EVIDENCE SHOTS (1280x720, HIGH) -> reports/evidence-2026-12-31
+        # 03 — PERFECT parry: gold 2-frame flash + floating PERFECT + banner, the Warden staggered on its knee
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.setQuality('high'); d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp; g.boss.posture = 20;
+            g.player.pos.set(1.1, 0, 0.5); g.boss.pos.set(-0.3, 0, -2.3); g.boss.yaw = 0.06;
+            g.player.yaw = Math.atan2(g.boss.pos.x - g.player.pos.x, g.boss.pos.z - g.player.pos.z);
+            g.lockOn = false; g.camYaw = 1.05; g.camPitch = 0.12; g.camDistOverride = 6.0; g._camInit = false;
+            g.player.stamina = 100; d.advanceN(50);
+            d.pressParry(); g.step(1/60); g.step(1/60); g.step(1/60);
+            g.bossAttackPlayer(22, { x: g.boss.pos.x - g.player.pos.x, z: g.boss.pos.z - g.player.pos.z }, 0.3, { parryable: true, source: 'sweep' });
+            g.step(1/60);            // one hud tick: the 2-frame flash sits at ~46 % opacity
+            d.renderOnce(); }""")
+        shot(page, 'souls-v44-03-perfect-parry.png', settle_ms=260, hide_banner=False, clear_text=True, out_dir=EV44)
+        v44p = page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game, s = d.getState();
+            return { perfect: s.parryPerfectCount, normal: s.parryNormalCount, lastPerfect: s.lastParryPerfect, floatWord: s.floatWord, floatShown: s.floatWordShown,
+                     flashK: s.perfectFlashK, banner: s.bannerMain, bossState: s.bossState, counterT: s.perfectCounterT, hitstop: s.hitstop }; }""")
+        report['v44']['perfShot'] = v44p
+        check('v44_evidence_perfect_parry_shot', (EV44 / 'souls-v44-03-perfect-parry.png').exists() and (EV44 / 'souls-v44-03-perfect-parry.png').stat().st_size > 40000
+              and v44p['perfect'] >= 1 and v44p['lastPerfect'] is True and v44p['floatWord'] == 'PERFECT' and v44p['floatShown'] is True
+              and v44p['flashK'] > 0 and 'PERFECT' in v44p['banner'] and v44p['bossState'] == 'stagger', v44p)
+
+        # 04 — the ×2 PERFECT RIPOSTE lands: 220 in the one gold number, PERFECT RIPOSTE banner
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.attackLight();
+            let guard = 0; while (g.counters.hitCount === 0 && guard++ < 120) g.step(1/60);
+            d.renderOnce(); }""")
+        shot(page, 'souls-v44-04-perfect-riposte-220.png', settle_ms=280, hide_banner=False, clear_text=True, out_dir=EV44)
+        v44r = page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const s = d.getState();
+            return { dmgNum: document.getElementById('dmgNum').textContent, dmgNumShown: document.getElementById('dmgNum').classList.contains('show'),
+                     perfectRiposteCount: s.perfectRiposteCount, riposteCount: s.riposteCount, banner: s.bannerMain, bossHp: s.bossHp, combo: s.comboLabel }; }""")
+        report['v44']['riposteShot'] = v44r
+        check('v44_evidence_perfect_riposte_shot', (EV44 / 'souls-v44-04-perfect-riposte-220.png').exists() and (EV44 / 'souls-v44-04-perfect-riposte-220.png').stat().st_size > 40000
+              and v44r['dmgNum'] == '220' and v44r['perfectRiposteCount'] >= 1 and v44r['riposteCount'] >= 1 and 'PERFECT RIPOSTE' in v44r['banner'], v44r)
+
+        # 05 — the shared EMBER gauge on the HUD: 78 EMBER, no estus left, 44 HP → the G MEND slot lights up and the prompt offers it
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.state = 'idle'; g.boss.hp = g.boss.maxHp;
+            g.player.pos.set(0.55, 0, 2.4); g.player.yaw = Math.PI; g.boss.pos.set(-0.3, 0, -2.6); g.boss.yaw = 0.05;
+            g.lockOn = true; g.camPitch = 0.11; g.camYaw = 0.03; g.camDistOverride = 6.4; g._camInit = false;
+            g.player.stamina = 100; g.player.hp = 44; g.player.estus = 0; g.player.ember = 78; g.player.state = 'idle'; g.player.stateT = 0;
+            d.advanceN(40); g.render(); d.renderOnce(); }""")
+        shot(page, 'souls-v44-05-ember-mend.png', settle_ms=280, hide_banner=True, clear_text=True, out_dir=EV44)
+        v44m = page.evaluate("""() => { const d = window.__SOULS_DEBUG__; const s = d.getState();
+            return { ember: s.ember, hp: s.playerHp, estus: s.estus, mendReady: s.mendReady, prompt: document.getElementById('prompt').textContent, promptHidden: document.getElementById('prompt').hidden,
+                     gReady: document.getElementById('skillG').classList.contains('ready'), gLow: document.getElementById('skillG').classList.contains('low'),
+                     eReady: document.getElementById('skillE').classList.contains('ready'), qReady: document.getElementById('skillQ').classList.contains('ready') }; }""")
+        report['v44']['emberShot'] = v44m
+        check('v44_evidence_shared_ember_shot', (EV44 / 'souls-v44-05-ember-mend.png').exists() and (EV44 / 'souls-v44-05-ember-mend.png').stat().st_size > 40000
+              and v44m['ember'] == 78 and v44m['estus'] == 0 and v44m['mendReady'] is True and v44m['gReady'] is True and v44m['eReady'] is True and v44m['qReady'] is True
+              and v44m['promptHidden'] is False and 'MEND' in v44m['prompt'], v44m)
+
+        # 06 — MEND mid-cast: the 60 EMBER burn resolves into +30 HP in the kneeling pose
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.mend(); for (let i = 0; i < 16; i++) g.step(1/60); d.renderOnce(); }""")
+        shot(page, 'souls-v44-06-mend-cast.png', settle_ms=240, hide_banner=True, clear_text=True, out_dir=EV44)
+        v44mc = page.evaluate("""() => { const s = window.__SOULS_DEBUG__.getState(); return { state: s.playerState, ember: s.ember, hp: s.playerHp, healed: s.mendHealed, mendCount: s.mendCount, gLow: document.getElementById('skillG').classList.contains('low') }; }""")
+        report['v44']['mendCast'] = v44mc
+        check('v44_evidence_mend_cast_shot', (EV44 / 'souls-v44-06-mend-cast.png').exists() and (EV44 / 'souls-v44-06-mend-cast.png').stat().st_size > 40000
+              and v44mc['state'] == 'mend' and v44mc['ember'] == 18 and v44mc['hp'] == 74 and v44mc['healed'] == 30 and v44mc['mendCount'] == 1 and v44mc['gLow'] is True, v44mc)
+
+        # 07 — the death cam with the R — RETRY hint already on screen (retry is one press away at every moment after death)
+        page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
+            d.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.boss.hp = 120; g.boss.state = 'idle'; g.boss.stateT = 0; g.player.pos.set(0.55, 0, 2.4); g.boss.pos.set(-0.3, 0, -2.6); g.boss.yaw = 0.05;
+            g.player.hp = 10; g.player.oneshotUsed = true; g.player.state = 'idle'; g.player.stateT = 0;
+            g.bossAttackPlayer(999, { x: 0, z: 1 }, 0.3, { parryable: false, source: 'slam' });
+            for (let i = 0; i < 24; i++) g.step(1/60);
+            d.renderOnce(); }""")
+        shot(page, 'souls-v44-07-retry-hint.png', settle_ms=220, hide_banner=False, clear_text=True, out_dir=EV44)
+        v44rh = page.evaluate("""() => { const s = window.__SOULS_DEBUG__.getState(); return { defeat: s.defeat, killcamActive: s.killcam.active, killcamKind: s.killcam.kind, retryHint: s.retryHintVisible, nearMiss: s.nearMiss }; }""")
+        report['v44']['retryHintShot'] = v44rh
+        check('v44_evidence_retry_hint_shot', (EV44 / 'souls-v44-07-retry-hint.png').exists() and (EV44 / 'souls-v44-07-retry-hint.png').stat().st_size > 40000
+              and v44rh['defeat'] is True and v44rh['killcamActive'] is True and v44rh['killcamKind'] == 'death' and v44rh['retryHint'] is True and v44rh['nearMiss'] and abs(v44rh['nearMiss']['pct'] - 88.0) < 0.05, v44rh)
+
         # in-game console / requests audit
         report['console'] = {k: v[:6] for k, v in logs.items() if k != 'requests'}
         check('v4_no_console_errors', len(logs['console_error']) == 0, logs['console_error'][:4])
@@ -1423,6 +1857,21 @@ def main():
                 check(cname, ok and size == (1280, 720), {'bytes': fp.stat().st_size if fp.exists() else 0, 'size': size})
         except Exception as e:
             check('v4_evidence_shot_files', False, str(e)[:120])
+
+        try:
+            v44_files = ['souls-v44-01-nearmiss-newbest.png', 'souls-v44-02-nearmiss-almost.png', 'souls-v44-03-perfect-parry.png',
+                         'souls-v44-04-perfect-riposte-220.png', 'souls-v44-05-ember-mend.png', 'souls-v44-06-mend-cast.png', 'souls-v44-07-retry-hint.png']
+            from PIL import Image
+            bad44 = []
+            for f in v44_files:
+                fp = EV44 / f
+                if not (fp.exists() and fp.stat().st_size > 40000):
+                    bad44.append((f, fp.stat().st_size if fp.exists() else 0)); continue
+                with Image.open(fp) as im:
+                    if im.size != (1280, 720): bad44.append((f, im.size))
+            check('v44_evidence_shot_files', len(bad44) == 0, bad44)
+        except Exception as e:
+            check('v44_evidence_shot_files', False, str(e)[:120])
 
         ctx.close()
         browser.close()

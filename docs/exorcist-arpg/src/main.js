@@ -78,7 +78,7 @@ const camState = { tx: 0, ty: 3.1, tz: -4.5, yaw: 0.26, pitch: 0.165, dist: 33.5
 const audio = new AudioSys();
 const hud = new Hud();
 const effects = new Effects(scene, camera, world);
-const input = { attackPressed: false, attackHeld: false, talismanPressed: false, drawPressed: false, dashPressed: false, move: { x: 0, z: 0 } };
+const input = { attackPressed: false, attackHeld: false, talismanPressed: false, drawPressed: false, dashPressed: false, parryPressed: false, mendPressed: false, move: { x: 0, z: 0 } };
 const keys = new Set();
 const mouseNdc = { x: 0, y: 0 };
 const exState = { paused: false, lowFx: false, aimOverride: null, frames: 0, noWaves: false };
@@ -90,8 +90,9 @@ const game = {
   aim: { x: 0, z: -2 }, moveInput: { x: 0, z: -1 },
   cards: [], ownedCards: new Set(), cardPool: [],
   loot: [], seals: [],
-  waveQueue: [], waveTimer: 0, waveClearing: false, bossSpawned: false, boss: null,
+  waveQueue: [], waveKills: 0, waveTimer: 0, waveClearing: false, bossSpawned: false, boss: null,
   cine: null, deadT: 0, victoryT: 0, victoryShown: false,
+  lastRun: null, lastStartMs: 0, lastParry: null, lastDodge: null, lastCounterHit: null,
   anims: ASSET.anims,
   player: null, enemies: null, effects, audio, hud, world, camera, renderer, scene,
 };
@@ -141,8 +142,131 @@ const player = new Player(scene, game);
 game.player = player;
 const enemies = new EnemyManager(scene, game);
 game.enemies = enemies;
-game.hitArc = (x, z, yaw, radius, arc, dmg, kb, kind, src, heavy) => enemies.hitArc(x, z, yaw, radius, arc, dmg, kb, kind, src, heavy);
-game.hitLine = (x0, z0, x1, z1, width, dmg, kb, kind) => enemies.hitLine(x0, z0, x1, z1, width, dmg, kb, kind);
+
+// ── v4.4 #13 / #14: localStorage profile (best night progress) + honest run progress from live state ──
+const PROFILE_KEY = 'talisman.v1.profile';
+function loadProfile() {
+  const def = { bestPct: 0, bestWave: 0, runs: 0, victories: 0 };
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY); if (!raw) return def;
+    const p = JSON.parse(raw);
+    def.bestPct = clamp(Number(p.bestPct) || 0, 0, 100); def.bestWave = Number(p.bestWave) || 0;
+    def.runs = Number(p.runs) || 0; def.victories = Number(p.victories) || 0;
+  } catch (e) { /* */ }
+  return def;
+}
+const profile = loadProfile();
+game.profile = profile;
+function saveProfile() { try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (e) { /* */ } }
+const WAVE_TOTAL = { 1: 16, 2: 20, 3: 0 };   // WAVES batches: wave 1 = 6+5+5, wave 2 = 8+7+5, wave 3 = the Warden
+function runProgressPct() {
+  // boss wave: the last third of the night is the Warden's vitality (real boss HP); earlier waves: waves cleared + kills in the wave
+  if (game.wave >= 3 && game.boss && game.boss.maxHp > 0) {
+    const b = game.boss;
+    const bossK = clamp(1 - Math.max(0, b.hp) / b.maxHp, 0, 1);
+    return { pct: clamp(((2 + bossK) / 3) * 100, 0, 100), boss: true, bossPct: bossK * 100, wave: 3 };
+  }
+  const w = clamp(game.wave || 1, 1, 2);
+  const total = WAVE_TOTAL[w] || 1;
+  const frac = clamp((game.waveKills || 0) / total, 0, 1);
+  return { pct: clamp((((w - 1) + frac) / 3) * 100, 0, 100), boss: false, bossPct: 0, wave: w };
+}
+function recordRunDeath() {
+  const r = runProgressPct();
+  const prevBest = clamp(Number(profile.bestPct) || 0, 0, 100);
+  const pct = Math.round(r.pct * 10) / 10;
+  const newBest = pct > prevBest + 1e-6;
+  if (newBest) { profile.bestPct = pct; profile.bestWave = r.wave; }
+  profile.runs = (profile.runs || 0) + 1;
+  saveProfile();
+  game.lastRun = { pct, prevBest, best: profile.bestPct, newBest, boss: r.boss, bossPct: Math.round(r.bossPct * 10) / 10, wave: r.wave };
+  return game.lastRun;
+}
+
+// ── v4.4 #4: PERFECT TIMING — F parry (general 0.03-0.20 s · PERFECT 0.03-0.13 s) and just-dodge (dash / draw first 0.10 s)
+function showFloatWord(text, x, y, z) {
+  try {
+    const v = new THREE.Vector3(x, y, z).project(camera);
+    hud.floatWord(text, (v.x * 0.5 + 0.5) * window.innerWidth, (-v.y * 0.5 + 0.5) * window.innerHeight - 42);
+  } catch (e) { /* cosmetic only */ }
+}
+function onPlayerParry(perfect, dmg, fromX, fromZ, stateT) {
+  const p = player;
+  p.parryDone = true; p.parryActive = false; p.lastParryPerfect = !!perfect;
+  p.state = 'parry_success'; p.stateT = 0;
+  p.counters.parry++; if (perfect) p.counters.perfect++;
+  p.stamina = Math.min(p.maxStamina, p.stamina + 10);
+  game.addHitstop(perfect ? 0.11 : 0.06);
+  const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+  const cx = p.pos.x + fx * 0.95, cz = p.pos.z + fz * 0.95;
+  if (perfect) {
+    p.counterT = PLAYER.COUNTER_TIME; p.counterMul = PLAYER.COUNTER_MUL;
+    p.invuln = Math.max(p.invuln, 0.25);
+    audio.perfect();
+    hud.perfectFlash();
+    showFloatWord('PERFECT', cx, 1.6, cz);
+    effects.flash(cx, 1.4, cz, 0xffe9a8, 4.0, 0.2);
+    effects.ring(cx, 0.12, cz, 0.4, 4.4, 0.34, 0xffe2a0, 0.95);
+    effects.ring(cx, 0.1, cz, 0.3, 2.8, 0.28, 0xffb048, 0.9);
+    effects.hitSparks(cx, 1.5, cz, fx, fz, 26, [1.0, 0.86, 0.5], 8.5);
+    effects.talismanScraps(cx, 1.3, cz, 16, 5.5);
+    effects.shake(0.38, 0.28);
+  } else {
+    audio.parry();
+    effects.flash(cx, 1.3, cz, 0xffd27a, 2.4, 0.14);
+    effects.ring(cx, 0.12, cz, 0.35, 3.0, 0.3, 0xffd27a, 0.9);
+    effects.hitSparks(cx, 1.3, cz, fx, fz, 12, [1.0, 0.82, 0.45], 5.5);
+    effects.shake(0.2, 0.2);
+  }
+  // horde blowback: light enemies in the frontal cone are staggered and knocked back
+  const reach = perfect ? 3.6 : 2.8;
+  for (const e of enemies.list) {
+    if (e.dead || e.type === 'boss' || e.state === 'spawn' || e.state === 'intro') continue;
+    const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, dd = Math.hypot(dx, dz) || 1;
+    const dot = (dx * fx + dz * fz) / dd;
+    if (dd < reach + e.radius && dot > 0.1) {
+      e.kx += (dx / dd) * (perfect ? 7.5 : 4.2); e.kz += (dz / dd) * (perfect ? 7.5 : 4.2);
+      if (e.state === 'windup' || e.state === 'strike' || e.state === 'chase' || e.state === 'recover') enemies._setState(e, 'stagger', perfect ? 0.55 : 0.32);
+    }
+  }
+  game.lastParry = { perfect: !!perfect, stateT: +(+stateT || 0).toFixed(3), at: +game.time.toFixed(3) };
+}
+function onPerfectDodge(dmg, fromX, fromZ) {
+  const p = player;
+  p.counters.perfectDodge++;
+  p.counterT = Math.max(p.counterT, PLAYER.COUNTER_TIME); p.counterMul = PLAYER.COUNTER_MUL;
+  game.addHitstop(0.05);
+  audio.perfect();
+  hud.perfectFlash();
+  showFloatWord('PERFECT', p.pos.x, 1.8, p.pos.z);
+  effects.flash(p.pos.x, 1.3, p.pos.z, 0xffe9a8, 3.8, 0.2);
+  effects.ring(p.pos.x, 0.12, p.pos.z, 0.4, 4.0, 0.34, 0xffe2a0, 0.95);
+  effects.hitSparks(p.pos.x, 1.3, p.pos.z, 0, 0, 18, [1.0, 0.86, 0.5], 7);
+  effects.shake(0.26, 0.22);
+  game.lastDodge = { perfect: true, at: +game.time.toFixed(3) };
+}
+game.onPlayerParry = onPlayerParry;
+game.onPerfectDodge = onPerfectDodge;
+
+// #8 shared SPIRIT + #4 perfect counter: any damage dealt while counterT > 0 is ×2, then the window is consumed
+game.hitArc = (x, z, yaw, radius, arc, dmg, kb, kind, src, heavy) => {
+  const mul = player.counterT > 0 && dmg > 0 ? (player.counterMul || PLAYER.COUNTER_MUL) : 1;
+  const res = enemies.hitArc(x, z, yaw, radius, arc, dmg * mul, kb, kind, src, heavy);
+  if (mul > 1 && res.hits > 0) {
+    player.counterT = 0; player.counters.counterHits++;
+    game.lastCounterHit = { kind, mul, hits: res.hits, dmg: Math.round(dmg * mul), at: +game.time.toFixed(3) };
+  }
+  return res;
+};
+game.hitLine = (x0, z0, x1, z1, width, dmg, kb, kind) => {
+  const mul = player.counterT > 0 && dmg > 0 ? (player.counterMul || PLAYER.COUNTER_MUL) : 1;
+  const res = enemies.hitLine(x0, z0, x1, z1, width, dmg * mul, kb, kind);
+  if (mul > 1 && res.hits > 0) {
+    player.counterT = 0; player.counters.counterHits++;
+    game.lastCounterHit = { kind, mul, hits: res.hits, dmg: Math.round(dmg * mul), at: +game.time.toFixed(3) };
+  }
+  return res;
+};
 game.castSeal = (x, z) => castSeal(x, z);
 
 // ── verdict cards (build upgrades) ──
@@ -154,7 +278,7 @@ const CARD_POOL = [
   { id: 'blood', seal: 'B', title: 'BLOOD TALISMAN', desc: 'Every sword hit restores 2 vitality.', apply: (p) => { p.up.lifesteal += 2; } },
   { id: 'gale', seal: 'G', title: 'GALE STEP', desc: 'Dash recharges 40% faster and costs 30% less stamina.', apply: (p) => { p.up.dashCdMult *= 0.6; p.up.dashCostMult *= 0.7; } },
   { id: 'iron', seal: 'I', title: 'IRON SKIN', desc: 'Max vitality +35, and heal the same amount at once.', apply: (p) => { p.addMaxHp(35, true); } },
-  { id: 'ash', seal: 'A', title: 'ASH BREATH', desc: 'Spirit regenerates 60% faster.', apply: (p) => { p.up.spRegen *= 1.6; } },
+  { id: 'ash', seal: 'A', title: 'ASH BREATH', desc: 'Spirit gained from sword hits +50%.', apply: (p) => { p.up.spRegen *= 1.6; } },
   { id: 'redtide', seal: 'R', title: 'RED TIDE', desc: 'Spirit Draw is 25% wider and all your damage +15%.', apply: (p) => { p.up.drawWidth *= 1.25; p.up.dmg *= 1.15; } },
   { id: 'ward', seal: 'W', title: 'SEAL WARD', desc: 'Every cooldown recovers 15% faster.', apply: (p) => { p.up.cdRate *= 1.15; } },
 ];
@@ -311,6 +435,7 @@ function explodeSeal(s) {
 // ── kill handlers ──
 game.onEnemyKilled = (e, kind) => {
   game.kills++;
+  game.waveKills = (game.waveKills || 0) + 1;
   const n = e.type === 'wraith' ? 3 + Math.floor(Math.random() * 3) : 5 + Math.floor(Math.random() * 4);
   game.embers += n;
   effects.spawnSouls(e.pos.x, 1.1, e.pos.z, Math.min(7, 2 + Math.floor(n / 2)));
@@ -339,6 +464,7 @@ game.onBossDeath = (e) => {
 };
 game.onPlayerDeath = () => {
   game.state = 'dead'; game.deadT = 0;
+  recordRunDeath();                       // v4.4 #13: the honest near-miss record is written the moment the exorcist falls
   effects.shake(0.5, 0.5);
 };
 
@@ -361,7 +487,7 @@ function randomSpawnPoint() {
   return { x: 0, z: -11 };
 }
 function startWave(n) {
-  game.wave = n; game.waveQueue = []; game.waveClearing = false; game.waveTimer = 1.1;
+  game.wave = n; game.waveQueue = []; game.waveKills = 0; game.waveClearing = false; game.waveTimer = 1.1;
   const cfg = WAVES[n];
   for (const b of cfg.batches) {
     const batch = [];
@@ -407,6 +533,7 @@ function updateWaves(dt) {
       if (game.victoryT <= 0 && !game.victoryShown) {
         game.victoryShown = true;
         game.state = 'victory';
+        profile.bestPct = 100; profile.bestWave = 3; profile.victories = (profile.victories || 0) + 1; saveProfile();
         hud.showVictory({ kills: game.kills, time: fmtTime(game.playTime), embers: game.embers, maxCombo: player.stats.maxCombo, relics: game.relics, cards: game.cardsTaken });
         hud.setMode('victory');
         audio.victory();
@@ -460,15 +587,23 @@ function pickCard(i) {
 
 // ── game flow ──
 function startGame() {
+  const t0 = performance.now();
   audio.init();
   enemies.clearAll();
   for (const s of game.seals) { scene.remove(s.grp); }
   for (const it of game.loot) { it.pillar.dispose(); scene.remove(it.grp); }
   game.seals.length = 0; game.loot.length = 0; game.cards = [];
-  game.wave = 0; game.kills = 0; game.embers = 0; game.relics = 0; game.cardsTaken = 0;
+  game.wave = 0; game.kills = 0; game.waveKills = 0; game.embers = 0; game.relics = 0; game.cardsTaken = 0;
   game.hitstop = 0; game.slowmoT = 0; game.punch = 0; game.playTime = 0;
   game.waveQueue = []; game.waveClearing = false; game.bossSpawned = false; game.boss = null;
   game.cine = null; game.deadT = 0; game.victoryT = 0; game.victoryShown = false;
+  game.lastRun = null; game.lastParry = null; game.lastDodge = null; game.lastCounterHit = null;
+  // v4.4 #14: wipe every transient on retry — telegraphs, burn decals, toasts, damage numbers, flashes, combo meter
+  for (let i = effects.telegraphs.length - 1; i >= 0; i--) { try { effects.telegraphs[i].dispose(); } catch (e) { /* */ } }
+  effects.telegraphs.length = 0;
+  for (let i = effects.decals.length - 1; i >= 0; i--) { try { effects.decals[i].dispose(); } catch (e) { /* */ } }
+  effects.decals.length = 0;
+  hud.resetTransient();
   game.ownedCards.clear();
   player.reset();
   game.aim.x = player.pos.x; game.aim.z = player.pos.z - 4;
@@ -477,11 +612,13 @@ function startGame() {
   hud.setMode('play');
   audio.uiClick();
   startWave(1);
+  game.lastStartMs = +(performance.now() - t0).toFixed(2);
 }
 
 // ── input ──
 function resetInputEdges() {
   input.attackPressed = false; input.talismanPressed = false; input.drawPressed = false; input.dashPressed = false;
+  input.parryPressed = false; input.mendPressed = false;
 }
 window.addEventListener('keydown', (e) => {
   if (e.repeat) { if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return; }
@@ -492,12 +629,15 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Digit1') pickCard(0); else if (e.code === 'Digit2') pickCard(1); else if (e.code === 'Digit3') pickCard(2);
     return;
   }
-  if (game.state === 'dead' && e.code === 'Enter') { startGame(); return; }
+  // v4.4 #14 INSTANT RETRY — one press of R (or Enter) on the death screen restarts at once (no confirm, no fade, no menu)
+  if (game.state === 'dead' && (e.code === 'Enter' || e.code === 'KeyR')) { if (!e.repeat) startGame(); return; }
   if (game.state === 'victory' && e.code === 'Enter') { startGame(); return; }
   if (game.state !== 'play') return;
   if (e.code === 'KeyQ') input.talismanPressed = true;
   if (e.code === 'KeyE' || e.code === 'Space') { input.drawPressed = true; e.preventDefault && e.preventDefault(); }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.dashPressed = true;
+  if (e.code === 'KeyF') input.parryPressed = true;
+  if (e.code === 'KeyR') input.mendPressed = true;
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -625,7 +765,7 @@ function simulate(dt) {
     player.update(sdt, input, game.time);
     enemies.update(sdt * 0.35, game.time);
     updateLoot(sdt);
-    if (game.deadT > 0.7 && hud.dead.classList.contains('hidden')) hud.setMode('dead');
+    if (game.deadT > 0.25 && hud.dead.classList.contains('hidden')) { hud.showNearMiss(game.lastRun); hud.setMode('dead'); }
   } else if (game.state === 'victory') {
     player.update(sdt, input, game.time);
     enemies.update(sdt, game.time);
@@ -665,7 +805,7 @@ frame(performance.now());
 // ══════════════════════════════════════════════════════════════════════════════
 const ex = {
   ready: true,
-  audio, game, player, enemies, effects, world, reflection, camera, renderer, scene, bloom, composer,
+  audio, game, player, enemies, effects, world, reflection, camera, renderer, scene, bloom, composer, hud,
   state() {
     const p = player;
     const b = game.boss;
@@ -675,9 +815,15 @@ const ex = {
       lowFx: exState.lowFx, paused: exState.paused, waveQueue: game.waveQueue.length,
       player: {
         x: +p.pos.x.toFixed(2), z: +p.pos.z.toFixed(2), yaw: +p.yaw.toFixed(2), hp: +p.hp.toFixed(1), maxHp: p.maxHp,
-        spirit: +p.spirit.toFixed(1), stamina: +p.stamina.toFixed(1), state: p.state, dead: p.dead,
+        spirit: +p.spirit.toFixed(1), maxSpirit: p.maxSpirit, stamina: +p.stamina.toFixed(1), state: p.state, dead: p.dead,
         cdTalisman: +p.cdTalisman.toFixed(2), cdDraw: +p.cdDraw.toFixed(2), cdDash: +p.cdDash.toFixed(2),
         anim: p._anim, attackIdx: p.attackIdx, up: { ...p.up },
+        // ---- v4.4 #4 / #8 telemetry
+        parryCount: p.counters.parry, parryPerfect: p.counters.perfect, parryAttempts: p.counters.parryAttempts,
+        perfectDodge: p.counters.perfectDodge, mendCount: p.counters.mend, counterHits: p.counters.counterHits,
+        counterT: +p.counterT.toFixed(2), counterMul: p.counterMul, lastParryPerfect: !!p.lastParryPerfect,
+        parryActive: !!p.parryActive, parryCd: +p.parryCd.toFixed(2), stateT: +p.stateT.toFixed(3), invuln: +p.invuln.toFixed(2),
+        combo: { count: p.stats.comboCount, max: p.stats.maxCombo, t: +p.stats.comboT.toFixed(2) },
       },
       enemies: enemies.list.map((e) => ({ type: e.type, x: +e.pos.x.toFixed(1), z: +e.pos.z.toFixed(1), hp: +e.hp.toFixed(1), state: e.state, dead: e.dead, yaw: +e.yaw.toFixed(2), burn: !!e.burn })),
       enemyCount: enemies.aliveCount(), fireballs: enemies.fireballs.length,
@@ -685,8 +831,20 @@ const ex = {
       loot: game.loot.map((l) => ({ rarity: l.rarity, name: l.relic.name, x: +l.x.toFixed(1), z: +l.z.toFixed(1) })),
       cards: game.cards.map((c) => c.id),
       seals: game.seals.length,
-      audio: { ready: audio.ready, played: audio.played, peak: +audio.peak.toFixed(3), peakEver: +audio.peakEver.toFixed(3), muted: audio.muted },
+      audio: { ready: audio.ready, played: audio.played, peak: +audio.peak.toFixed(3), peakEver: +audio.peakEver.toFixed(3), muted: audio.muted,
+               perfectCount: audio.perfectCount || 0, parryCount: audio.parryCount || 0, mendCount: audio.mendCount || 0, lastPerfect: audio.lastPerfect || null },
       mirror: reflection.renderCount,
+      // ---- v4.4 #13 / #14 telemetry
+      lastRun: game.lastRun ? { ...game.lastRun } : null,
+      profile: { bestPct: profile.bestPct, bestWave: profile.bestWave, runs: profile.runs, victories: profile.victories },
+      lastStartMs: +(game.lastStartMs || 0), lastParry: game.lastParry || null, lastDodge: game.lastDodge || null, lastCounterHit: game.lastCounterHit || null,
+      telegraphs: effects.telegraphs.length, decals: effects.decals.length, waveKills: game.waveKills || 0,
+      comboHud: { show: !!(hud.comboEl && hud.comboEl.classList.contains('show')), n: hud.comboNEl ? hud.comboNEl.textContent : '', fill: hud.comboFillEl ? hud.comboFillEl.style.width : '' },
+      floatWord: hud.floatWordEl ? hud.floatWordEl.textContent : '', floatShow: !!(hud.floatWordEl && hud.floatWordEl.classList.contains('show')),
+      flashOpacity: hud.flashEl ? +(+(hud.flashEl.style.opacity || 0)).toFixed(3) : 0,
+      perfectFlashK: +(hud.pflash || 0),
+      skillReady: { parry: !!(hud.skills.parry && hud.skills.parry.el.classList.contains('ready')), mend: !!(hud.skills.mend && hud.skills.mend.el.classList.contains('ready')) },
+      waveFlash: null,
     };
   },
   devPause(b) { exState.paused = !!b; },
@@ -718,6 +876,11 @@ const ex = {
   hurtPlayer(n) { player.invuln = 0; return player.hurt(n); },
   addLoot(x, z, rarity) { return spawnLoot(x, z, rarity || null); },
   castSeal(x, z) { castSeal(x, z); },
+  setSpirit(v) { player.spirit = clamp(Number(v) || 0, 0, player.maxSpirit); return player.spirit; },
+  pressParry() { input.parryPressed = true; },
+  pressMend() { input.mendPressed = true; },
+  retry() { startGame(); return { ms: game.lastStartMs, mode: game.state }; },
+  runProgress: () => runProgressPct(),
   openCards, pickCard,
   forceBossPattern(name) { const b = game.boss; if (b && b.type === 'boss') { b.lastPattern = name; if (b.state === 'idle') b.stateT = 99; } },
   bossStartPattern(name) { const b = game.boss; if (b && b.type === 'boss') { b.lastPattern = name; b.state = 'idle'; b.stateT = 99; } },

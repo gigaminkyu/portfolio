@@ -178,6 +178,38 @@ export class AudioSys {
     this.noise(0.22, 'bandpass', 680, 2100, 0.9, 0.17, 0.02);
     this.tone('sine', 300, 150, 0.16, 0.05, 0.01);
   }
+  // ── v4.4 #4 perfect timing: parry attempt / normal parry / PERFECT (high bell + low thump) ──
+  parrySwing() {
+    this.parryAttemptCount = (this.parryAttemptCount || 0) + 1;
+    this.noise(0.12, 'bandpass', 1400, 600, 1.3, 0.12, 0.01);
+    this.tone('triangle', 520, 780, 0.1, 0.05, 0.01);
+  }
+  parry() {
+    this.parryCount = (this.parryCount || 0) + 1;
+    this.noise(0.1, 'bandpass', 2100, 700, 1.1, 0.24, 0.002);
+    this.tone('triangle', 880, 1320, 0.14, 0.1, 0.003);
+    this.tone('sine', 180, 70, 0.16, 0.2, 0.003);
+  }
+  /** v4.4 PERFECT: a high bell slice (1568/2093 Hz) layered over a low chest thump (104→44 Hz) + steel snap. */
+  perfect() {
+    this.perfectCount = (this.perfectCount || 0) + 1;
+    this.lastPerfect = { hi: 1568, mid: 2093, lo: 104, at: this.ctx ? +this.ctx.currentTime.toFixed(3) : 0 };
+    this.duck(0.35, 0.22);
+    // high
+    this.tone('triangle', 1568, 1568, 0.26, 0.17, 0.002);
+    this.tone('sine', 2093, 2637, 0.3, 0.11, 0.002, 0.012);
+    this.noise(0.05, 'highpass', 4200, 2600, 0.8, 0.2, 0.002);
+    // low
+    this.tone('sine', 104, 42, 0.3, 0.4, 0.002);
+    this.noise(0.14, 'lowpass', 900, 130, 0.7, 0.26, 0.003);
+  }
+  /** v4.4 #8 MEND: a warm rising triad as SPIRIT is spent on vitality instead of a skill. */
+  mend() {
+    this.mendCount = (this.mendCount || 0) + 1;
+    this.tone('sine', 392, 523, 0.4, 0.1, 0.04);
+    this.tone('triangle', 784, 1046, 0.34, 0.06, 0.06);
+    this.noise(0.3, 'bandpass', 520, 1400, 0.8, 0.07, 0.08);
+  }
   hurt() {
     this.tone('square', 200, 80, 0.24, 0.12, 0.004);
     this.noise(0.22, 'bandpass', 720, 240, 0.8, 0.22, 0.004);
