@@ -1369,6 +1369,32 @@ def main():
               endHidden: document.getElementById('endScreen').hidden, nearMissHidden: document.getElementById('nearMiss').hidden, retryHintHidden: document.getElementById('retryHint').hidden,
               floatShown: s.floatWordShown, lastNearMissNull: s.nearMiss === null, bestBossPct: s.bestBossPct, bossWave: !!g.boss.wave,
               bannerShown: document.getElementById('banner').classList.contains('show') }; }"""
+        # v4.5: geometry of the near-miss header vs the gold BEST marker label (pseudo-element) — must never overlap,
+        # the marker label must stay inside the 0-100% track, and the header's right tag must be empty in a non-record run.
+        NM_LAYOUT = r"""() => {
+            const label = document.getElementById('nmLabel'), tag = document.getElementById('nmTag'), mark = document.getElementById('nmBestMark'), track = document.getElementById('nmTrack');
+            const lr = label.getBoundingClientRect(), mr = mark.getBoundingClientRect(), tr = track.getBoundingClientRect();
+            const mcs = getComputedStyle(mark), cs = getComputedStyle(mark, '::after');
+            const cbL = mr.left + parseFloat(mcs.borderLeftWidth || 0);
+            const probe = document.createElement('span');
+            probe.textContent = 'BEST';
+            probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:' + cs.fontSize + ';letter-spacing:' + cs.letterSpacing + ';font-family:' + cs.fontFamily + ';font-weight:' + cs.fontWeight;
+            document.body.appendChild(probe); const w = probe.getBoundingClientRect().width; probe.remove();
+            const fs = parseFloat(cs.fontSize), lh = fs * 1.2;
+            let aLeft, aRight;
+            if (cs.left !== 'auto') { aLeft = cbL + parseFloat(cs.left); aRight = aLeft + w; }
+            else { aRight = cbL - parseFloat(cs.right); aLeft = aRight - w; }
+            const aTop = mr.top + parseFloat(cs.top), aBottom = aTop + lh;
+            const visible = cs.content.indexOf('BEST') >= 0 && w > 0;
+            const overlap = visible && !(aRight <= lr.left + 0.5 || aLeft >= lr.right - 0.5 || aBottom <= lr.top + 0.5 || aTop >= lr.bottom - 0.5);
+            const inside = !visible || (aLeft >= tr.left - 1 && aRight <= tr.right + 1);
+            const tcs = getComputedStyle(tag), tRect = tag.getBoundingClientRect();
+            const tagShown = tcs.display !== 'none' && tcs.visibility !== 'hidden' && tRect.width > 0 && tRect.height > 0;
+            return { visible, overlap, inside, tagShown, tag: tag.textContent, flip: mark.classList.contains('flip'),
+                     after: { left: +aLeft.toFixed(1), right: +aRight.toFixed(1), top: +aTop.toFixed(1), bottom: +aBottom.toFixed(1) },
+                     label: { left: +lr.left.toFixed(1), right: +lr.right.toFixed(1), top: +lr.top.toFixed(1), bottom: +lr.bottom.toFixed(1) },
+                     track: { left: +tr.left.toFixed(1), right: +tr.right.toFixed(1) }, textWidth: +w.toFixed(1) };
+        }"""
 
         # ---- attempt A: die with the Warden at 70 % (300 / 1000 HP) during the death cam → press R
         page.evaluate("""() => { const d = window.__SOULS_DEBUG__, g = d.game;
@@ -1460,11 +1486,15 @@ def main():
               newbestClass: document.getElementById('nearMiss').classList.contains('newbest'), endBtn: document.getElementById('endBtn').textContent,
               profileSaved: JSON.parse(localStorage.getItem('pillarwarden.v3.profile') || '{}').bestBossPct }; }""")
         report['v44']['nearMissC'] = nmC
-        shot(page, 'souls-v44-02-nearmiss-almost.png', settle_ms=380, hide_banner=True, clear_text=True, out_dir=EV44)
+        shot(page, 'souls-v44-02-nearmiss-fixed.png', settle_ms=380, hide_banner=True, clear_text=True, out_dir=EV44)
+        nmC_layout = page.evaluate(NM_LAYOUT)
+        report['v44']['nearMissC_layout'] = nmC_layout
         check('v44_nearmiss_best_line_and_almost_there', nmC['endShown'] is True and nmC['boxVisible'] is True and abs(nmC['nearMiss']['pct'] - 82.0) < 0.05
               and nmC['nearMiss']['newBest'] is False and abs(nmC['nearMiss']['best'] - 90.0) < 0.05 and abs(nmC['nearMiss']['prevBest'] - 90.0) < 0.05
-              and nmC['tag'] == 'BEST 90%' and nmC['newbestClass'] is False and abs(float(nmC['fill'].replace('%', '')) - 82.0) < 0.05 and abs(float(nmC['mark'].replace('%', '')) - 90.0) < 0.05 and nmC['now'] == '82%'
+              and nmC['tag'] == '' and nmC['newbestClass'] is False and abs(float(nmC['fill'].replace('%', '')) - 82.0) < 0.05 and abs(float(nmC['mark'].replace('%', '')) - 90.0) < 0.05 and nmC['now'] == '82%'
               and nmC['bestVal'] == 'BEST 90%' and 'ALMOST THERE' in nmC['line'] and '8.0% SHORT' in nmC['line'] and nmC['profileSaved'] == 90, nmC)
+        check('v44_nearmiss_marker_label_clear_of_header_90', nmC_layout['visible'] is True and nmC_layout['overlap'] is False and nmC_layout['inside'] is True
+              and nmC_layout['tagShown'] is False and nmC_layout['flip'] is True, nmC_layout)
         click_center(page, '#endBtn')
         rtC = page.evaluate(RESET_SNAP)
         report['v44']['retryC_click'] = rtC
@@ -1487,9 +1517,13 @@ def main():
             const s = d.getState();
             return { nearMiss: s.nearMiss, tag: document.getElementById('nmTag').textContent, line: document.getElementById('nmLine').textContent, fill: document.getElementById('nmFill').style.width, now: document.getElementById('nmNow').textContent };
         }""")
+        nmD_layout = page.evaluate(NM_LAYOUT)
         report['v44']['nearMissD'] = nmD
+        report['v44']['nearMissD_layout'] = nmD_layout
         check('v44_nearmiss_zero_damage_honest', nmD['nearMiss']['pct'] == 0 and nmD['nearMiss']['newBest'] is False and abs(nmD['nearMiss']['best'] - 90.0) < 0.05
-              and nmD['tag'] == 'BEST 90%' and abs(float(nmD['fill'].replace('%', ''))) < 0.05 and nmD['now'] == '0%' and '90.0% SHORT OF BEST' in nmD['line'], nmD)
+              and nmD['tag'] == '' and abs(float(nmD['fill'].replace('%', ''))) < 0.05 and nmD['now'] == '0%' and '90.0% SHORT OF BEST' in nmD['line'], nmD)
+        check('v44_nearmiss_marker_label_clear_of_header_zero', nmD_layout['visible'] is True and nmD_layout['overlap'] is False and nmD_layout['inside'] is True
+              and nmD_layout['tagShown'] is False and nmD_layout['flip'] is True, nmD_layout)
         page.keyboard.press('KeyR')
         rtD = page.evaluate(RESET_SNAP)
         check('v44_retry_key_r_from_end_screen', rtD['defeat'] is False and rtD['endShown'] is False and rtD['hp'] == 100 and rtD['endHidden'] is True and rtD['retryCount'] == 4
@@ -1859,7 +1893,7 @@ def main():
             check('v4_evidence_shot_files', False, str(e)[:120])
 
         try:
-            v44_files = ['souls-v44-01-nearmiss-newbest.png', 'souls-v44-02-nearmiss-almost.png', 'souls-v44-03-perfect-parry.png',
+            v44_files = ['souls-v44-01-nearmiss-newbest.png', 'souls-v44-02-nearmiss-fixed.png', 'souls-v44-03-perfect-parry.png',
                          'souls-v44-04-perfect-riposte-220.png', 'souls-v44-05-ember-mend.png', 'souls-v44-06-mend-cast.png', 'souls-v44-07-retry-hint.png']
             from PIL import Image
             bad44 = []

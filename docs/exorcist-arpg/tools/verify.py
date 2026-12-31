@@ -515,6 +515,32 @@ with sync_playwright() as p:
         mark: document.getElementById('nm-best').style.left, now: document.getElementById('nm-now').textContent, bestVal: document.getElementById('nm-best-val').textContent,
         line: document.getElementById('nm-line').textContent, deadShown: !document.getElementById('dead').classList.contains('hidden'),
         newbest: document.getElementById('dead-near').classList.contains('newbest'), stored: JSON.parse(localStorage.getItem('talisman.v1.profile') || '{}').bestPct }) """
+    # v4.5: geometry of the near-miss header vs the gold BEST marker label (pseudo-element) — must never overlap,
+    # the marker label must stay inside the 0-100% track, and the header's right tag must be empty in a non-record run.
+    NM_LAYOUT = """() => {
+        const label = document.getElementById('nm-label'), tag = document.getElementById('nm-tag'), mark = document.getElementById('nm-best'), track = document.getElementById('nm-track');
+        const lr = label.getBoundingClientRect(), mr = mark.getBoundingClientRect(), tr = track.getBoundingClientRect();
+        const mcs = getComputedStyle(mark), cs = getComputedStyle(mark, '::after');
+        const cbL = mr.left + parseFloat(mcs.borderLeftWidth || 0);
+        const probe = document.createElement('span');
+        probe.textContent = 'BEST';
+        probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:' + cs.fontSize + ';letter-spacing:' + cs.letterSpacing + ';font-family:' + cs.fontFamily + ';font-weight:' + cs.fontWeight;
+        document.body.appendChild(probe); const w = probe.getBoundingClientRect().width; probe.remove();
+        const fs = parseFloat(cs.fontSize), lh = fs * 1.2;
+        let aLeft, aRight;
+        if (cs.left !== 'auto') { aLeft = cbL + parseFloat(cs.left); aRight = aLeft + w; }
+        else { aRight = cbL - parseFloat(cs.right); aLeft = aRight - w; }
+        const aTop = mr.top + parseFloat(cs.top), aBottom = aTop + lh;
+        const visible = cs.content.indexOf('BEST') >= 0 && w > 0;
+        const overlap = visible && !(aRight <= lr.left + 0.5 || aLeft >= lr.right - 0.5 || aBottom <= lr.top + 0.5 || aTop >= lr.bottom - 0.5);
+        const inside = !visible || (aLeft >= tr.left - 1 && aRight <= tr.right + 1);
+        const tcs = getComputedStyle(tag), tRect = tag.getBoundingClientRect();
+        const tagShown = tcs.display !== 'none' && tcs.visibility !== 'hidden' && tRect.width > 0 && tRect.height > 0;
+        return { visible, overlap, inside, tagShown, tag: tag.textContent, flip: mark.classList.contains('flip'),
+                 after: { left: +aLeft.toFixed(1), right: +aRight.toFixed(1), top: +aTop.toFixed(1), bottom: +aBottom.toFixed(1) },
+                 label: { left: +lr.left.toFixed(1), right: +lr.right.toFixed(1), top: +lr.top.toFixed(1), bottom: +lr.bottom.toFixed(1) },
+                 track: { left: +tr.left.toFixed(1), right: +tr.right.toFixed(1) }, textWidth: +w.toFixed(1) };
+    }"""
     SNAP_JS = """() => { const ex = window.__ex, s = ex.state(), p = ex.player, g = ex.game, fx = ex.effects;
         return { mode: s.mode, ms: s.lastStartMs, hp: s.player.hp, spirit: s.player.spirit, stamina: s.player.stamina, state: s.player.state, wave: s.wave, kills: s.kills, waveKills: s.waveKills,
           enemies: s.enemyCount, enemiesList: s.enemies.length, seals: s.seals, loot: s.loot.length, hitstop: s.hitstop, slowmo: s.slowmo, cdT: s.player.cdTalisman, cdD: s.player.cdDraw, cdDash: s.player.cdDash,
@@ -576,12 +602,16 @@ with sync_playwright() as p:
     step(0.45)
     s_c = st()
     nm_c = ev(NM_JS)
-    shot('v44-02-nearmiss-almost', full='talisman-v44-02-nearmiss-almost.png', out_dir=EV44)
+    nm_c_layout = ev(NM_LAYOUT)
+    page.mouse.move(8, 8)   # keep the cursor off TRY AGAIN so the evidence shot shows the resting button, not its hover state
+    shot('v44-02-nearmiss-almost', full='talisman-v44-02-nearmiss-fixed.png', out_dir=EV44)
     check('v44_nearmiss_best_line_almost_there', s_c['lastRun'] and abs(s_c['lastRun']['pct'] - 36.7) < 0.05 and s_c['lastRun']['newBest'] is False
           and abs(s_c['lastRun']['prevBest'] - 50.0) < 0.05 and abs(s_c['lastRun']['best'] - 50.0) < 0.05
-          and nm_c['deadShown'] is True and nm_c['newbest'] is False and nm_c['tag'] == 'BEST 50%' and abs(pctv(nm_c['fill']) - 36.7) < 0.05 and abs(pctv(nm_c['mark']) - 50.0) < 0.05
+          and nm_c['deadShown'] is True and nm_c['newbest'] is False and nm_c['tag'] == '' and abs(pctv(nm_c['fill']) - 36.7) < 0.05 and abs(pctv(nm_c['mark']) - 50.0) < 0.05
           and nm_c['now'] == '37%' and nm_c['bestVal'] == 'BEST 50%' and 'ALMOST THERE' in nm_c['line'] and '13.3% SHORT' in nm_c['line'] and abs(nm_c['stored'] - 50.0) < 0.05,
           {'run': s_c['lastRun'], 'nm': nm_c})
+    check('v44_nearmiss_marker_label_clear_of_header_50', nm_c_layout['visible'] is True and nm_c_layout['overlap'] is False and nm_c_layout['inside'] is True
+          and nm_c_layout['tagShown'] is False and nm_c_layout['flip'] is False, nm_c_layout)
     page.click('#btn-retry'); step(0.05)
     rc = ev(SNAP_JS)
     check('v44_retry_click_cleans_messy_run', rc['mode'] == 'play' and rc['deadHidden'] is True and 0 <= rc['ms'] <= 500 and rc['hp'] == 100 and abs(rc['spirit'] - 35) < 0.05 and rc['state'] == 'idle'
@@ -609,8 +639,24 @@ with sync_playwright() as p:
     ev('window.__ex.hurtPlayer(500)'); step(0.4)
     s_e = st()
     nm_e = ev(NM_JS)
+    nm_e_layout = ev(NM_LAYOUT)
     check('v44_nearmiss_zero_progress_honest', s_e['lastRun'] and s_e['lastRun']['pct'] == 0 and s_e['lastRun']['newBest'] is False and abs(s_e['lastRun']['best'] - 83.3) < 0.1
-          and nm_e['tag'] == 'BEST 83%' and abs(pctv(nm_e['fill'])) < 0.05 and nm_e['now'] == '0%' and abs(pctv(nm_e['mark']) - 83.3) < 0.05 and '83.3% SHORT OF BEST' in nm_e['line'], {'run': s_e['lastRun'], 'nm': nm_e})
+          and nm_e['tag'] == '' and abs(pctv(nm_e['fill'])) < 0.05 and nm_e['now'] == '0%' and abs(pctv(nm_e['mark']) - 83.3) < 0.05 and '83.3% SHORT OF BEST' in nm_e['line'], {'run': s_e['lastRun'], 'nm': nm_e})
+    check('v44_nearmiss_marker_label_clear_of_header_zero', nm_e_layout['visible'] is True and nm_e_layout['overlap'] is False and nm_e_layout['inside'] is True
+          and nm_e_layout['tagShown'] is False and nm_e_layout['flip'] is False, nm_e_layout)
+    page.keyboard.press('KeyR'); step(0.05)
+
+    # attempt F — stored best at 90 % (right edge): the marker's BEST label flips inside the track, header stays clean
+    ev("() => { window.__ex.game.profile.bestPct = 90; localStorage.setItem('talisman.v1.profile', JSON.stringify(window.__ex.game.profile)); }")
+    ev('window.__ex.startGame(); window.__ex.setNoWaves(true); window.__ex.clearEnemies(); window.__ex.god(false); window.__ex.teleport(0, 8.4, 3.14)'); step(0.1)
+    ev('window.__ex.hurtPlayer(500)'); step(0.4)
+    s_f = st()
+    nm_f = ev(NM_JS)
+    nm_f_layout = ev(NM_LAYOUT)
+    check('v44_nearmiss_marker_label_flip_at_90', s_f['lastRun'] and s_f['lastRun']['newBest'] is False and abs(s_f['lastRun']['pct']) < 0.05 and abs(s_f['lastRun']['best'] - 90.0) < 0.05
+          and nm_f['deadShown'] is True and nm_f['newbest'] is False and nm_f['tag'] == '' and nm_f['bestVal'] == 'BEST 90%'
+          and nm_f_layout['visible'] is True and nm_f_layout['overlap'] is False and nm_f_layout['inside'] is True and nm_f_layout['tagShown'] is False and nm_f_layout['flip'] is True,
+          {'run': s_f['lastRun'], 'nm': nm_f, 'layout': nm_f_layout})
     page.keyboard.press('KeyR'); step(0.05)
 
     # ── #9 TELEGRAPH AUDIT (horde windup + boss slam circle) + #3 combo meter ──
@@ -756,7 +802,7 @@ with sync_playwright() as p:
     check('runtime: zero external network requests during the whole session', len(net_external) == 0, net_external[:5])
     check('runtime: DOM has zero Hangul at the end', not HANGUL.search(ev('document.body.innerText')), '')
     check('runtime: all 6 evidence screenshots exist', all((OUT / f).exists() and (OUT / f).stat().st_size > 40000 for f in ['exorcist-arpg-01-title-live.png', 'exorcist-arpg-02-yard-vista.png', 'exorcist-arpg-03-horde-talisman.png', 'exorcist-arpg-04-spirit-draw.png', 'exorcist-arpg-05-boss-combat.png', 'exorcist-arpg-06-loot-choice.png']), shots)
-    v44_files = ['talisman-v44-01-nearmiss-newbest.png', 'talisman-v44-02-nearmiss-almost.png', 'talisman-v44-03-perfect-parry.png',
+    v44_files = ['talisman-v44-01-nearmiss-newbest.png', 'talisman-v44-02-nearmiss-fixed.png', 'talisman-v44-03-perfect-parry.png',
                  'talisman-v44-04-perfect-counter-x2.png', 'talisman-v44-05-spirit-mend.png']
     check('v44_evidence_shot_files', all((EV44 / f).exists() and (EV44 / f).stat().st_size > 40000 for f in v44_files), [f for f in v44_files if not (EV44 / f).exists()])
     browser.close()

@@ -258,7 +258,10 @@ export class Hud {
         this.el.nmBestMark.style.left = best.toFixed(2) + '%';
         this.el.nmNow.textContent = Math.round(pct) + '%';
         this.el.nmBestVal.textContent = 'BEST ' + (best > 0 ? Math.round(best) + '%' : '—');
-        this.el.nmTag.textContent = nm.newBest ? 'NEW BEST' : 'BEST ' + (best > 0 ? Math.round(best) + '%' : '—');
+        // v4.5: no duplicate 'BEST n%' tag in the header — the foot (bottom-right) is the single BEST readout;
+        // the header's right side only carries the NEW BEST badge (where the marker's own BEST label is hidden).
+        this.el.nmTag.textContent = nm.newBest ? 'NEW BEST' : '';
+        this.el.nmBestMark.classList.toggle('flip', !nm.newBest && best >= 90);
         this.el.nmLabel.textContent = 'WARDEN BROKEN';
         let line;
         if (nm.newBest) line = prev > 0 ? 'NEW BEST — ' + (pct - prev).toFixed(1) + '% DEEPER' : 'FIRST MARK SET';

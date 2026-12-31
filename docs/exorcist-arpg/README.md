@@ -31,3 +31,12 @@ Look pass after the 2025–26 indie-action reference study (*Hades* / *Hades II*
 - **#14 Instant retry.** Death overlay arrives 0.25 s after the fall (was 0.7 s); `R` (or `Enter`, or the `TRY AGAIN` button) restarts immediately — reset measured **1.1 ms** (key) / **0.9 ms** (click). Full clean slate verified: HP 100, SPIRIT 35, stamina, wave I, kills 0, enemies 0, seals 0, loot 0, telegraphs/decals 0, hit-stop/slow-mo 0, cooldowns 0, combo 0, floating word/flash 0, toasts 0, damage numbers 0 — best record kept. Death card now also wipes stray damage numbers, toasts, combo meter and wave banner.
 - **Bonus checks (#9/#3).** Telegraphs already audited: ghoul windup 0.55 s / strike 0.43 / recover 0.73, wraith 0.43 / 0.35 / 0.60, boss slam circle 0.95 s windup + 0.95 s recover. Combo meter is now a compact right-side HUD counter (`N HIT` + thin 2.4 s bar refilled by hits, hot ≥10).
 - Verify: **106/106 PASS** (`python3 tools/verify.py --docs --shots`, +35 v4.4 checks), zero console/page errors. Evidence: `reports/evidence-2026-12-31/talisman-v44-01..05`.
+
+### v4.5 — near-miss bar label overlap fix (2026-12-31)
+
+On the death-screen near-miss bar the gold `BEST` marker label collided with the header's top-right `BEST n%` tag when the stored best sat near the right edge (e.g. `BESBEST 0%`).
+
+- The duplicate top-right `BEST n%` tag is gone (emptied); the header's right side only carries the `NEW BEST` badge on a record run. `BEST n%` is now printed in one place — the bottom-right of the bar.
+- The header row (`NIGHT PROGRESS` / `NEW BEST`) gets its own lane above the marker label (`.nm-head` margin-bottom 24px) so the marker label never touches the left label even at 0 %.
+- When the gold marker sits at the right end (≥ 90 %), its `BEST` label flips to the left of the marker (`.flip`) so it stays inside the 0–100 % track.
+- Verify: `v44_nearmiss_marker_label_clear_of_header_50` · `..._zero` · `v44_nearmiss_marker_label_flip_at_90` added — 109/109 PASS. Evidence: `reports/evidence-2026-12-31/talisman-v44-02-nearmiss-fixed.png`.

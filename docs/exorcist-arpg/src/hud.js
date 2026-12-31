@@ -196,7 +196,10 @@ export class Hud {
     $('nm-best').style.left = best.toFixed(2) + '%';
     $('nm-now').textContent = Math.round(pct) + '%';
     $('nm-best-val').textContent = 'BEST ' + (best > 0 ? Math.round(best) + '%' : '\u2014');
-    $('nm-tag').textContent = run.newBest ? 'NEW BEST' : 'BEST ' + (best > 0 ? Math.round(best) + '%' : '\u2014');
+    // v4.5: no duplicate 'BEST n%' tag in the header — the foot (bottom-right) is the single BEST readout;
+    // the header's right side only carries the NEW BEST badge (where the marker's own BEST label is hidden).
+    $('nm-tag').textContent = run.newBest ? 'NEW BEST' : '';
+    $('nm-best').classList.toggle('flip', !run.newBest && best >= 90);
     $('nm-label').textContent = 'NIGHT PROGRESS';
     const gapText = run.newBest ? (prev > 0 ? 'NEW BEST \u2014 ' + (pct - prev).toFixed(1) + '% DEEPER' : 'FIRST MARK SET')
       : (gap <= 0.05 ? (best <= 0 ? 'NO GROUND GAINED' : 'MATCHED YOUR BEST') : (gap <= 15 ? 'ALMOST THERE \u2014 ' + gap.toFixed(1) + '% SHORT' : gap.toFixed(1) + '% SHORT OF BEST'));

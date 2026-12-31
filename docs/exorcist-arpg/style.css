@@ -136,14 +136,17 @@ body { font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Tim
 .ov-hint b { color: #e2c070; font-weight: normal; border: 1px solid rgba(200, 168, 90, 0.6); padding: 0 6px; margin: 0 3px; }
 
 .near-miss { width: min(520px, 84vw); margin: 20px auto 0; text-align: left; }
-.nm-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.nm-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 24px; }
 .nm-label { font-size: 10px; letter-spacing: 4px; color: #b7a273; }
 .nm-tag { font-size: 11px; letter-spacing: 3px; color: #928873; }
+.nm-tag:empty { display: none; }
 .near-miss.newbest .nm-tag { color: #ffd27a; text-shadow: 0 0 14px rgba(255, 190, 80, 0.55); }
 .nm-track { position: relative; height: 20px; background: #0b0a0c; border: 1px solid rgba(200, 168, 90, 0.6); box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.85); }
 .nm-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; display: block; background: linear-gradient(180deg, #e04a30 0%, #9a1c18 58%, #5e0d0d 100%); transition: width 0.42s cubic-bezier(0.22, 0.9, 0.3, 1); }
 .nm-best { position: absolute; top: -5px; bottom: -5px; left: 0%; width: 0; display: block; border-left: 2px solid #f0c67a; box-shadow: 0 0 10px rgba(240, 198, 122, 0.55); }
 .nm-best::after { content: "BEST"; position: absolute; left: 4px; top: -14px; font-size: 8px; letter-spacing: 2px; color: #f0c67a; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+/* v4.5: when the stored best sits near the right end (>= 90%), tuck the marker's BEST label inside the track */
+.nm-best.flip::after { left: auto; right: 4px; }
 .near-miss.newbest .nm-best::after { content: ""; }
 .nm-foot { display: flex; justify-content: space-between; align-items: baseline; margin-top: 9px; font-variant-numeric: tabular-nums; }
 .nm-now { font-size: 26px; letter-spacing: 1px; color: #f2e7cd; line-height: 1; }

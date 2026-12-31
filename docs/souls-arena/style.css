@@ -441,9 +441,10 @@ body.ended .hud-player, body.ended .hud-boss, body.ended .skillbar, body.ended .
 
 .near-miss { width: min(560px, 88vw); margin: 6px auto 4px; text-align: left; }
 .near-miss[hidden] { display: none; }
-.nm-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.nm-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 24px; }
 .nm-label { font-size: 10px; letter-spacing: 0.34em; color: rgba(232, 224, 200, 0.72); }
 .nm-tag { font-size: 11px; letter-spacing: 0.3em; color: rgba(232, 224, 200, 0.62); }
+.nm-tag:empty { display: none; }
 .near-miss.newbest .nm-tag { color: #ffd98a; text-shadow: 0 0 14px rgba(255, 190, 80, 0.55); }
 .nm-track {
   position: relative; height: 20px; background: rgba(4, 5, 8, 0.82);
@@ -463,6 +464,8 @@ body.ended .hud-player, body.ended .hud-boss, body.ended .skillbar, body.ended .
   content: "BEST"; position: absolute; left: 4px; top: -14px; font-size: 8px; letter-spacing: 0.22em;
   color: #f5d68c; text-shadow: 0 1px 3px #000; white-space: nowrap;
 }
+/* v4.5: when the stored best sits near the right end (>= 90%), tuck the marker's BEST label inside the track */
+.nm-best.flip::after { left: auto; right: 4px; }
 .near-miss.newbest .nm-best { border-left-color: #ffe9b4; }
 .near-miss.newbest .nm-best::after { content: ""; }
 .nm-foot { display: flex; justify-content: space-between; align-items: baseline; margin-top: 9px; font-variant-numeric: tabular-nums; }
