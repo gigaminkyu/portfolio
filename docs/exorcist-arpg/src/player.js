@@ -57,7 +57,7 @@ export class Player {
     for (const e of ex.clothExtras) this.root.add(e);
     this.cloth = ex.cloth;
     // soft cool hero light so the exorcist reads against the dark wet flagstones
-    const heroLight = new THREE.PointLight(0xa8bff0, 5.5, 7.5, 2.0);
+    const heroLight = new THREE.PointLight(0xacc4f5, 7.5, 7.5, 2.0);
     heroLight.position.set(0, 2.7, 0.7);
     this.root.add(heroLight);
     this.scene.add(this.root);

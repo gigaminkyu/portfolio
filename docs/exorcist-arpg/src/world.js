@@ -353,9 +353,9 @@ function buildSky(scene) {
       void main(){
         vec3 d = normalize(vDir);
         float h = clamp(d.y, -0.2, 1.0);
-        vec3 zen = vec3(0.012, 0.018, 0.052);
-        vec3 hor = vec3(0.075, 0.10, 0.21);
-        vec3 col = mix(hor, zen, pow(clamp(h, 0.0, 1.0), 0.62));
+        vec3 zen = vec3(0.008, 0.013, 0.038);
+        vec3 hor = vec3(0.042, 0.058, 0.125);
+        vec3 col = mix(hor, zen, pow(clamp(h, 0.0, 1.0), 0.55));
         // stars
         vec2 sp = vec2(atan(d.z, d.x) * 146.0, asin(clamp(d.y, -1.0, 1.0)) * 146.0);
         float st = step(0.9965, hash(floor(sp))) * clamp(h * 2.4, 0.0, 1.0);
@@ -365,7 +365,7 @@ function buildSky(scene) {
         float cl = fbm(cp * 0.9 + vec2(uTime * 0.012, uTime * 0.004));
         float cl2 = fbm(cp * 2.4 - vec2(uTime * 0.02, 0.0));
         float cloud = smoothstep(0.46, 0.78, cl * 0.78 + cl2 * 0.34);
-        vec3 cloudCol = vec3(0.085, 0.10, 0.17) + vec3(0.22, 0.26, 0.40) * pow(clamp(dot(d, uMoonDir), 0.0, 1.0), 3.0);
+        vec3 cloudCol = vec3(0.040, 0.052, 0.098) + vec3(0.16, 0.20, 0.32) * pow(clamp(dot(d, uMoonDir), 0.0, 1.0), 3.0);
         col = mix(col, cloudCol, cloud * smoothstep(0.0, 0.25, d.y) * 0.82);
         // moon halo
         float md = clamp(dot(d, uMoonDir), 0.0, 1.0);
@@ -388,13 +388,13 @@ export function buildWorld(scene, renderer) {
   root.name = 'yard';
   scene.add(root);
 
-  scene.fog = new THREE.FogExp2(0x0a1222, 0.0125);
-  scene.background = new THREE.Color(0x070b16);
+  scene.fog = new THREE.FogExp2(0x060b16, 0.0142);
+  scene.background = new THREE.Color(0x04070f);
 
   const sky = buildSky(scene);
 
-  // ── lights ──
-  const moonLight = new THREE.DirectionalLight(0x9fb6ff, 2.0);
+  // ── lights ── (one cold moon key + thin cool fill; the warm pools come only from the braziers)
+  const moonLight = new THREE.DirectionalLight(0x9ab6ff, 2.7);
   moonLight.position.set(-13, 30, -26);
   moonLight.target.position.set(0, 0, 0);
   moonLight.castShadow = true;
@@ -404,16 +404,16 @@ export function buildWorld(scene, renderer) {
   moonLight.shadow.camera.near = 4; moonLight.shadow.camera.far = 80;
   moonLight.shadow.bias = -0.0008; moonLight.shadow.normalBias = 0.03;
   scene.add(moonLight, moonLight.target);
-  const hemi = new THREE.HemisphereLight(0x2c3c70, 0x160f0a, 0.42);
+  const hemi = new THREE.HemisphereLight(0x21365c, 0x0d0907, 0.30);
   scene.add(hemi);
-  const fill = new THREE.DirectionalLight(0x6472b0, 0.95);
+  const fill = new THREE.DirectionalLight(0x4f66a0, 0.58);
   fill.position.set(18, 14, 22);
   scene.add(fill);
 
   // ── materials ──
   const M = {
-    ground: pbrMat('cobblestone_02', { rx: 13, ry: 13, gain: 0.20, tint: [0.62, 0.68, 0.94], roughness: 1.0, metalness: 0.0, envMapIntensity: 0.25 }),
-    flagstone: pbrMat('marble_tiles', { rx: 1.55, ry: 1.55, gain: 0.075, tint: [0.54, 0.59, 0.82], normal: 0.7, roughness: 1.0, metalness: 0.0, envMapIntensity: 0.16 }),
+    ground: pbrMat('cobblestone_02', { rx: 13, ry: 13, gain: 0.20, tint: [0.56, 0.64, 0.86], roughness: 1.0, metalness: 0.0, envMapIntensity: 0.25 }),
+    flagstone: pbrMat('marble_tiles', { rx: 1.55, ry: 1.55, gain: 0.08, tint: [0.52, 0.60, 0.84], normal: 0.8, roughness: 1.0, metalness: 0.0, envMapIntensity: 0.16 }),
     wallStone: pbrMat('rock_wall_02', { rx: 4, ry: 1.4, gain: 0.36, tint: [0.76, 0.80, 0.95], roughness: 1.0, metalness: 0.0, envMapIntensity: 0.15 }),
     wallPlaster: pbrMat('worn_plaster_wall', { rx: 4, ry: 1, gain: 0.30, tint: [0.74, 0.78, 0.92], roughness: 1.0, envMapIntensity: 0.15 }),
     wallCap: pbrMat('clay_roof_tiles_02', { rx: 5, ry: 1, gain: 0.26, tint: [0.50, 0.56, 0.72], roughness: 1.0, metalness: 0.0, envMapIntensity: 0.15, side: THREE.DoubleSide }),
@@ -466,16 +466,16 @@ export function buildWorld(scene, renderer) {
   // ── distant mountain silhouettes ──
   const mountGeos = [];
   const mrnd = mulberry32(77);
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * TAU + mrnd() * 0.2;
-    const R = 118 + mrnd() * 36;
-    const h = 12 + mrnd() * 16, w = 52 + mrnd() * 26;
-    const g = new THREE.ConeGeometry(w, h, 6, 1);
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * TAU + mrnd() * 0.22;
+    const R = 122 + mrnd() * 38;
+    const h = 8 + mrnd() * 12, w = 46 + mrnd() * 30;
+    const g = new THREE.ConeGeometry(w, h, 7, 1);
     g.rotateY(mrnd() * TAU);
     g.translate(Math.sin(a) * R, h / 2 - 2, Math.cos(a) * R);
     mountGeos.push(g);
   }
-  const mountains = new THREE.Mesh(mergeGeometries(mountGeos, false), std(0x070c18, 1.0));
+  const mountains = new THREE.Mesh(mergeGeometries(mountGeos, false), std(0x0b1526, 1.0));
   mountGeos.forEach((g) => g.dispose());
   mountains.frustumCulled = false;
   root.add(mountains);
@@ -558,12 +558,12 @@ export function buildWorld(scene, renderer) {
     box(0.9, 0.3, 0.7, M.stone, 3.6, 0.15, 2.3, 0.1, 0.5, 0.16, a);
     // seal circle on top (additive, slowly rotating)
     const sealTex = makeSealCircle(1024);
-    const sealMat = new THREE.MeshBasicMaterial({ map: sealTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.92, toneMapped: true, fog: false });
+    const sealMat = new THREE.MeshBasicMaterial({ map: sealTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.80, toneMapped: true, fog: false });
     const seal = new THREE.Mesh(new THREE.PlaneGeometry(3.95, 3.95), sealMat);
     seal.rotation.x = -Math.PI / 2; seal.position.y = 0.815; seal.renderOrder = 2;
     a.add(seal);
     // glowing cracks
-    const crackMat = new THREE.MeshBasicMaterial({ color: 0xff2a38, toneMapped: false, fog: false });
+    const crackMat = new THREE.MeshBasicMaterial({ color: 0xc41c28, toneMapped: false, fog: false });
     const crnd = mulberry32(9);
     for (let i = 0; i < 9; i++) {
       const ang = crnd() * TAU, r = 0.4 + crnd() * 1.4, len = 0.5 + crnd() * 0.9;
@@ -575,7 +575,7 @@ export function buildWorld(scene, renderer) {
       const c = box(0.03, 0.46, 0.02, crackMat, Math.cos(ang) * 2.26, 0.48, Math.sin(ang) * 2.26, 0, ang, 0, a);
       c.castShadow = false;
     }
-    const altarLight = new THREE.PointLight(0xff2836, 26, 16, 1.8);
+    const altarLight = new THREE.PointLight(0xff2434, 11, 11, 2.0);
     altarLight.position.set(0, 1.8, 0);
     a.add(altarLight);
   }
@@ -639,22 +639,28 @@ export function buildWorld(scene, renderer) {
       cyl(0.035, 0.045, 0.85, M.iron, Math.cos(a) * 0.34, 0.42, Math.sin(a) * 0.34, 6, 0, 0, 0, g).rotation.set(Math.sin(a) * 0.22, 0, -Math.cos(a) * 0.22);
     }
     cyl(0.62, 0.36, 0.34, M.iron, 0, 0.95, 0, 14, 0, 0, 0, g);
-    const coals = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), std(0x2a120a, 0.9, 0, { emissive: 0xff5a18, emissiveIntensity: 1.1, flatShading: true }));
+    const coals = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), std(0x2a120a, 0.9, 0, { emissive: 0xff5a18, emissiveIntensity: 0.8, flatShading: true }));
     coals.position.y = 1.05; coals.scale.y = 0.42; g.add(coals);
-    // flames: sprite cluster
+    // flames: a tight twin-tongue cluster with a hot core (the sprites carry their own ember rim → hot core ramp)
     const flames = [];
-    for (let i = 0; i < 3; i++) {
-      const mat = new THREE.SpriteMaterial({ map: flameTex, color: i === 2 ? 0xffe2a0 : 0xff9a40, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const flameDefs = [
+      { x: -0.10, z: 0.02, w: 0.50, h: 0.94, rot: -0.10 },
+      { x: 0.10, z: -0.03, w: 0.42, h: 0.80, rot: 0.12 },
+      { x: 0.00, z: 0.00, w: 0.32, h: 0.60, rot: 0.00 },
+    ];
+    for (const fd of flameDefs) {
+      const mat = new THREE.SpriteMaterial({ map: flameTex, color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
       const sp = new THREE.Sprite(mat);
-      sp.position.set((i - 1) * 0.16, 1.55 + i * 0.08, (i % 2) * 0.06);
-      sp.scale.set(0.9 + i * 0.1, 1.5 + i * 0.15, 1);
+      sp.position.set(fd.x, 1.13 + fd.h * 0.42, fd.z);
+      sp.scale.set(fd.w, fd.h, 1);
+      sp.userData.baseW = fd.w; sp.userData.baseH = fd.h; sp.userData.rot = fd.rot;
       g.add(sp); flames.push(sp);
     }
-    const light = new THREE.PointLight(0xff7a28, 30, 15, 1.8);
-    light.position.set(0, 1.7, 0);
+    const light = new THREE.PointLight(0xff6a1c, 13, 11, 2.0);
+    light.position.set(0, 1.65, 0);
     g.add(light);
-    // wet-ground glow disc under the brazier
-    const gl = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 3.0), new THREE.MeshBasicMaterial({ map: makeGlow(128, 'rgba(255,150,60,0.5)', 'rgba(255,90,20,0.14)'), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    // damp amber pool on the wet stone under the brazier (subtle — the point light does the work)
+    const gl = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), new THREE.MeshBasicMaterial({ map: makeGlow(128, 'rgba(255,140,50,0.42)', 'rgba(255,80,16,0.10)'), transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
     gl.rotation.x = -Math.PI / 2; gl.position.y = 0.03; g.add(gl);
     braziers.push({ group: g, light, flames, coals, x: bx, z: bz, phase: Math.random() * 10 });
   }
@@ -662,7 +668,7 @@ export function buildWorld(scene, renderer) {
   // ── cheongsachorong lantern poles ──
   const lanterns = [];
   const lanternTex = makeLanternTex();
-  const lanternMat = new THREE.MeshStandardMaterial({ map: lanternTex, emissiveMap: lanternTex, emissive: 0xffffff, emissiveIntensity: 1.5, roughness: 0.7, color: 0xffffff });
+  const lanternMat = new THREE.MeshStandardMaterial({ map: lanternTex, emissiveMap: lanternTex, emissive: 0xffffff, emissiveIntensity: 1.05, roughness: 0.7, color: 0xffffff });
   const lanternSpots = [[-3.1, -13.0], [3.1, -13.0], [12.4, -1.6], [12.5, 9.2], [-3.6, 12.3], [-13.4, 3.4]];
   for (const [lx, lz] of lanternSpots) {
     const g = new THREE.Group(); g.position.set(lx, 0, lz); root.add(g);
@@ -676,8 +682,8 @@ export function buildWorld(scene, renderer) {
     cyl(0.255, 0.255, 0.055, std(0x1a1208, 0.6, 0.3), 0, -0.34, 0, 12, 0, 0, 0, lnode);
     const tassel = cyl(0.02, 0.06, 0.3, std(0x8a1a16, 0.9), 0, -0.46, 0, 6, 0, 0, 0, lnode);
     tassel.castShadow = false;
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlow(128, 'rgba(255,150,130,0.75)', 'rgba(255,70,60,0.16)'), transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow.scale.set(3.3, 3.3, 1); lnode.add(glow);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlow(128, 'rgba(255,150,130,0.75)', 'rgba(255,70,60,0.16)'), transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    glow.scale.set(2.3, 2.3, 1); lnode.add(glow);
     lanterns.push({ node: lnode, glow, phase: Math.random() * 10 });
   }
   // two lanterns hanging under the pavilion front eave
@@ -686,8 +692,8 @@ export function buildWorld(scene, renderer) {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.46, 12), lanternMat); lnode.add(body);
     cyl(0.19, 0.19, 0.045, std(0x1a1208, 0.6, 0.3), 0, 0.25, 0, 12, 0, 0, 0, lnode);
     cyl(0.19, 0.19, 0.045, std(0x1a1208, 0.6, 0.3), 0, -0.25, 0, 12, 0, 0, 0, lnode);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlow(128, 'rgba(255,150,130,0.75)', 'rgba(255,70,60,0.16)'), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    glow.scale.set(2.2, 2.2, 1); lnode.add(glow);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlow(128, 'rgba(255,150,130,0.75)', 'rgba(255,70,60,0.16)'), transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    glow.scale.set(1.7, 1.7, 1); lnode.add(glow);
     lanterns.push({ node: lnode, glow, phase: Math.random() * 10, hang: true });
   }
 
@@ -759,17 +765,17 @@ export function buildWorld(scene, renderer) {
     }
   }
 
-  // ── low mist billboards ──
+  // ── low ground fog billboards (thin, wide, cool slate — reads as drifting mist, never as snow)
   const smokeTex = makeSmoke();
   const mists = [];
   const mrnd2 = mulberry32(31);
   for (let i = 0; i < 14; i++) {
     const a = mrnd2() * TAU, r = 6 + mrnd2() * 14;
-    const mat = new THREE.SpriteMaterial({ map: smokeTex, color: 0x4a5a9a, transparent: true, opacity: 0.05 + mrnd2() * 0.04, depthWrite: false, fog: false });
+    const mat = new THREE.SpriteMaterial({ map: smokeTex, color: 0x2b3d63, transparent: true, opacity: 0.03, depthWrite: false, fog: false });
     const sp = new THREE.Sprite(mat);
-    sp.position.set(Math.cos(a) * r, 0.9 + mrnd2() * 1.2, Math.sin(a) * r);
+    sp.position.set(Math.cos(a) * r, 0.55 + mrnd2() * 0.85, Math.sin(a) * r);
     const s = 6 + mrnd2() * 5;
-    sp.scale.set(s, s * 0.55, 1);
+    sp.scale.set(s * 1.75, s * 0.32, 1);
     sp.userData = { a, r, sp: 0.02 + mrnd2() * 0.03, ph: mrnd2() * 10 };
     root.add(sp); mists.push(sp);
   }
@@ -813,25 +819,27 @@ export function buildWorld(scene, renderer) {
     halo.material.opacity = 0.70 + 0.05 * Math.sin(t * 0.7);
     for (const b of braziers) {
       const f = 0.82 + 0.18 * Math.sin(t * 11 + b.phase) * Math.sin(t * 7.3 + b.phase * 2) + 0.08 * Math.sin(t * 23 + b.phase);
-      b.light.intensity = 32 * f;
+      b.light.intensity = 13.5 * f;
       b.flames.forEach((sp, i) => {
         const k = 0.9 + 0.16 * Math.sin(t * (9 + i * 2.3) + b.phase + i * 1.7);
-        sp.scale.set((0.9 + i * 0.1) * k, (1.5 + i * 0.15) * (0.85 + 0.25 * Math.abs(Math.sin(t * (6 + i) + b.phase))), 1);
-        sp.material.opacity = 0.7 + 0.25 * Math.sin(t * 13 + i * 2 + b.phase);
+        const stretch = 0.84 + 0.26 * Math.abs(Math.sin(t * (6 + i) + b.phase));
+        sp.scale.set(sp.userData.baseW * k, sp.userData.baseH * stretch, 1);
+        sp.material.opacity = 0.78 + 0.2 * Math.sin(t * 13 + i * 2 + b.phase);
+        sp.material.rotation = sp.userData.rot + Math.sin(t * 2.7 + i * 1.4 + b.phase) * 0.08;
       });
-      b.coals.material.emissiveIntensity = 0.9 + 0.35 * f;
+      b.coals.material.emissiveIntensity = 0.72 + 0.30 * f;
     }
     for (const l of lanterns) {
       l.node.rotation.z = Math.sin(t * 1.6 + l.phase) * 0.07;
       l.node.rotation.x = Math.sin(t * 1.1 + l.phase * 1.3) * 0.05;
-      l.glow.material.opacity = 0.5 + 0.08 * Math.sin(t * 3.1 + l.phase);
+      l.glow.material.opacity = 0.34 + 0.06 * Math.sin(t * 3.1 + l.phase);
     }
     for (const sp of mists) {
       const u = sp.userData;
       u.a += u.sp * dt;
       sp.position.x = Math.cos(u.a) * u.r + Math.sin(t * 0.2 + u.ph) * 1.5;
       sp.position.z = Math.sin(u.a) * u.r;
-      sp.material.opacity = 0.032 + 0.028 * (0.5 + 0.5 * Math.sin(t * 0.4 + u.ph));
+      sp.material.opacity = 0.016 + 0.014 * (0.5 + 0.5 * Math.sin(t * 0.4 + u.ph));
     }
   };
 

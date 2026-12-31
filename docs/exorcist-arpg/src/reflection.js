@@ -44,9 +44,10 @@ const FRAG = /* glsl */`
     // fbm puddles + a damp sheen everywhere on the flagstones
     float n = fbm(xz * vec2(0.34, 0.42) + vec2(3.1, 7.7));
     float n2 = fbm(xz * 1.35 + vec2(-1.3, 2.2));
-    float puddle = smoothstep(0.52, 0.63, n * 0.82 + n2 * 0.22);
-    float sheen = 0.13;
-    float mask = max(puddle * 0.95, sheen);
+    // softer, rarer puddles: a wide transition band so they fade into the damp stone instead of reading as cut-out shapes
+    float puddle = smoothstep(0.55, 0.74, n * 0.82 + n2 * 0.22);
+    float sheen = 0.10;
+    float mask = max(puddle * 0.85, sheen);
     // keep off the altar, pavilion platform and outside the walls
     mask *= smoothstep(3.25, 3.9, r);
     float pv = max(abs(xz.x + 9.6) - 4.4, abs(xz.y + 6.2) - 3.5);
@@ -71,9 +72,11 @@ const FRAG = /* glsl */`
     vec3 V = normalize(cameraPosition - vWorld);
     float graze = 1.0 - clamp(V.y, 0.0, 1.0);
     float fres = mix(0.72, 1.0, pow(graze, 1.4));
-    col = min(col, vec3(0.9));
-    col *= 0.74;
-    float alpha = clamp(mask * uStrength * fres, 0.0, 0.7);
+    // a night puddle mirrors the dark hall and the lanterns, not a daytime sky: hold the reflected sky down
+    // (luma knee) so puddles stay deep blue-black with crisp coloured highlights instead of white snow patches
+    col = min(col, vec3(0.42));
+    col *= 0.50;
+    float alpha = clamp(mask * uStrength * fres, 0.0, 0.48);
     gl_FragColor = vec4(col * uTint, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -85,7 +88,7 @@ export class PlanarReflection {
     this.scene = scene; this.renderer = renderer;
     this.enabled = true; this.paused = false;
     this.frameSkip = 2; this._frame = 0; this.renderCount = 0;
-    this.strength = 0.62; this.time = 0; this.lastError = '';
+    this.strength = 0.52; this.time = 0; this.lastError = '';
     this.target = new THREE.WebGLRenderTarget(512, 288, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false });
     this.uniforms = {
       tDiffuse: { value: this.target.texture },

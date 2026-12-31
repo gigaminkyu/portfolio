@@ -150,12 +150,12 @@ export function buildExorcist() {
   });
 
   const P = {
-    gat: std(0x0b0c10, 0.55, 0.15),
+    gat: std(0x12141b, 0.55, 0.15, { emissive: 0x05060b, emissiveIntensity: 0.6 }),
     gatBand: std(0x7a1418, 0.7, 0.1),
-    robe: std(0x1d2646, 0.9, 0.02, { side: THREE.DoubleSide }),
-    robeTrim: std(0xc9bfa4, 0.9, 0.0, { side: THREE.DoubleSide }),
+    robe: std(0x27355e, 0.9, 0.02, { side: THREE.DoubleSide, emissive: 0x070c1c, emissiveIntensity: 0.7 }),
+    robeTrim: std(0xcabf9f, 0.9, 0.0, { side: THREE.DoubleSide }),
     sash: std(0x8a1a16, 0.85, 0.05, { side: THREE.DoubleSide }),
-    leather: std(0x1b1410, 0.9),
+    leather: std(0x241b14, 0.9),
     steel: std(0xbfc9da, 0.26, 0.92, { envMapIntensity: 1.7 }),
     gold: std(0xc8973c, 0.35, 0.85, { emissive: 0x3a2200, emissiveIntensity: 0.4 }),
     crimson: std(0x2a0408, 0.4, 0.1, { emissive: 0xff2338, emissiveIntensity: 1.9 }),

@@ -25,7 +25,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -37,25 +37,32 @@ scene.environment = buildEnvironmentMap(renderer);
 const world = buildWorld(scene, renderer);
 const reflection = new PlanarReflection({ scene, renderer, size: 34 });
 
-// ── post: render -> restrained bloom -> cool/warm ink grade -> tonemap ──
+// ── post: render -> restrained bloom (only real emitters clear the threshold) -> split-tone ink grade -> tonemap ──
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.36, 0.5, 0.86);
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.30, 0.42, 0.92);
 composer.addPass(bloom);
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTint: { value: new THREE.Vector3(0.97, 1.0, 1.07) }, uSat: { value: 1.14 }, uVig: { value: 0.32 } },
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.07 }, uVig: { value: 0.34 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `precision highp float; varying vec2 vUv; uniform sampler2D tDiffuse; uniform vec3 uTint; uniform float uSat, uVig;
+  fragmentShader: `precision highp float; varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uSat, uVig;
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = max(mix(vec3(l), c, uSat), 0.0);
-      c = pow(c, vec3(1.10)) * 1.02;
-      c *= uTint;
+      // split-tone: darks fall to cold moon-blue, lights lift to warm lantern amber (Hades / No Rest for the Wicked discipline:
+      // one cool world, reserved warm accents, never the same hue everywhere)
+      float sh = 1.0 - smoothstep(0.02, 0.40, l);
+      float hi = smoothstep(0.42, 0.95, l);
+      c *= mix(vec3(1.0), vec3(0.86, 0.95, 1.16), sh * 0.75);
+      c *= mix(vec3(1.0), vec3(1.09, 1.0, 0.86), hi * 0.75);
+      c = max(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uSat), 0.0);
+      // contrast that stays safe on HDR emissive values (linear space, before ACES): deepen the mids, lift the hot lights
+      c = clamp(c, 0.0, 8.0);
+      c = pow(c, vec3(1.18)) * 1.20;
       float d = distance(vUv, vec2(0.5));
-      c *= 1.0 - smoothstep(0.40, 0.98, d) * uVig;
+      c *= 1.0 - smoothstep(0.36, 0.98, d) * uVig;
       float grain = fract(sin(dot(vUv * vec2(1280.0, 720.0), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      c += grain * 0.012;
+      c += grain * 0.014;
       gl_FragColor = vec4(max(c, 0.0), 1.0);
     }`,
 };

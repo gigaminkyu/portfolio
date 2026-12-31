@@ -205,7 +205,7 @@ export class Arena {
     this._colHemiP2 = new THREE.Color(0xc98a6a);
     this._colWinP2 = new THREE.Color(0xff5a28);
     this._colRayP2 = new THREE.Color(0xff9a70);
-    this._colWinCool = new THREE.Color(0x4768ff);
+    this._colWinCool = new THREE.Color(0x38508c);
     this._colRayCool = new THREE.Color(0x9db9ee);
 
     // v3.1 PBR skins (MeshStandardMaterial + PMREM environment): stone carries the procedural masonry normal
@@ -266,17 +266,18 @@ export class Arena {
     const curb = new THREE.Mesh(new THREE.RingGeometry(17.2, 18.9, 72), this._mats.stoneDarker);
     curb.rotation.x = -Math.PI / 2; curb.position.y = 0.012;
     g.add(curb);
-    // glowing centre seal (rotates) + counter-rotating inner rune ring
+    // glowing centre seal (rotates) + counter-rotating inner rune ring — v4.3: restrained to a faint gold etching on the
+    // wet flagstones so the gold lines no longer compete with the Warden and the knight's silhouettes
     const seal = new THREE.Mesh(
       new THREE.PlaneGeometry(17.4, 17.4),
-      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.62, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xc2a86c })
+      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.30, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xa6946e })
     );
     seal.rotation.x = -Math.PI / 2; seal.position.y = 0.022; seal.renderOrder = 0;
     g.add(seal);
     this.seal = seal;
     const sealInner = new THREE.Mesh(
       new THREE.PlaneGeometry(17.4, 17.4),
-      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffcf80 })
+      new THREE.MeshBasicMaterial({ map: this.tex.seal, transparent: true, opacity: 0.15, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xe0b878 })
     );
     sealInner.rotation.x = -Math.PI / 2; sealInner.position.y = 0.027; sealInner.scale.set(0.55, 0.55, 1); sealInner.renderOrder = 0;
     g.add(sealInner);
@@ -305,14 +306,14 @@ export class Arena {
         this.boxOccluders.push({ kind: 'wall', mesh: seg, baseMat: seg.material, fadeMat: null, hx: 2.7, hz: 0.6, h, yaw: a, cx: seg.position.x, cz: seg.position.z, fadeOp: 1, occluded: false });
         // tall lancet window glow (cool moonlight leaking through)
         if (i % 3 === 0 && !gaps.has(i)) {
-          const wmat = new THREE.MeshBasicMaterial({ color: 0x7f9fd8, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+          const wmat = new THREE.MeshBasicMaterial({ color: 0x7f9fd8, transparent: true, opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
           const win = new THREE.Mesh(new THREE.PlaneGeometry(1.05, h * 0.52), wmat);
           win.position.set(Math.sin(a) * (r - 0.64), h * 0.56, Math.cos(a) * (r - 0.64));
           win.rotation.y = a + Math.PI; g.add(win);
           const arch = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.9, 4), wmat);
           arch.position.set(Math.sin(a) * (r - 0.65), h * 0.56 + h * 0.26 + 0.3, Math.cos(a) * (r - 0.65));
           arch.rotation.y = a + Math.PI / 4; arch.scale.set(1, 1, 0.06); g.add(arch);
-          this.windowGlows.push({ mat: wmat, base: 0.42, mesh: win, arch });
+          this.windowGlows.push({ mat: wmat, base: 0.24, mesh: win, arch });
         }
       }
       // buttress between segments + gothic spire cap
@@ -405,7 +406,7 @@ export class Arena {
       motePos.push(ox, y, oz);
     }
     moteGeo.setAttribute('position', new THREE.Float32BufferAttribute(motePos, 3));
-    const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ map: this.tex.glow, color: 0xe3d4a8, size: 0.22, sizeAttenuation: true, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ map: this.tex.glow, color: 0xd8cdb0, size: 0.17, sizeAttenuation: true, transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.scene.add(motes);
     this.motes = motes;
 
@@ -422,7 +423,7 @@ export class Arena {
     for (let i = 0; i < rayDefs.length; i++) {
       const [x, z, w, h, op] = rayDefs[i];
       const mat = new THREE.MeshBasicMaterial({
-        map: this.tex.godray, color: 0x9db9ee, transparent: true, opacity: op,
+        map: this.tex.godray, color: 0x9db9ee, transparent: true, opacity: op * 0.66,
         depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
       });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
@@ -434,7 +435,7 @@ export class Arena {
       m.renderOrder = 2;
       if (i >= 6) m.userData.extraRay = true;       // v3.1 cross shafts (skipped on LOW)
       this.scene.add(m);
-      this.godRays.push({ mesh: m, mat, base: op, ph: i * 1.3, w, sway: 0.7 + (i % 3) * 0.25 });
+      this.godRays.push({ mesh: m, mat, base: op * 0.66, ph: i * 1.3, w, sway: 0.7 + (i % 3) * 0.25 });
     }
   }
 
@@ -456,10 +457,10 @@ export class Arena {
       this.scene.add(pts);
       return { pts, data, arr, count, maxY: spreadY, rise };
     };
-    this.emberPts = mk(78, 0xff9a48, 0.2, 0.85, 1, 7.5);
-    this.ashPts = mk(64, 0x8f96a8, 0.13, 0.5, 0.35, 8.5);
+    this.emberPts = mk(44, 0xff9a48, 0.13, 0.62, 1, 7.5);
+    this.ashPts = mk(56, 0x8f96a8, 0.12, 0.45, 0.35, 8.5);
     // v3.1 ash fall: a second, larger cold-ash volume drifting DOWN through the god rays
-    this.ashFall = mk(72, 0xbfc4d4, 0.17, 0.46, -0.5, 9.5);
+    this.ashFall = mk(64, 0xbfc4d4, 0.16, 0.42, -0.5, 9.5);
     for (const o of this.ashFall.data) { o.vy = -Math.abs(o.vy) * 0.6; }
   }
 
@@ -658,21 +659,21 @@ export class Arena {
         lump.position.set(Math.cos(a) * rr, 1.2 + (c % 2) * 0.035, Math.sin(a) * rr);
         lump.scale.setScalar(0.7 + (c % 3) * 0.25); lump.rotation.set(c, c * 1.7, c * 0.6); inner.add(lump);
       }
-      // twin-layer flame sprites (outer tongues + inner white-hot core)
+      // twin-layer flame sprites (outer tongues + inner hot core) — v4.3: compact tongues that stay inside the bowl rim
       const flames = [];
-      const outerDefs = [[-0.15, 1.08, 0], [0.15, 0.96, 2.1], [0, 1.42, 4.2]];
-      const innerDefs = [[0, 0.66, 1.1], [0.05, 0.5, 3.6]];
+      const outerDefs = [[-0.11, 0.80, 0], [0.11, 0.70, 2.1], [0, 1.04, 4.2]];
+      const innerDefs = [[0, 0.46, 1.1], [0.035, 0.36, 3.6]];
       for (const [off, size, ph] of outerDefs) {
         const slot = this.fireSprites.find((s) => !s.busy);
         if (slot) { slot.busy = true; slot.owner = 'brazier'; slot.sprite.visible = true; slot.sprite.material.color.setHex(0xffffff); flames.push({ slot, off, size, ph, inner: false }); }
       }
       for (const [off, size, ph] of innerDefs) {
         const slot = this.fireSprites.find((s) => !s.busy);
-        if (slot) { slot.busy = true; slot.owner = 'brazier'; slot.sprite.visible = true; slot.sprite.material.color.setHex(0xfff0c0); flames.push({ slot, off, size, ph, inner: true }); }
+        if (slot) { slot.busy = true; slot.owner = 'brazier'; slot.sprite.visible = true; slot.sprite.material.color.setHex(0xffdca0); flames.push({ slot, off, size, ph, inner: true }); }
       }
       // glow
-      const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending });
-      const glow = new THREE.Sprite(glowMat); glow.position.set(0, 1.45, 0); glow.scale.set(2.8, 2.8, 1); inner.add(glow);
+      const glowMat = new THREE.SpriteMaterial({ map: this.tex.glow, color: 0xff8a3a, transparent: true, opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending });
+      const glow = new THREE.Sprite(glowMat); glow.position.set(0, 1.45, 0); glow.scale.set(1.9, 1.9, 1); inner.add(glow);
 
       // v4.1 affordance ②: when the player or the Warden steps close, the brazier wakes up — an amber bowl glow
       // plus a thin ground halo under the tripod ("this can be knocked over"), with a faint teetering sway.
@@ -787,11 +788,11 @@ export class Arena {
     return zone;
   }
 
-  // ------------------------------------------------------------ lights
+  // ------------------------------------------------------------ lights (v4.3: cool world, small warm pools)
   _buildLights() {
-    const hemi = new THREE.HemisphereLight(0x5872a8, 0x241a12, 0.5);
+    const hemi = new THREE.HemisphereLight(0x4d68a8, 0x1b1510, 0.34);
     this.scene.add(hemi);
-    const moon = new THREE.DirectionalLight(0x9ab6ea, 1.3);
+    const moon = new THREE.DirectionalLight(0x9ab8f2, 1.75);
     moon.position.set(-14, 26, -12);
     // v3.1: PCF soft shadow key light (enabled on the HIGH tier by pbr.applyRenderTier; off otherwise)
     moon.castShadow = false;
@@ -803,23 +804,23 @@ export class Arena {
     const rimCool = new THREE.DirectionalLight(0x8fb6ff, 1.15);
     rimCool.position.set(9, 11, -16);
     this.scene.add(rimCool);
-    // warm front-right rim
-    const rim = new THREE.DirectionalLight(0xffb070, 0.95);
+    // warm front-right rim (restrained: the braziers own the warmth)
+    const rim = new THREE.DirectionalLight(0xffb070, 0.62);
     rim.position.set(12, 8, 16);
     this.scene.add(rim);
-    // four brazier point lights (warm pools around the iron bowls)
+    // four brazier point lights (compact warm pools around the iron bowls)
     this.brazierLights = [];
     for (const b of this.braziers) {
-      const pl = new THREE.PointLight(0xff7a30, 7.5, 12, 1.8);
+      const pl = new THREE.PointLight(0xff6a24, 4.2, 9.5, 2.0);
       pl.position.set(b.x0, 2.0, b.z0);
       this.scene.add(pl);
       this.brazierLights.push(pl);
     }
-    this.fireLight = new THREE.PointLight(0xff8a3c, 10, 26, 1.7);
+    this.fireLight = new THREE.PointLight(0xff7a30, 3.6, 20, 1.9);
     this.fireLight.position.set(0, 1.8, 0);
     this.scene.add(this.fireLight);
     this.fireLightTarget = new THREE.Vector3(0, 1.8, 0);
-    this.fireLightIntensity = 8;
+    this.fireLightIntensity = 3.2;
     // v3.1: warm rim light that hugs the Warden's back (placed per-frame in Game._poseBoss)
     this.bossRim = new THREE.PointLight(0xffa25a, 0, 10, 1.7);
     this.bossRim.position.set(0, 5, 0);
@@ -1096,7 +1097,7 @@ export class Arena {
       r.mat.opacity = r.base * rayK * (isExtra ? 0.85 : 1.0);
     }
     if (this.ashPts && this.ashPts.pts) this.ashPts.pts.material.opacity = q === 'high' ? 0.62 : (q === 'mid' ? 0.5 : 0.42);
-    if (this.motes) this.motes.material.opacity = q === 'high' ? 0.62 : 0.5;
+    if (this.motes) this.motes.material.opacity = q === 'high' ? 0.42 : 0.34;
     this._atmoRayK = rayK;
   }
 
@@ -1652,15 +1653,15 @@ export class Arena {
     }
     if (pk > 0.001) {
       this.rimCool.color.copy(this._rimCoolBase).lerp(this._rimCoolPhase2, pk);
-      this.rimCool.intensity = 0.85 + 1.05 * pk;
+      this.rimCool.intensity = 1.25 + 0.9 * pk;
       this.hemi.color.setHex(0x6f86ba).lerp(this._colHemiP2, pk * 0.6);
     } else {
       this.rimCool.color.copy(this._rimCoolBase);
-      this.rimCool.intensity = 0.85;
+      this.rimCool.intensity = 1.25;
     }
     for (const w of this.windowGlows) {
       w.mat.color.copy(this._colWinCool).lerp(this._colWinP2, pk);
-      w.mat.opacity = w.base + 0.25 * pk;
+      w.mat.opacity = w.base + 0.16 * pk;
     }
 
     // ---- pillars (v4.1 affordance ①: restrained amber seams on a whole pillar → hot seams + crack shell +
@@ -1736,12 +1737,12 @@ export class Arena {
           const sp = f.slot.sprite;
           const fl = 0.8 + 0.2 * Math.sin(t * (11 + 5 * hl) + f.ph) + 0.08 * Math.sin(t * 23.3 + f.ph * 2);
           const s = f.size * fl * (1 + 0.10 * hl);
-          sp.position.set(b.x0 + f.off * (1 + 0.25 * hl) + Math.sin(t * 3.1 + f.ph) * (0.05 + 0.10 * hl) + lean * 0.45, 1.5 + f.size * 0.36 * (1 + 0.12 * hl), b.z0 + Math.cos(t * 2.7 + f.ph) * (0.05 + 0.10 * hl));
+          sp.position.set(b.x0 + f.off * (1 + 0.25 * hl) + Math.sin(t * 3.1 + f.ph) * (0.05 + 0.10 * hl) + lean * 0.45, 1.10 + f.size * 0.42 * (1 + 0.12 * hl), b.z0 + Math.cos(t * 2.7 + f.ph) * (0.05 + 0.10 * hl));
           sp.scale.set(s, s * 1.35, 1);
-          sp.material.opacity = (f.inner ? 0.95 : 0.86) * fl;
+          sp.material.opacity = (f.inner ? 0.9 : 0.82) * fl;
           sp.material.rotation = Math.sin(t * 2.3 + f.ph) * (0.16 + 0.22 * hl) + lean;
         }
-        b.glowMat.opacity = 0.34 + 0.08 * Math.sin(t * 9 + b.index * 2) + 0.30 * hl;
+        b.glowMat.opacity = 0.20 + 0.05 * Math.sin(t * 9 + b.index * 2) + 0.30 * hl;
         b.hlMat.opacity = hl * (0.36 + 0.08 * Math.sin(t * 10 + b.index * 2));
         b.hlRingMat.opacity = hl * (0.62 + 0.14 * Math.sin(t * 8.5 + b.index * 1.7));
         b.bowlMat.emissiveIntensity = hl * (0.85 + 0.30 * Math.sin(t * 10.5 + b.index * 2.2));
@@ -1779,10 +1780,10 @@ export class Arena {
     for (let i = 0; i < this.brazierLights.length; i++) {
       const b = this.braziers[i], pl = this.brazierLights[i];
       const alive = b.state === 'upright' && i < (this._brazierLightCap ?? 4);
-      const target = alive ? 6.2 : 0;
+      const target = alive ? 3.8 : 0;
       pl.intensity = damp(pl.intensity, target, 4, dt) * (0.86 + 0.1 * Math.sin(t * 12 + i * 2.1) + 0.06 * Math.sin(t * 27 + i));
       pl.position.x = b.x0; pl.position.z = b.z0;
-      pl.intensity += pk * 2.0 * (alive ? 1 : 0.3);
+      pl.intensity += pk * 1.2 * (alive ? 1 : 0.3);
     }
 
     // ---- v4: hanging wall braziers flicker + their point lights breathe
@@ -1801,14 +1802,14 @@ export class Arena {
     if (this.torchLights) {
       for (const tl of this.torchLights) {
         const k = this.quality === 'low' ? 0 : 1;
-        tl.light.intensity = k * (5.0 + 0.9 * pk) * (0.86 + 0.12 * Math.sin(t * 11 + tl.torch.ph) + 0.06 * Math.sin(t * 26 + tl.torch.ph));
+        tl.light.intensity = k * (3.0 + 0.6 * pk) * (0.86 + 0.12 * Math.sin(t * 11 + tl.torch.ph) + 0.06 * Math.sin(t * 26 + tl.torch.ph));
       }
     }
     if (this.glbWindows) {
       for (const w of this.glbWindows) {
         if (w.mat && w.mat.isMeshStandardMaterial) {
           w.mat.emissive.copy(this._colWinCool).lerp(this._colWinP2, pk);
-          w.mat.emissiveIntensity = 1.5 + 0.45 * pk + 0.08 * Math.sin(t * 2.2 + w.a * 3);
+          w.mat.emissiveIntensity = 0.72 + 0.34 * pk + 0.06 * Math.sin(t * 2.2 + w.a * 3);
         }
       }
     }
@@ -1862,7 +1863,7 @@ export class Arena {
     let tx = 0, tz = 0, ty = 2.2;
     if (fireFocus) { tx = fireFocus.x; tz = fireFocus.z; ty = 1.8; }
     const flick = 0.86 + 0.1 * Math.sin(t * 13.7) + 0.06 * Math.sin(t * 29.1);
-    const baseI = fireFocus ? 22 : 8;
+    const baseI = fireFocus ? 9 : 3.2;
     this.fireLightIntensity = lerp(this.fireLightIntensity, baseI, 1 - Math.exp(-3 * dt));
     this.fireLight.position.set(lerp(this.fireLight.position.x, tx, 1 - Math.exp(-2.5 * dt)), ty, lerp(this.fireLight.position.z, tz, 1 - Math.exp(-2.5 * dt)));
     this.fireLight.intensity = this.fireLightIntensity * flick * (0.94 + 0.06 * Math.sin(t * 3 + fireCount));
@@ -1884,11 +1885,11 @@ export class Arena {
     // ---- seal rotating rune rings
     if (this.seal) {
       this.seal.rotation.z = t * 0.05;
-      this.seal.material.opacity = 0.56 + 0.07 * Math.sin(t * 1.3) + 0.12 * pk;
+      this.seal.material.opacity = 0.27 + 0.045 * Math.sin(t * 1.3) + 0.12 * pk;
     }
     if (this.sealInner) {
       this.sealInner.rotation.z = -t * 0.085;
-      this.sealInner.material.opacity = 0.3 + 0.06 * Math.sin(t * 2.1 + 1) + 0.16 * pk;
+      this.sealInner.material.opacity = 0.13 + 0.03 * Math.sin(t * 2.1 + 1) + 0.15 * pk;
     }
   }
 
@@ -1913,7 +1914,7 @@ export class Arena {
       if (cfg.noOpacity) return;
       cfg.pts.material.opacity = lift + 0.1 * Math.sin(t * 1.1);
     };
-    upd(this.emberPts, 0.78 + this.phaseK * 0.2, 0.25);
+    upd(this.emberPts, 0.52 + this.phaseK * 0.24, 0.25);
     upd(this.ashPts, 0.42, 0.5);
     this.ashFall.noOpacity = true;      // its opacity is owned by setAtmosphereTier
     upd(this.ashFall, 0.46, 0.35, true);

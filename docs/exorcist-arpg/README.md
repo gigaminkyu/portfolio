@@ -10,3 +10,14 @@ Play: <https://gigaminkyu.github.io/portfolio/exorcist-arpg/>
 - $0, zero runtime external requests, English UI only, all assets bundled locally. See `CREDITS.md`.
 - Verify: `python3 tools/verify.py` (Playwright/Chromium headless 1280×720) — static + runtime checks incl. real keyboard/mouse inputs, audio peak metering, 6 evidence screenshots.
 - Target concept art: `concept/target-view.png`.
+
+## Visual polish — 2026-12-31
+
+Look pass after the 2025–26 indie-action reference study (*Hades* / *Hades II* palette discipline, *Nine Sols* VFX restraint, *Death's Door* reserved red, *No Rest for the Wicked* rim light + one cool key):
+
+- **Puddles no longer read as snow.** The planar reflection (`src/reflection.js`) mirrored the bright night sky as flat white blobs; the reflected sky is now luma-kneed (`min(col, 0.42) × 0.50`), the puddle mask is rarer and soft-edged (`smoothstep(0.55, 0.74)`), alpha capped at 0.48 → deep blue-black wet stone with crisp coloured highlights.
+- **Braziers: ember-rim flame texture instead of three giant sprites.** `makeFlame()` is now an fbm-warped tongue (ember-red rim → orange body → amber core); each brazier carries a compact twin-tongue cluster (0.50×0.94, 0.42×0.80, core 0.32×0.60 — was 0.9–1.1 × 1.5–1.8), point light 30 → 13 (range 15 → 11, decay 2.0), wet-stone glow disc 0.30 → 0.18, coal emissive 1.1 → 0.8.
+- **Cold world / warm islands.** Moon key 2.0 → 2.7 (#9ab6ff), hemisphere 0.42 → 0.30 (#21365c), fill 0.95 → 0.58; the grade pass is now a split-tone (darks → moon blue, lights → lantern amber) with `pow(1.18) × 1.20` contrast, bloom `(0.30, 0.42, 0.92)` (was 0.36 / 0.5 / 0.86), exposure 1.0.
+- **Lanterns, seal, mist, sky.** Lantern emissive 1.5 → 1.05 and halos 0.62 → 0.34; altar seal 0.92 → 0.80, crack red #ff2a38 → #c41c28, altar light 26 → 11; ground mist sprites (which also read as snow) thinned to 0.016–0.03 opacity, slate `#2b3d63`, wide and low; sky horizon/clouds darkened and the mountain ring lowered so the title backdrop is a soft ridge, not a sawtooth.
+- **Silhouette + HUD.** Exorcist robe/hat/leather lifted out of pure black with a cooler hero light (5.5 → 7.5); telegraphs deepened from neon pink to crimson with a thinner fill (0.34 → 0.26); damage numbers 20/26/32 → 17/22/26 px; HUD boxes lose the double gold outline, bars flatten, vitals 620 → 560 px, title button/keys de-boxed.
+- Verify: **71/71 PASS** (`python3 tools/verify.py --docs`), zero console/page errors.

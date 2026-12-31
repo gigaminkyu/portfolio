@@ -53,14 +53,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.0;
 // v3.1: PCF soft shadows for the HIGH tier (the key light's castShadow is toggled in applyQuality)
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x060a12);
-scene.fog = new THREE.Fog(0x08111d, 27, 64);
+scene.background = new THREE.Color(0x05080f);
+scene.fog = new THREE.Fog(0x060d19, 27, 64);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 240);
 
@@ -177,7 +177,9 @@ function ensureComposer() {
   motionBlurPass = new ShaderPass(MotionBlurShader);
   motionBlurPass.enabled = false;
   composer.addPass(motionBlurPass);
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.5, 0.38, 0.9);
+  // v4.3: tighter, calmer bloom — only the few real emitters (brazier cores, molten seams, molten blade) clear the
+  // threshold, so the floor seal, stone and gold trim keep their contrast instead of breathing orange haze.
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth * 0.5, window.innerHeight * 0.5), 0.22, 0.30, 1.05);
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
   return composer;
@@ -188,7 +190,7 @@ function ensureEnv() {
   if (!envMap) { try { envMap = createEnvironmentMap(renderer); } catch (err) { console.warn('PMREM environment skipped:', err && err.message); envMap = null; } }
   return envMap;
 }
-let renderTier = { shadows: false, exposure: 1.12, env: false, fogDensity: 0 };
+let renderTier = { shadows: false, exposure: 1.0, env: false, fogDensity: 0 };
 function applyQuality(q) {
   currentQuality = q;
   game.quality = q;
@@ -203,8 +205,8 @@ function applyQuality(q) {
   // ---- v3.1 Wukong-style PBR realism tier: HIGH full · MID compromise (IBL + maps, no shadow pass) · LOW safe fallback
   const env = q === 'low' ? null : ensureEnv();
   scene.environment = env;
-  const fogDensity = q === 'high' ? 0.0148 : (q === 'mid' ? 0.016 : 0.011);
-  if (!(scene.fog && scene.fog.isFogExp2) || Math.abs((scene.fog.density || 0) - fogDensity) > 1e-4) scene.fog = new THREE.FogExp2(0x08111d, fogDensity);
+  const fogDensity = q === 'high' ? 0.0165 : (q === 'mid' ? 0.0175 : 0.012);
+  if (!(scene.fog && scene.fog.isFogExp2) || Math.abs((scene.fog.density || 0) - fogDensity) > 1e-4) scene.fog = new THREE.FogExp2(0x060d19, fogDensity);
   const tier = applyRenderTier(renderer, game.arena, q);
   renderTier = { ...tier, env: !!env, fogDensity };
   if (qualitySelect) qualitySelect.value = q;

@@ -1,6 +1,6 @@
 // TALISMAN: ASHES OF JOSEON — procedural canvas textures (zero external art)
 import * as THREE from 'three';
-import { hash2, fbm2, clamp } from './util.js';
+import { hash2, fbm2, clamp, lerp } from './util.js';
 
 function makeCanvas(w, h = w) {
   const c = document.createElement('canvas');
@@ -272,33 +272,40 @@ export function makeBeamTex() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-// ── fire flame sprite (teardrop gradient) ──
+// ── fire flame sprite — a ragged, layered tongue: ember-red rim, orange body, hot amber core ──
+// (fbm-warped silhouette so the tip licks and breaks instead of reading as one smooth teardrop)
 export function makeFlame() {
-  const s = 64, h = 128, c = makeCanvas(s, h), g = c.getContext('2d');
-  // teardrop flame: sharp tip, hot base
-  const grd = g.createLinearGradient(0, 4, 0, h - 4);
-  grd.addColorStop(0, 'rgba(255,70,10,0)');
-  grd.addColorStop(0.22, 'rgba(255,110,24,0.55)');
-  grd.addColorStop(0.58, 'rgba(255,170,52,0.92)');
-  grd.addColorStop(1, 'rgba(255,235,170,0.98)');
-  g.fillStyle = grd;
-  g.beginPath();
-  g.moveTo(s * 0.5, 2);
-  g.bezierCurveTo(s * 0.62, h * 0.34, s * 0.92, h * 0.58, s * 0.84, h * 0.84);
-  g.bezierCurveTo(s * 0.78, h * 0.99, s * 0.22, h * 0.99, s * 0.16, h * 0.84);
-  g.bezierCurveTo(s * 0.08, h * 0.58, s * 0.38, h * 0.34, s * 0.5, 2);
-  g.fill();
-  // inner tongue
-  const g2 = g.createLinearGradient(0, h * 0.35, 0, h * 0.95);
-  g2.addColorStop(0, 'rgba(255,220,120,0)');
-  g2.addColorStop(1, 'rgba(255,250,215,0.95)');
-  g.fillStyle = g2;
-  g.beginPath();
-  g.moveTo(s * 0.5, h * 0.30);
-  g.bezierCurveTo(s * 0.60, h * 0.55, s * 0.72, h * 0.72, s * 0.66, h * 0.88);
-  g.bezierCurveTo(s * 0.62, h * 0.97, s * 0.38, h * 0.97, s * 0.34, h * 0.88);
-  g.bezierCurveTo(s * 0.28, h * 0.72, s * 0.40, h * 0.55, s * 0.5, h * 0.30);
-  g.fill();
+  const w = 64, h = 128, c = makeCanvas(w, h), g = c.getContext('2d');
+  const img = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    const v = 1 - y / (h - 1);                 // 0 at the base (bottom row) → 1 at the tip
+    for (let x = 0; x < w; x++) {
+      const u = (x / (w - 1)) * 2 - 1;         // -1 .. 1 across the sprite
+      const n = fbm2(x * 0.10 + 11.3, y * 0.085 + 4.7, 3);
+      const n2 = fbm2(x * 0.24 + 3.1, y * 0.16 + 9.2, 2);
+      // ragged silhouette: widest at the coal bed, tapering with a slow sway + licking notches
+      const sway = Math.sin(v * 5.2 + 0.7) * 0.20 * v + Math.sin(v * 10.5) * 0.06 * v;
+      const half = 0.07 + Math.pow(Math.max(0, 1 - v), 0.60) * (0.62 - 0.18 * Math.abs(Math.sin(v * 3.3 + 0.4)));
+      const wob = (n2 - 0.5) * 0.36 * (0.30 + 0.70 * v);
+      let body = clamp(1.0 - Math.abs(u - sway - wob) / Math.max(0.02, half), 0, 1);
+      body = Math.pow(body, 0.85);
+      body *= (0.55 + 0.45 * clamp(v * 12.0, 0, 1)) * (0.62 + 0.62 * n);
+      body = clamp(body, 0, 1);
+      // hot inner core hugging the base
+      let core = clamp(1.0 - Math.abs(u - sway * 0.75) / Math.max(0.03, half * 0.44), 0, 1);
+      core = Math.pow(core, 1.5) * clamp((1 - v) * 3.0, 0, 1) * (0.65 + 0.55 * n);
+      core = clamp(core, 0, 1);
+      // colour ramp: deep ember rim → orange → amber → pale hot core
+      const k1 = clamp(body * 1.3, 0, 1);
+      const gg = lerp(0.22, 0.62, k1) + (0.86 - 0.62) * core;
+      const bb = lerp(0.015, 0.14, clamp(body * 1.3 - 0.3, 0, 1)) + (0.48 - 0.14) * core;
+      const a = clamp(body * 0.90 + core * 0.45, 0, 1);
+      const i = (y * w + x) * 4;
+      img.data[i] = 255; img.data[i + 1] = Math.round(clamp(gg, 0, 1) * 255); img.data[i + 2] = Math.round(clamp(bb, 0, 1) * 255);
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 

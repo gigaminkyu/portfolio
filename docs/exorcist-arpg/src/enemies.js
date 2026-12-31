@@ -262,21 +262,21 @@ export class EnemyManager {
       const dur = 0.95 * spd;
       this._setState(e, 'windup', dur);
       this._play(e, 'Attack_Windup', 0.1, 0.40 / dur, true);
-      e.telegraph = this.game.effects.telegraphCircle(e.pattern.x, e.pattern.z, e.pattern.r, dur, [1.0, 0.14, 0.16]);
+      e.telegraph = this.game.effects.telegraphCircle(e.pattern.x, e.pattern.z, e.pattern.r, dur, [0.86, 0.08, 0.10]);
       this.game.audio.bossCharge();
     } else if (pat === 'fan') {
       const dur = 0.9 * spd;
       e.pattern = { kind: 'fan', arc: 1.2, r: 11.5, fired: false };
       this._setState(e, 'windup', dur);
       this._play(e, 'Attack_Windup', 0.1, 0.40 / dur, true);
-      e.telegraph = this.game.effects.telegraphCone(e.pos.x, e.pos.z, e.yaw, e.pattern.r, e.pattern.arc, dur, [1.0, 0.34, 0.12]);
+      e.telegraph = this.game.effects.telegraphCone(e.pos.x, e.pos.z, e.yaw, e.pattern.r, e.pattern.arc, dur, [0.92, 0.24, 0.08]);
       this.game.audio.fireCast();
     } else {
       const dur = 0.85 * spd;
       e.pattern = { kind: 'charge', dist: 15.5, width: 3.4 };
       this._setState(e, 'windup', dur);
       this._play(e, 'Attack_Windup', 0.1, 0.40 / dur, true);
-      e.telegraph = this.game.effects.telegraphLine(e.pos.x, e.pos.z, e.yaw, e.pattern.dist, e.pattern.width, dur, [1.0, 0.18, 0.14]);
+      e.telegraph = this.game.effects.telegraphLine(e.pos.x, e.pos.z, e.yaw, e.pattern.dist, e.pattern.width, dur, [0.86, 0.12, 0.10]);
       this.game.audio.bossCharge();
     }
   }

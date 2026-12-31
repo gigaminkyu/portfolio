@@ -206,8 +206,8 @@ void main(){
   if (d > 1.02) discard;
   float ring = smoothstep(0.90, 0.95, d) * (1.0 - smoothstep(0.99, 1.03, d));
   float ring2 = smoothstep(0.74, 0.77, d) * (1.0 - smoothstep(0.79, 0.83, d)) * 0.5;
-  float fill = (1.0 - smoothstep(uProg * 0.98 - 0.04, uProg * 0.98, d)) * 0.34;
-  float edgeFill = (1.0 - smoothstep(0.0, 0.05, abs(d - uProg * 0.98))) * 0.6;
+  float fill = (1.0 - smoothstep(uProg * 0.98 - 0.04, uProg * 0.98, d)) * 0.26;
+  float edgeFill = (1.0 - smoothstep(0.0, 0.05, abs(d - uProg * 0.98))) * 0.55;
   float ang = atan(vP.y, vP.x);
   float ticks = step(0.86, fract(ang * 3.8197 + uTime * 0.25)) * smoothstep(0.5, 0.56, d) * (1.0 - smoothstep(0.7, 0.74, d)) * 0.55;
   float pulse = 0.72 + 0.28 * sin(uTime * 16.0);
@@ -479,10 +479,10 @@ export class Effects {
   }
 
   // ── telegraphs ──
-  telegraphCircle(x, z, radius, dur, color = [1.0, 0.16, 0.18]) {
+  telegraphCircle(x, z, radius, dur, color = [0.86, 0.09, 0.11]) {
     return this._makeTelegraph(new THREE.CircleGeometry(radius, 40).rotateX(-Math.PI / 2), TELE_FRAG_CIRCLE, { uR: radius, uProg: 0, uAlpha: 0.95, uTime: 0, uCol: new THREE.Color(...color) }, x, z, dur);
   }
-  telegraphCone(x, z, yaw, radius, arc, dur, color = [1.0, 0.30, 0.12]) {
+  telegraphCone(x, z, yaw, radius, arc, dur, color = [0.92, 0.24, 0.08]) {
     const g = new THREE.RingGeometry(0.12, radius, 28, 1, -arc / 2, arc);
     g.rotateX(-Math.PI / 2); g.rotateY(-Math.PI / 2);
     // geometry is authored around +Z with theta mapping to yaw; rotate ring so theta spans around +Z
@@ -490,7 +490,7 @@ export class Effects {
     t.mesh.rotation.y = yaw;
     return t;
   }
-  telegraphLine(x, z, yaw, len, width, dur, color = [1.0, 0.20, 0.16]) {
+  telegraphLine(x, z, yaw, len, width, dur, color = [0.86, 0.12, 0.10]) {
     const g = new THREE.PlaneGeometry(width, len); g.rotateX(-Math.PI / 2); g.translate(0, 0, len / 2);
     // local x = width (across), local z in [0, len] along the charge direction (+Z)
     const t = this._makeTelegraph(g, TELE_FRAG_LINE, { uLen: len, uW: width, uProg: 0, uAlpha: 0.95, uTime: 0, uCol: new THREE.Color(...color) }, x, z, dur);
