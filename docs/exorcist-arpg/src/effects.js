@@ -673,13 +673,16 @@ export class Effects {
       this.talAcc -= 1;
       this.talismans.spawn({ x: -16 + Math.random() * 32, y: 6 + Math.random() * 4, z: -16 + Math.random() * 32, vx: -0.8 + (Math.random() - 0.5) * 0.7, vy: -0.75 - Math.random() * 0.5, vz: 0.5 + (Math.random() - 0.5) * 0.6, life: 8 + Math.random() * 3, w: 0.13, h: 0.28, g: -0.1, drag: 0.5, flutter: 1.1, cr: 1, cg: 0.95, cb: 0.78 });
     }
-    this.emberAcc += dt * 26;
+    // ambient brazier embers: small crisp sparks (0.5-0.85 units) that shrink as they rise. The old spawn size
+    // (4-8 units, 26/s) drew a permanent 100 px yellow blob over every brazier in the live loop; the flash pools
+    // (hitSparks / fireBurst) keep their big pop-and-shrink look for impact frames only.
+    this.emberAcc += dt * 22;
     while (this.emberAcc > 1) {
       this.emberAcc -= 1;
       const bs = this.world && this.world.braziers;
       if (bs && bs.length) {
         const b = bs[Math.floor(Math.random() * bs.length)];
-        this.embers.spawn(b.x + (Math.random() - 0.5) * 0.5, 1.3 + Math.random() * 0.3, b.z + (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 2.2, (Math.random() - 0.5) * 0.8, 1.1 + Math.random() * 1.2, 4 + Math.random() * 4, 1.0, 1.0, 0.55 + Math.random() * 0.25, 0.18, 0.6, 0.8);
+        this.embers.spawn(b.x + (Math.random() - 0.5) * 0.45, 1.3 + Math.random() * 0.3, b.z + (Math.random() - 0.5) * 0.45, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 2.2, (Math.random() - 0.5) * 0.8, 1.1 + Math.random() * 1.2, 0.5 + Math.random() * 0.35, 0.16, 1.0, 0.55 + Math.random() * 0.25, 0.18, 0.6, 0.8);
       }
     }
   }
