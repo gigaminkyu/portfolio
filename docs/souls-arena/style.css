@@ -186,7 +186,8 @@ kbd {
 .banner.small strong { font-size: clamp(18px, 2.2vw, 28px); letter-spacing: 0.24em; }
 
 .prompt {
-  position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%);
+  /* v5.0 UI fix: sit clear above the boss HUD (hud-boss bottom 26px + ~100px tall) so J — RIPOSTE / combo prompts never overlap THE PILLAR WARDEN name row */
+  position: fixed; left: 50%; bottom: 156px; transform: translateX(-50%);
   z-index: 12; pointer-events: none; white-space: nowrap;
   font-size: 12px; letter-spacing: 0.26em; color: #f2e8cf;
   padding: 6px 18px; background: rgba(5, 6, 10, 0.62);
@@ -342,6 +343,7 @@ body.intro .hud-player, body.intro .hud-boss, body.intro .skillbar, body.intro .
 body.killcam-on .hud-player, body.killcam-on .hud-boss, body.killcam-on .skillbar, body.killcam-on .combo-counter, body.killcam-on .prompt,
 body.epilogue .hud-player, body.epilogue .hud-boss, body.epilogue .skillbar, body.epilogue .combo-counter, body.epilogue .prompt,
 body.ended .hud-player, body.ended .hud-boss, body.ended .skillbar, body.ended .combo-counter, body.ended .prompt,
+body.ended .hud-ember, body.ended .reticle { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 .screen.end { background: radial-gradient(ellipse at 50% 45%, rgba(26, 5, 5, 0.84) 0%, rgba(4, 3, 5, 0.95) 62%, rgba(1, 2, 3, 0.99) 100%); }
 .screen.end.win { background: radial-gradient(ellipse at 50% 45%, rgba(28, 22, 10, 0.86) 0%, rgba(4, 4, 6, 0.95) 62%, rgba(1, 2, 3, 0.99) 100%); }
 .screen.end .subline { letter-spacing: 0.12em; font-size: clamp(13px, 1.5vw, 17px); line-height: 1.9; }
@@ -398,6 +400,7 @@ body.ended .hud-player, body.ended .hud-boss, body.ended .skillbar, body.ended .
   body.letterbox-on .letterbox { height: 10%; }
   .hud-player { top: 30px; left: 36px; }
   .hud-boss { bottom: 30px; }
+  .prompt { bottom: 160px; }
   .screen-inner { max-width: 860px; }
   .screen h1 { font-size: clamp(54px, 5.6vw, 92px); letter-spacing: 0.12em; }
   .subline { font-size: 14px; letter-spacing: 0.62em; }

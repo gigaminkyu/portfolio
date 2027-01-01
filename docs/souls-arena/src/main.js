@@ -556,6 +556,7 @@ window.__SOULS_DEBUG__ = {
   motionBlurPass: () => motionBlurPass,
   // v4.2 graphical / hit-feel readouts
   v42: () => game.getV42(),
+  skeletal: () => game.getSkeletal(),
   reflection: () => reflection.info(),
   reflectionSetEnabled: (on) => { reflection.enabled = !!on; reflection.mesh.visible = !!on; return reflection.info(); },
   motionBlur: () => {

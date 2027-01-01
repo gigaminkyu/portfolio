@@ -69,9 +69,9 @@ class BladeTrail {
     }
     this.geo.setIndex(idx);
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color(0xffe0a0) } },
+      uniforms: { uColor: { value: new THREE.Color(0xffe0a0) }, uGain: { value: 1 } },
       vertexShader: 'attribute float aAlpha; varying float vA; void main(){ vA = aAlpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform vec3 uColor; varying float vA; void main(){ float a = clamp(vA, 0.0, 1.0); gl_FragColor = vec4(uColor * (0.55 + 0.45 * a) * a, a); }',
+      fragmentShader: 'uniform vec3 uColor; uniform float uGain; varying float vA; void main(){ float a = clamp(vA, 0.0, 1.0); gl_FragColor = vec4(uColor * uGain * (0.55 + 0.45 * a) * a, a); }',
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
     });
     this.mesh = new THREE.Mesh(this.geo, this.mat);
@@ -92,6 +92,7 @@ class BladeTrail {
   }
 
   end() { this.active = false; }
+  gain(g) { this.mat.uniforms.uGain.value = g; }
 
   update(dt) {
     const s = this.samples;

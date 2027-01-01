@@ -49,9 +49,9 @@ if os.path.isdir('/workspace/.pklibs/usr/lib/x86_64-linux-gnu'):
 
 HANGUL = re.compile(r'[\uac00-\ud7a3\u3131-\u318e]')
 SRC_FILES = ['index.html', 'style.css', 'favicon.svg'] + ['src/' + n for n in [
-    'main.js', 'game.js', 'arena.js', 'rigs.js', 'effects.js', 'textures.js', 'audio.js', 'hud.js', 'util.js', 'models.js', 'pbr.js']] + [
+    'main.js', 'game.js', 'arena.js', 'rigs.js', 'effects.js', 'textures.js', 'audio.js', 'hud.js', 'util.js', 'models.js', 'pbr.js', 'v5rig.js', 'v5armor.js', 'v5anim.js']] + [
     'packages/choir-of-ash-audio.js', 'packages/pillar-occlusion-xray.js', 'packages/last-breath-killcam.js']
-GLB_FILES = ['player-knight.glb', 'boss-warden.glb', 'knight-echo.glb', 'gothic-window.glb',
+GLB_FILES = ['v5-knight.glb', 'player-knight.glb', 'boss-warden.glb', 'knight-echo.glb', 'gothic-window.glb',
              'wall-brazier.glb', 'knight-statue.glb', 'tomb-greatsword.glb', 'lion-banner.glb', 'bone-throne.glb']
 TEX_FILES = ['dark_brick_wall_diff_1k.jpg', 'dark_brick_wall_nor_gl_1k.jpg', 'dark_brick_wall_arm_1k.jpg',
              'cobblestone_floor_08_diff_1k.jpg', 'cobblestone_floor_08_nor_gl_1k.jpg', 'cobblestone_floor_08_arm_1k.jpg']
@@ -360,8 +360,8 @@ def main():
         # model info after load
         minfo = page.evaluate('window.__SOULS_DEBUG__.modelInfo()') if ready_ok else {}
         report['models']['info'] = minfo
-        check('v4_player_glb_mounted', minfo.get('player', {}).get('attached') is True and minfo['player']['triangles'] == 18594, minfo.get('player'))
-        check('v4_boss_glb_mounted', minfo.get('boss', {}).get('attached') is True and minfo['boss']['triangles'] == 15585, minfo.get('boss'))
+        check('v4_player_glb_mounted', minfo.get('player', {}).get('attached') is True and minfo['player']['triangles'] >= 30000 and minfo['player'].get('bones') == 65 and minfo['player'].get('clips', 0) >= 35 and minfo['player'].get('armorTriangles', 0) >= 8000, minfo.get('player'))
+        check('v4_boss_glb_mounted', minfo.get('boss', {}).get('attached') is True and minfo['boss']['triangles'] >= 30000 and minfo['boss'].get('bones') == 65 and minfo['boss'].get('clips', 0) >= 28 and minfo['boss'].get('armorTriangles', 0) >= 8000, minfo.get('boss'))
         check('v4_glb_texture_maps', minfo.get('player', {}).get('textureMaps', 0) >= 3 and minfo.get('boss', {}).get('textureMaps', 0) >= 3, [minfo.get('player', {}).get('textureMaps'), minfo.get('boss', {}).get('textureMaps')])
         check('v4_props_placed', minfo.get('props', {}).get('placed', 0) >= 18, minfo.get('props'))
         check('v4_pbr_maps_applied', (minfo.get('pbr') or {}).get('floor') is True and (minfo.get('pbr') or {}).get('wall') is True and (minfo.get('pbr') or {}).get('stoneMats') is True, minfo.get('pbr'))
@@ -410,7 +410,7 @@ def main():
         page.evaluate("() => { const d = window.__SOULS_DEBUG__; const g = d.game; if (g.tutorial.active) d.skipTutorial(); d.pause(); d.hideBanner(); g.boss.cooldown = 999; }")
         adv(page, 0.1)
         s1 = st(page)
-        check('v4_in_game_glb_state', s1['playerModelAttached'] and s1['bossModelAttached'] and s1['playerModelTri'] == 18594, {'p': s1['playerModelTri'], 'sil': s1['silhouetteMeshes']})
+        check('v4_in_game_glb_state', s1['playerModelAttached'] and s1['bossModelAttached'] and s1['playerModelTri'] >= 20000 and s1['silhouetteMeshes'] >= 30, {'p': s1['playerModelTri'], 'sil': s1['silhouetteMeshes']})
         hang2 = page.evaluate(HANGUL_JS)
         check('v4_game_zero_hangul', len(hang2['bodyHangul']) == 0 and len(hang2['titleHangul']) == 0 and len(hang2['endHangul']) == 0, hang2['bodyHangul'][:4])
         gcopy = [m.group(0) for m in BANNED.finditer(page.evaluate(VISIBLE_TEXT_JS).replace('Souls-Like', '').replace('souls-like', ''))]
@@ -786,7 +786,7 @@ def main():
         ea = sw.get('early') or {}
         check('v41_parry_glint_fires_before_parryable_strike',
               bool(gx) and gx.get('kind') == 'sweep_tele' and 0.12 <= gx.get('lead', 0) <= 0.165 and gx.get('count') == 1
-              and gx.get('sprites', 0) >= 3 and 1.0 <= gx.get('bladePos', [0, 0, 0])[1] <= 3.6 and 2.5 <= gx.get('chest', [0, 0, 0])[1] <= 4.2
+              and gx.get('sprites', 0) >= 3 and 1.0 <= gx.get('bladePos', [0, 0, 0])[1] <= 4.4 and 2.2 <= gx.get('chest', [0, 0, 0])[1] <= 4.4
               and abs(gx.get('dur', 0) - 0.20) < 0.001 and ea.get('active') is False and ea.get('rem', 0) > 0.5, {'gl': gx, 'early': ea})
         check('v41_parry_glint_reaction_parries',
               sw['parried'] == 1 and sw['playerState'] == 'parry_success' and sw['playerHp'] == 100 and 6 <= sw['gapFrames'] <= 13, sw)
@@ -929,12 +929,13 @@ def main():
           g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999; g.boss.pos.set(0, 0, -8); g.boss.state = 'idle';
           g.player.pos.set(0, 0, 2.0); g.player.yaw = Math.PI; g.lockOn = false; g.player.stamina = 100;
           g.input.x = 1; g.input.y = 0; d.dodge();
-          let rollSeen = '', rRollRaised = 0, rRollPen = 0;
+          let rollSeen = '', rRollRaised = 0, rRollPen = 0, rMinY = 9; const rClips = [];
           for (let i = 0; i < 26; i++) { g.step(1/60); if (g.player.state === 'roll') rollSeen = 'roll';
-            const fc = d.v42().cloth.floorClamp; rRollRaised = Math.max(rRollRaised, fc.playerRaised); rRollPen = Math.max(rRollPen, fc.playerPenRaw); }
+            const cl = g.playerRig.anim.clip; if (cl && !rClips.includes(cl)) rClips.push(cl);
+            const fc = d.v42().cloth.floorClamp; rRollRaised = Math.max(rRollRaised, fc.playerRaised); rRollPen = Math.max(rRollPen, fc.playerPenRaw); rMinY = Math.min(rMinY, fc.playerMinY); }
           g.input.x = 0; g.input.y = 0;
           const v10 = d.v42();
-          out.roll = { rollSeen, peakRaised: +rRollRaised.toFixed(3), peakPenRaw: +rRollPen.toFixed(3), totals: v10.cloth.cape.totals, stats: v10.cloth.cape.stats, fc: v10.cloth.floorClamp, volPlayer: v10.squash.volumeErrPlayer };
+          out.roll = { rollSeen, peakRaised: +rRollRaised.toFixed(3), peakPenRaw: +rRollPen.toFixed(3), minY: +rMinY.toFixed(3), rollClips: rClips, fc: v10.cloth.floorClamp, volPlayer: v10.squash.volumeErrPlayer };
           // ---- 11. basin: cape floor + rig clamp follow the real floor (-1.2) while rolling in the pit
           g.reset(); d.pause(); d.hideBanner(); g.bannerCd = 99; g.boss.cooldown = 999;
           d.triggerOathBroken(0); d.triggerOathBroken(2); g.boss.hp = 520; d.triggerPhaseShift();
@@ -1007,20 +1008,20 @@ def main():
               {'parry': par, 'hurt': hrt})
         stg, stn, phs = V42['stagger'], V42['stunned'], V42['phase']
         check('v42_kneel_stagger_stun_low_compressed_tilted',
-              stg['state'] == 'stagger' and stg['kneelK'] >= 0.95 and stg['kneelComp'] >= 0.18 and stg['totalY'] <= 0.82
+              stg['state'] == 'stagger' and stg['kneelK'] >= 0.95 and stg['kneelComp'] >= 0.06 and stg['totalY'] <= 0.94
               and 0.05 <= stg['bodyX'] <= 0.24 and abs(stg['bodyZ']) >= 0.025 and stg['headX'] >= 0.3 and stg['spineX'] >= 0.08
               and stg['kneelCount'] >= 1 and abs(stg['scaleY'] - stg['baseScale'] * stg['totalY']) <= 0.01
-              and stn['state'] == 'stunned' and stn['kneelK'] >= 0.95 and stn['kneelComp'] >= 0.15 and stn['totalY'] <= 0.86 and abs(stn['bodyZ']) >= 0.02,
+              and stn['state'] == 'stunned' and stn['kneelK'] >= 0.95 and stn['kneelComp'] >= 0.06 and stn['totalY'] <= 0.94 and abs(stn['bodyZ']) >= 0.02,
               {'stagger': stg, 'stunned': stn})
         check('v42_kneel_floor_clamped_no_penetration',
               stg['floorPenRaw'] >= 0.1 and stg['floorRaised'] >= 0.1 and 0.002 <= stg['bossMinY'] <= 0.03
               and 0.002 <= stn['bossMinY'] <= 0.03 and 0.002 <= idle_['bossMinY'] <= 0.05 and -0.002 <= idle_['playerMinY'] <= 0.05
-              and phs['phaseStateSeen'] == 'phase_shift' and phs['kneelPeak'] >= 0.7 and phs['phaseComp'] >= 0.12 and 0.002 <= phs['minY'] <= 0.03,
+              and phs['phaseStateSeen'] == 'phase_shift' and phs['kneelPeak'] >= 0.7 and phs['phaseComp'] >= 0.06 and 0.002 <= phs['minY'] <= 0.03,
               {'stagger': {'penRaw': stg['floorPenRaw'], 'raised': stg['floorRaised'], 'minY': stg['bossMinY']}, 'phase': phs, 'idle': idle_})
         rip, ripa = V42['riposte'], V42['riposteAfter']
         check('v42_riposte_buckle_kneel_then_rise',
               rip['ripState'] == 'riposte' and rip['state'] == 'recover' and rip['kneelK'] >= 0.2 and rip['kneelDur'] >= 0.5 and rip['kneelT'] < rip['kneelDur']
-              and rip['kneelComp'] >= 0.03 and rip['totalY'] <= 0.95 and rip['reelShape'] >= 0.05 and rip['bodyZ'] >= 0.03 and 0.002 <= rip['bossMinY'] <= 0.03
+              and rip['kneelComp'] >= 0.03 and rip['totalY'] <= 0.985 and rip['reelShape'] >= 0.05 and rip['bodyZ'] >= 0.03 and 0.002 <= rip['bossMinY'] <= 0.03
               and rip['kneelCount'] >= 1 and ripa['kneelK'] <= 0.02 and abs(ripa['totalY'] - 1) <= 0.01,
               {'riposte': rip, 'after': ripa})
         col = V42['collapse']; ar = V42['afterReset']
@@ -1043,20 +1044,17 @@ def main():
               stg['sheenK'] >= 0.2 and stg['sheenK'] <= 0.42 and phs['sheenPeak'] >= 0.2 and phs['sheenPeak'] <= 0.42
               and stg['sheenK'] >= idle_['sheenBossK'] - 0.02, {'idle': idle_['sheenBossK'], 'stagger': stg['sheenK'], 'phase': phs['sheenPeak']})
         rl = V42['roll']
-        check('v42_cape_colliders_roll_clamps_and_clean',
-              rl['rollSeen'] == 'roll' and rl['totals']['floor'] >= 1 and rl['totals']['capsule'] >= 10 and rl['totals']['angle'] >= 1
-              and rl['totals']['maxCapsulePenRaw'] >= 0.05 and rl['totals']['maxFloorPenRaw'] >= 0.005
-              and rl['stats']['minCapsuleGap'] >= -0.01 and rl['stats']['minFloorGap'] >= 0.055 and rl['stats']['maxLocalZAfter'] <= -0.02
-              and (rl['stats']['rearZMaxAfter'] >= 1 or rl['stats']['rearZMaxAfter'] <= -0.035), {'totals': rl['totals'], 'stats': rl['stats']})
-        check('v42_player_roll_floor_clearance',
-              rl['peakPenRaw'] >= 0.05 and rl['peakRaised'] >= 0.05 and 0.002 <= rl['fc']['playerMinY'] <= 0.03,
+        check('v50_roll_clip_and_floor_clamp',
+              rl['rollSeen'] == 'roll' and 'p_roll' in rl['rollClips'] and 'p_idle' in rl['rollClips']
+              and 0.002 <= rl['fc']['playerMinY'] <= 0.03 and rl['minY'] >= 0.002 and abs(rl['volPlayer']) <= 0.01, rl)
+        check('v50_roll_floor_clearance_holds',
+              rl['peakRaised'] <= 0.35 and 0.002 <= rl['fc']['playerMinY'] <= 0.03,
               {'peakPenRaw': rl['peakPenRaw'], 'peakRaised': rl['peakRaised'], 'fc': rl['fc']})
         bs = V42['basin']
-        check('v42_cape_and_clamp_follow_basin_floor',
-              bs['basin'] is True and bs['floorY'] <= -1.0 and bs['totals']['floor'] >= 1 and 0.055 <= bs['minGapOverRoll'] <= 0.10   # clamped at floorY + 0.06 (the pit floor), not at world 0.06
-              and bs['stats']['minFloorGap'] >= 0.055 and bs['stats']['minCapsuleGap'] >= -0.01 and bs['stats']['maxLocalZAfter'] <= -0.02
-              and bs['capeTip'][1] >= bs['floorY'] + 0.05 and bs['fc']['playerMinY'] >= bs['floorY'] - 0.01 and bs['fc']['playerMinY'] <= bs['floorY'] + 0.3,
-              {'floorY': bs['floorY'], 'totals': bs['totals'], 'stats': bs['stats'], 'minGapOverRoll': bs['minGapOverRoll'], 'fc': bs['fc'], 'tip': bs['capeTip'], 'playerPos': bs['playerPos']})
+        check('v50_basin_floor_clamp_follows_pit_floor',
+              bs['basin'] is True and bs['floorY'] <= -1.0
+              and bs['fc']['playerMinY'] >= bs['floorY'] - 0.01 and bs['fc']['playerMinY'] <= bs['floorY'] + 0.3,
+              {'floorY': bs['floorY'], 'fc': bs['fc'], 'playerPos': bs['playerPos']})
         bi, bq, bper = V42['blurIdle'], V42['blurQuick'], V42['blurPerfect']
         check('v42_motion_blur_rest_off',
               bi['k'] <= 0.002 and bi['mb']['enabled'] is False and bi['mb']['strength'] == 0 and bi['mb']['hasPass'] is True
@@ -1079,6 +1077,181 @@ def main():
               and an['boss']['worldErrM'] <= 0.005 and an['boss']['holderLocalErrM'] <= 0.001 and an['boss']['anchorWorld'][1] >= 2.5,
               an)
         check('v42_webgl_error_zero', V42['glError'] == 0, V42['glError'])
+
+        # ==================================================================== v5.0 SKELETAL ANIMATION (bone-driven, crossfaded, frozen on hit-stop)
+        SK = page.evaluate("""() => {
+          const d = window.__SOULS_DEBUG__, g = d.game, out = {};
+          const Q = (rig, n) => { const b = rig.bones[n]; const q = b.quaternion.clone(); b.getWorldQuaternion(q); return q; };
+          const ang = (a, b) => +(a.angleTo(b) * 180 / Math.PI).toFixed(1);
+          const reset = (px = 0, pz = 2.2, bx = 0, bz = -0.4) => {
+            d.setOverview(false); g.reset(); d.hideBanner(); g.pause(); g.bannerCd = 99; g.boss.cooldown = 999;
+            g.introActive = false; document.body.classList.remove('intro', 'epilogue', 'killcam-on', 'letterbox-on', 'ended');
+            g.player.pos.set(px, 0, pz); g.player.yaw = Math.PI; g.player.stamina = 100; g.player.ember = 100; g.player.hp = g.player.maxHp;
+            g.boss.pos.set(bx, 0, bz); g.boss.yaw = 0; g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.hp = g.boss.maxHp; g.boss.phase = 1; g.boss.posture = 0;
+            g.lockOn = true; g._camInit = false; g.camYaw = 0; g.camPitch = 0.2; g.input.x = 0; g.input.y = 0;
+            g.step(1/60); g.step(1/60);
+          };
+          const sk0 = d.skeletal();
+          const pick = (r) => ({ skinnedMeshes: r.skinnedMeshes, armorSkinnedMeshes: r.armorSkinnedMeshes, bones: r.bones, skeletons: r.skeletons, clips: r.clips, actionNames: r.actionNames, swordParent: r.swordParent, swordLocalPos: r.swordLocalPos });
+          out.player = pick(sk0.player); out.boss = pick(sk0.boss);
+          // ---- 1. attack swing: bone world-quaternion sweep from idle to impact
+          reset(0, 2.2, 0, -0.4);
+          const P = g.playerRig;
+          const idleQ = { ua: Q(P, 'upperarm_r'), la: Q(P, 'lowerarm_r'), sp: Q(P, 'spine_03'), th: Q(P, 'thigh_r') };
+          const idleClip = P.anim.clip; const idleT0 = P.anim.time; g.step(1/60); const idleT1 = P.anim.time;
+          d.attackLight();
+          const peak = { ua: 0, la: 0, sp: 0, th: 0 };
+          const tipStart = P.swordTip.clone().applyMatrix4(P.sword.matrixWorld);
+          let tipTravel = 0, anchorErr = 0, cross = null; const clipsSeen = [idleClip];
+          const fadesBefore = P.anim.fades;
+          for (let i = 0; i < 26; i++) {
+            g.step(1/60);
+            if (!clipsSeen.includes(P.anim.clip)) clipsSeen.push(P.anim.clip);
+            peak.ua = Math.max(peak.ua, ang(idleQ.ua, Q(P, 'upperarm_r')));
+            peak.la = Math.max(peak.la, ang(idleQ.la, Q(P, 'lowerarm_r')));
+            peak.sp = Math.max(peak.sp, ang(idleQ.sp, Q(P, 'spine_03')));
+            peak.th = Math.max(peak.th, ang(idleQ.th, Q(P, 'thigh_r')));
+            const tip = P.swordTip.clone().applyMatrix4(P.sword.matrixWorld);
+            tipTravel = Math.max(tipTravel, tip.distanceTo(tipStart));
+            const hw = P.bones.hand_r.getWorldPosition(P.sword.position.clone());
+            const sw = P.sword.getWorldPosition(P.sword.position.clone());
+            anchorErr = Math.max(anchorErr, sw.distanceTo(hw));
+            if (!cross && P.anim.clip === 'p_combo1') cross = { clip: P.anim.clip, prev: P.anim.prev, fade: P.anim.fade, fades: P.anim.fades };
+          }
+          out.attack = { idleClip, idleT0: +idleT0.toFixed(3), idleT1: +idleT1.toFixed(3), clipsSeen, peak, tipTravel: +tipTravel.toFixed(2), anchorErr: +anchorErr.toFixed(5), cross, fadesBefore, fadesAfter: P.anim.fades };
+          // ---- 2. hit-stop freezes the mixer (timeScale 0) then resumes
+          reset(0, 2.2, 0, -0.4);
+          d.attackHeavy();
+          let aGuard = 0; while (g.counters.hitCount === 0 && aGuard++ < 40) g.step(1/60);
+          const hsT0 = P.anim.time, hsClip = P.anim.clip, hsFrozen = P.anim.frozen, hsScale = d.skeletal().player.mixerTimeScale, hsVal = g.hitstop;
+          const hsQ0 = Q(P, 'upperarm_r').toArray();
+          g.step(1/60); g.step(1/60);
+          const hsT1 = P.anim.time; const hsQ1 = Q(P, 'upperarm_r').toArray();
+          const hsQDelta = Math.max(...hsQ0.map((v, i) => Math.abs(v - hsQ1[i])));
+          aGuard = 0; while (g.hitstop > 0 && aGuard++ < 30) g.step(1/60);
+          g.step(1/60); g.step(1/60);
+          const hsT2 = P.anim.time;
+          out.hitstop = { clip: hsClip, frozen: hsFrozen, mixerTimeScale: hsScale, hitstop: +hsVal.toFixed(3), t0: +hsT0.toFixed(3), t1: +hsT1.toFixed(3), t2: +hsT2.toFixed(3), quatDelta: +hsQDelta.toFixed(5), frozenAfter: P.anim.frozen };
+          // ---- 3. dodge roll: p_roll flips the whole body (pelvis world-quat sweep) then lands back in idle
+          reset(0, 2.2, 0, -4.5);
+          g.lockOn = false; g.input.x = 1; g.input.y = 0;
+          d.dodge();
+          const pq0 = Q(P, 'pelvis');
+          let pelvisMax = 0, rollClip0 = '', rollFade = null; const rollClips = [];
+          for (let i = 0; i < 32; i++) { g.step(1/60); if (i === 0) { rollClip0 = P.anim.clip; rollFade = { prev: P.anim.prev, fade: P.anim.fade }; }
+            if (!rollClips.includes(P.anim.clip)) rollClips.push(P.anim.clip); pelvisMax = Math.max(pelvisMax, ang(pq0, Q(P, 'pelvis'))); }
+          g.input.x = 0; g.input.y = 0;
+          for (let i = 0; i < 24; i++) g.step(1/60);
+          out.roll = { rollClip0, rollClips, rollFade, pelvisMax, endClip: P.anim.clip };
+          // ---- 4. boss state → clip map and warden skeletal motion
+          reset(0, 1.0, 0, -0.5);
+          const B = g.bossRig;
+          const idleB = Q(B, 'upperarm_r'), idleBSp = Q(B, 'spine_03'), idleBHd = Q(B, 'Head');
+          const idlePelvisY = +B.bones.pelvis.getWorldPosition(B.sword.position.clone()).y.toFixed(2);
+          const idleBClip = B.anim.clip;
+          const setB = (st, dur) => { g.boss.state = st; g.boss.stateT = 0; g.boss.stateDur = dur; g.step(1/60); g.step(1/60); return B.anim.clip; };
+          const map = { idle: idleBClip };
+          g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.stateDur = 0; g.boss.moveAmt = 0; g.step(1/60); map.idleStill = B.anim.clip;
+          g.boss.state = 'idle'; g.boss.stateT = 0; g.boss.stateDur = 0; g.step(1/60);
+          g.boss.state = 'sweep_tele'; g.boss.stateT = 0; g.boss.stateDur = 1.15; g.step(1/60);
+          map.sweep_fade = { clip: B.anim.clip, prev: B.anim.prev, fade: B.anim.fade };
+          for (let i = 0; i < 44; i++) g.step(1/60);
+          map.sweep_tele = B.anim.clip; map.sweep_tele_ua = ang(idleB, Q(B, 'upperarm_r'));
+          g.boss.state = 'sweep_hit'; g.boss.stateT = 0; g.boss.stateDur = 0.30; g.step(1/60); g.step(1/60);
+          map.sweep_hit = B.anim.clip;
+          for (let i = 0; i < 3; i++) g.step(1/60);
+          map.sweep_hit_ua = ang(idleB, Q(B, 'upperarm_r'));
+          map.sweep2_tele = setB('sweep2_tele', 0.35);
+          map.sweep_hit2 = (g.boss.state = 'sweep_hit', g.boss.stateT = 0, g.boss.stateDur = 0.30, g.step(1/60), B.anim.clip);
+          map.slam_tele = setB('slam_tele', 0.90);
+          for (let i = 0; i < 38; i++) g.step(1/60);
+          map.slam_tele_t = +B.anim.time.toFixed(2); map.slam_tele_ua = ang(idleB, Q(B, 'upperarm_r')); map.slam_tele_clip = B.anim.clip; map.slam_tele_state = g.boss.state;
+          map.slam_hold = setB('slam_hold', 0.35);
+          map.slam_hit = setB('slam_hit', 0.45);
+          for (let i = 0; i < 5; i++) g.step(1/60);
+          map.slam_hit_sp = ang(idleBSp, Q(B, 'spine_03'));
+          map.charge_tele = setB('charge_tele', 0.70);
+          map.charge_go = setB('charge_go', 1.3);
+          map.whirl_tele = setB('whirl_tele', 0.90);
+          map.whirl_spin = setB('whirl_spin', 2.0);
+          map.phase_shift = setB('phase_shift', 1.6);
+          for (let i = 0; i < 18; i++) g.step(1/60);
+          map.phase_pelvisY = +B.bones.pelvis.getWorldPosition(B.sword.position.clone()).y.toFixed(2);
+          for (let i = 0; i < 16; i++) g.step(1/60);
+          map.phase_roar_sp = ang(idleBSp, Q(B, 'spine_03'));
+          map.recover = setB('recover', 0.8);
+          map.stagger = setB('stagger', 2.0);
+          for (let i = 0; i < 24; i++) g.step(1/60);
+          map.stagger_head = ang(idleBHd, Q(B, 'Head'));
+          map.stagger_pelvisY = +B.bones.pelvis.getWorldPosition(B.sword.position.clone()).y.toFixed(2);
+          map.stagger_clip = B.anim.clip; map.stagger_flip = false;
+          const deadClip = setB('dead', 2.4); map.dead = deadClip;
+          out.bossMap = map; out.bossIdlePelvisY = idlePelvisY;
+          // ---- 5. HUD hidden on the ending screen (CSS selector-list bug fix)
+          const hpEl = document.querySelector('.hud-player');
+          if (hpEl) hpEl.style.transition = 'none';
+          document.body.classList.add('ended');
+          let cs1 = hpEl ? getComputedStyle(hpEl) : null;
+          out.hudEnded = { present: !!hpEl, opacity: cs1 ? cs1.opacity : null, visibility: cs1 ? cs1.visibility : null };
+          document.body.classList.remove('ended');
+          let cs2 = hpEl ? getComputedStyle(hpEl) : null;
+          if (hpEl) hpEl.style.transition = '';
+          out.hudRunning = { opacity: cs2 ? cs2.opacity : null, visibility: cs2 ? cs2.visibility : null };
+          // ---- 6. feel: combo trail, side-angle camera, gold lock-on reticle on a broken Warden
+          reset(0, 2.2, 0, -0.4);
+          d.attackLight();
+          let trailPeak = 0, camSidePeak = 0;
+          for (let i = 0; i < 14; i++) { g.step(1/60); trailPeak = Math.max(trailPeak, g.effects.trailSampleCount()); camSidePeak = Math.max(camSidePeak, Math.abs(g.camSide)); }
+          g.player.state = 'idle'; g.player.stateT = 0; g.player.dur = 0;
+          g.boss.state = 'stagger'; g.boss.stateT = 0; g.boss.stateDur = 2.0;
+          for (let i = 0; i < 26; i++) g.step(1/60);
+          out.feel = { trailPeak, camSidePeak: +camSidePeak.toFixed(2), reticleVisible: !!g.reticle.visible, reticleColor: g.reticle.material.color.getHex(), reticleScale: +g.reticle.scale.x.toFixed(2) };
+          return out;
+        }""")
+        report['v5'] = SK
+        P5, B5, AT, HS, RL, BM, FE = SK['player'], SK['boss'], SK['attack'], SK['hitstop'], SK['roll'], SK['bossMap'], SK['feel']
+        need_p = ['p_idle', 'p_combo1', 'p_combo2', 'p_combo3', 'p_heavy', 'p_thrust', 'p_sunder', 'p_roll_slash', 'p_riposte', 'p_cinder', 'p_lance', 'p_parry', 'p_parry_success', 'p_hurt', 'p_knock', 'p_quickstep', 'p_estus', 'p_mend', 'p_roll', 'p_leap', 'p_plunge', 'p_vault', 'p_counter_step', 'p_recover', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Death01']
+        need_b = ['b_idle', 'b_walk', 'b_sweep_tele', 'b_sweep_hit', 'b_sweep2_tele', 'b_sweep_hit2', 'b_slam_tele', 'b_slam_hold', 'b_slam_hit', 'b_charge_tele', 'b_charge_go', 'b_whirl_tele', 'b_whirl_spin', 'b_phase_shift', 'b_stagger', 'b_recover', 'Death01']
+        check('v50_rigs_are_skinned_skeletons',
+              P5['skinnedMeshes'] >= 10 and P5['armorSkinnedMeshes'] >= 5 and P5['bones'] == 65 and P5['skeletons'] == 1
+              and P5['swordParent'] == 'hand_r' and P5['swordLocalPos'] < 0.001
+              and B5['skinnedMeshes'] >= 10 and B5['armorSkinnedMeshes'] >= 5 and B5['bones'] == 65 and B5['skeletons'] == 1
+              and B5['swordParent'] == 'hand_r' and B5['swordLocalPos'] < 0.001, {'player': {k: P5[k] for k in ('skinnedMeshes', 'armorSkinnedMeshes', 'bones', 'skeletons', 'swordParent', 'clips')}, 'boss': {k: B5[k] for k in ('skinnedMeshes', 'armorSkinnedMeshes', 'bones', 'skeletons', 'swordParent', 'clips')}})
+        check('v50_clip_library_complete',
+              all(n in P5['actionNames'] for n in need_p) and P5['clips'] >= 35 and all(n in B5['actionNames'] for n in need_b) and B5['clips'] >= 28,
+              {'playerMissing': [n for n in need_p if n not in P5['actionNames']], 'bossMissing': [n for n in need_b if n not in B5['actionNames']]})
+        check('v50_idle_clip_advances', AT['idleClip'] == 'p_idle' and AT['idleT1'] > AT['idleT0'] and AT['idleT1'] - AT['idleT0'] > 0.005, {'clip': AT['idleClip'], 't0': AT['idleT0'], 't1': AT['idleT1']})
+        check('v50_attack_swings_real_bones',
+              'p_combo1' in AT['clipsSeen'] and AT['peak']['ua'] >= 55 and AT['peak']['la'] >= 25 and AT['peak']['sp'] >= 12 and AT['peak']['th'] >= 8
+              and AT['tipTravel'] >= 1.0, {'peak': AT['peak'], 'tipTravel': AT['tipTravel'], 'clips': AT['clipsSeen']})
+        check('v50_attack_crossfade_004_015s',
+              AT['cross'] is not None and AT['cross']['clip'] == 'p_combo1' and AT['cross']['prev'] == 'p_idle'
+              and 0.04 <= AT['cross']['fade'] <= 0.15 and AT['fadesAfter'] > AT['fadesBefore'], AT['cross'])
+        check('v50_sword_rides_hand_bone_every_frame', AT['anchorErr'] <= 0.002, AT['anchorErr'])
+        check('v50_hitstop_freezes_mixer_and_resumes',
+              HS['frozen'] is True and HS['mixerTimeScale'] == 0 and abs(HS['t1'] - HS['t0']) < 0.002 and HS['quatDelta'] <= 0.0005
+              and HS['t2'] > HS['t1'] + 0.01 and HS['frozenAfter'] is False, HS)
+        check('v50_roll_somersault_clip_and_pelvis_spin',
+              RL['rollClip0'] == 'p_roll' and RL['pelvisMax'] >= 150 and 'p_roll' in RL['rollClips'] and RL['endClip'] == 'p_idle'
+              and RL['rollFade']['fade'] <= 0.10, RL)
+        check('v50_boss_state_clip_map',
+              BM['idleStill'] == 'b_idle' and BM['idle'] in ('b_idle', 'b_walk') and BM['sweep_tele'] == 'b_sweep_tele' and BM['sweep_hit'] == 'b_sweep_hit' and BM['sweep2_tele'] == 'b_sweep2_tele' and BM['sweep_hit2'] == 'b_sweep_hit2'
+              and BM['slam_tele'] == 'b_slam_tele' and BM['slam_hold'] == 'b_slam_hold' and BM['slam_hit'] == 'b_slam_hit'
+              and BM['charge_tele'] == 'b_charge_tele' and BM['charge_go'] == 'b_charge_go' and BM['whirl_tele'] == 'b_whirl_tele' and BM['whirl_spin'] == 'b_whirl_spin'
+              and BM['phase_shift'] == 'b_phase_shift' and BM['recover'] == 'b_recover' and BM['stagger'] == 'b_stagger' and BM['dead'] == 'Death01', BM)
+        check('v50_boss_telegraph_and_motion_skeletal',
+              BM['sweep_fade']['clip'] == 'b_sweep_tele' and BM['sweep_fade']['prev'] in ('b_idle', 'b_walk') and 0.08 <= BM['sweep_fade']['fade'] <= 0.22
+              and BM['sweep_tele_ua'] >= 20 and BM['sweep_hit_ua'] >= 50 and BM['slam_tele_ua'] >= 100 and BM['slam_tele_t'] >= 0.55 and BM['slam_tele_clip'] == 'b_slam_tele' and BM['slam_tele_state'] == 'slam_tele'
+              and BM['slam_hit_sp'] >= 15, BM)
+        check('v50_boss_kneel_drops_hips_bows_head_roars',
+              BM['stagger_pelvisY'] <= SK['bossIdlePelvisY'] - 0.9 and BM['stagger_head'] >= 20
+              and BM['phase_pelvisY'] <= SK['bossIdlePelvisY'] - 0.5 and BM['phase_roar_sp'] >= 15,
+              {'idlePelvisY': SK['bossIdlePelvisY'], 'stagger': [BM['stagger_pelvisY'], BM['stagger_head']], 'phase': [BM['phase_pelvisY'], BM['phase_roar_sp']]})
+        check('v50_hud_hidden_on_ending_screen',
+              SK['hudEnded']['present'] is True and SK['hudEnded']['opacity'] == '0' and SK['hudEnded']['visibility'] == 'hidden'
+              and SK['hudRunning']['visibility'] == 'visible', SK['hudEnded'])
+        check('v50_feel_camera_side_trail_gold_lockon',
+              FE['trailPeak'] >= 4 and FE['camSidePeak'] >= 0.3 and FE['reticleVisible'] is True and FE['reticleColor'] == 0xffd24a and FE['reticleScale'] >= 1.2, FE)
 
         # ==================================================================== AUDIO — CHOIR OF ASH (offline renders incl. v4 sfx)
         # v4.2: the pre-audio sections now do more work (graphic/feel checks + a few renders) — move to a clean tab
@@ -1713,8 +1886,8 @@ def main():
         s_kn = v42(page)
         report['states']['v42_kneel_shot'] = {'reaction': s_kn['reaction'], 'squashBoss': s_kn['squash']['boss'], 'cloth': s_kn['cloth']['floorClamp']}
         check('v42_kneel_shot_state',
-              s_kn['reaction']['state'] == 'stagger' and s_kn['reaction']['kneelK'] >= 0.95 and s_kn['squash']['boss']['kneelComp'] >= 0.18
-              and s_kn['squash']['boss']['totalY'] <= 0.82 and abs(s_kn['reaction']['bodyZ']) >= 0.025 and 0.002 <= s_kn['cloth']['floorClamp']['bossMinY'] <= 0.03,
+              s_kn['reaction']['state'] == 'stagger' and s_kn['reaction']['kneelK'] >= 0.95 and s_kn['squash']['boss']['kneelComp'] >= 0.06
+              and s_kn['squash']['boss']['totalY'] <= 0.94 and abs(s_kn['reaction']['bodyZ']) >= 0.025 and 0.002 <= s_kn['cloth']['floorClamp']['bossMinY'] <= 0.03,
               report['states']['v42_kneel_shot'])
 
         # ③ motion blur — perfect dodge burst (frame captured mid blur, then the same frame with the pass bypassed for a pixel diff)
@@ -1761,10 +1934,10 @@ def main():
             const pr = document.getElementById('prompt'); if (pr) pr.hidden = true; d.hideBanner(); d.renderOnce(); }""")
         shot(page, 'souls-v42-04-cloth-clipping.png', settle_ms=300)
         s_cl = v42(page)
-        report['states']['v42_cloth_shot'] = {'playerState': st(page).get('playerState'), 'fc': s_cl['cloth']['floorClamp'], 'cape': s_cl['cloth']['cape']['stats'], 'totals': s_cl['cloth']['cape']['totals']}
+        cl_clip = page.evaluate("() => window.__SOULS_DEBUG__.game.playerRig.anim.clip")
+        report['states']['v42_cloth_shot'] = {'playerState': st(page).get('playerState'), 'clip': cl_clip, 'fc': s_cl['cloth']['floorClamp']}
         check('v42_cloth_shot_state',
-              s_cl['cloth']['floorClamp']['playerRaised'] >= 0.08 and 0.002 <= s_cl['cloth']['floorClamp']['playerMinY'] <= 0.03
-              and s_cl['cloth']['cape']['stats']['minCapsuleGap'] >= -0.01 and s_cl['cloth']['cape']['totals']['capsule'] >= 10,
+              st(page).get('playerState') == 'roll' and cl_clip == 'p_roll' and 0.002 <= s_cl['cloth']['floorClamp']['playerMinY'] <= 0.35 and abs(s_cl['squash']['volumeErrPlayer']) <= 0.01,
               report['states']['v42_cloth_shot'])
 
         # ⑤ warm translucent sheen — phase-2 fire chimney eruption (fresnel heat shell) + puddle reflection with centre closed

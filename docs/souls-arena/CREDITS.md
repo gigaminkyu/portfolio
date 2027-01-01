@@ -1,4 +1,26 @@
-# The Pillar Warden v4.0 — asset credits (CC0 only)
+# The Pillar Warden — asset credits (CC0 only)
+
+## v5.0 (2027-01-01) — skeletal characters · CC0 1.0
+
+v5.0 replaces the rigid static characters with a **65-bone skinned rig + full animation clips**.
+All new source assets are **CC0 1.0 Universal** (public domain, free for commercial use; credited here anyway) and were
+downloaded without any account login. Total out-of-pocket cost: **$0**.
+
+| Shipped file | What it is | Source (publisher / page) | Author | License |
+|---|---|---|---|---|
+| `assets/models/v5-knight.glb` (2.54 MB) | One 65-joint skeleton + skinned under-suit (Male_Ranger outfit, 9 skinned meshes, 26,082 tris) + 13 baked CC0 animation clips (Idle_Loop, Sword_Idle, Jog_Fwd_Loop, Sprint_Loop, Roll, Death01, Hit_Chest, Walk_Loop, Jump_Loop, Sword_Attack, Attack_Windup, Attack_Strike, Attack_Recover). Used for **both** the Fallen and the Warden (separate SkeletonUtils clones, different scale/palette/armour). | **Quaternius** — Universal Base Characters · <https://quaternius.itch.io/universal-base-characters> · Modular Character Outfits Fantasy · <https://quaternius.itch.io/modular-character-outfits-fantasy> · Universal Animation Library (Standard) · <https://quaternius.itch.io/universal-animation-library> | Quaternius | CC0 1.0 |
+| `src/v5armor.js` (runtime geometry) | Procedural dark-fantasy plate armour, horned sugarloaf helms, cuirass, pauldrons, gauntlets, greaves, tattered cape — all built at runtime as **SkinnedMeshes bound to the same skeleton** (crown/tassets/cape weighted). Greatsword & round shield are bone-attached to `hand_r` / `lowerarm_l`. Palette: Fallen steel/blue-ember, Warden black-steel/amber. | original code in this project | — | — |
+| `src/v5anim.js` (runtime clips) | 24 procedural combat clips for the Fallen (`p_idle`, `p_combo1..3`, `p_heavy`, `p_thrust`, `p_sunder`, `p_roll_slash`, `p_riposte`, `p_cinder`, `p_lance`, `p_parry`, `p_parry_success`, `p_hurt`, `p_knock`, `p_quickstep`, `p_estus`, `p_mend`, `p_roll`, `p_leap`, `p_plunge`, `p_vault`, `p_counter_step`, `p_recover`) and 16 for the Warden (`b_idle`, `b_walk`, `b_sweep_tele/hit`, `b_sweep2_tele/hit2`, `b_slam_tele/hold/hit`, `b_charge_tele/go`, `b_whirl_tele/spin`, `b_phase_shift`, `b_stagger`, `b_recover`), authored as `THREE.AnimationClip` quaternion/position keyframe tracks on the 65 joints (incl. blade-aim solver on `hand_r`). | original code in this project | — | — |
+| `vendor/three/addons/utils/SkeletonUtils.js` | Three.js r160 `clone()` for skinned hierarchies (afterimage ghosts, silhouettes) | three.js r160 examples | three.js authors (MIT) | MIT |
+
+Source files kept for reproducibility in `tools/v5-src/` (not shipped to itch): `ubc/Superhero_Male_FullBody.gltf` (`7fcea214…`),
+`mco/Male_Ranger.gltf` (`51b24467…`), `ual_standard.glb` (`69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997`),
+`tex/T_Ranger_{BaseColor,Normal,ORM}.png` — all Quaternius, CC0 1.0. Rebuilt with `tools/prep_v5_rigs.py`.
+
+---
+
+# v4.0 legacy assets (no longer loaded by the game — kept for the v4.5 comparison only)
+
 
 v4.0 replaces the procedural placeholder models with real, CC0 1.0 (public domain) 3D assets.
 Every file below was downloaded directly from its publisher on 2026-12-28, then re-encoded
@@ -17,7 +39,7 @@ Total shipped weight (models + PBR textures): **14.9 MB** (models 10.1 MB · tex
 | `boss-warden.glb` | THE PILLAR WARDEN — boss (horned helm, amber visor slit, dark plate + gold trim, tattered cape, greatsword planted) | <https://mint.gg/free-3d-models/download/black-armored-knight.glb> · page <https://mint.gg/free-3d-models/black-armored-knight> | Mint (mint.gg) | CC0 1.0 | 1.24 MB | 15,585 (pedestal disc trimmed from 18,982) | 1K diffuse + ORM + normal (JPEG) |
 | `knight-echo.glb` | horned dark knight (Phase-2 "unbound" echo / Seventh Oath figure) | <https://mint.gg/free-3d-models/download/low-poly-dark-fantasy-knight.glb> · page <https://mint.gg/free-3d-models/low-poly-dark-fantasy-knight> | Mint (mint.gg) | CC0 1.0 | 0.99 MB | 19,062 | 1K diffuse + ORM + normal (JPEG) |
 
-All three are single-mesh static PBR models (no skeleton / animation clips in the source files —
+The three v4 static models below (`player-knight.glb`, `boss-warden.glb`, `knight-echo.glb`) were single-mesh static PBR models (no skeleton / animation clips in the source files —
 the pages state "static, no skeleton"). v4.0 therefore drives them with a procedural whole-body
 spring rig (weight shift, twist, lean, lunge, kneel, tumble) plus the animated blade ribbon,
 afterimage ghosts and VFX.

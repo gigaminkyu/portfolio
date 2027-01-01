@@ -6,9 +6,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/three/addons/loaders/GLTFLoader.js';
 
 export const MODEL_URLS = {
-  player: './assets/models/player-knight.glb',
-  boss: './assets/models/boss-warden.glb',
-  echo: './assets/models/knight-echo.glb',
+  player: './assets/models/v5-knight.glb',     // v5.0: Quaternius CC0 65-bone skinned knight (outfit + procedural plate)
+  boss: './assets/models/v5-knight.glb',
   window: './assets/models/gothic-window.glb',
   brazier: './assets/models/wall-brazier.glb',
   statue: './assets/models/knight-statue.glb',

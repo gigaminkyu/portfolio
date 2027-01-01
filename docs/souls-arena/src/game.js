@@ -6,7 +6,8 @@ import {
 } from './util.js';
 import { Arena } from './arena.js';
 import { Effects } from './effects.js';
-import { createPlayerRig, createBossRig, createPlayerSilhouette, attachPlayerModel, attachBossModel, createAfterimagePool } from './rigs.js';
+import { createPlayerRig, createBossRig, attachPlayerModel, attachBossModel } from './v5rig.js';
+import { createPlayerSilhouette, createAfterimagePool } from './rigs.js';
 import { KillcamRecorder, KillcamDirector, snapshotOf } from '../packages/last-breath-killcam.js';
 
 // ---- v3 SIX OATHS (CARD 01): six pillars, six vows. Index = arena.js angle formula (i*60+30).
@@ -79,7 +80,7 @@ const MEND_DUR = 0.5;
 const MEND_APPLY_T = 0.25;
 // ---- v4.2 graphical / hit-feel pass (steering 2026-12-28): squash & stretch · hit reaction · motion blur
 //   muted souls-like elastic, never cartoonish: body squash ≤ 9.5 % (boss) / 7.5 % (player), ~140 ms decay
-const V42_SQUASH = { playerMax: 0.075, bossMax: 0.095, dur: 0.14, kneelBoss: 0.22 };
+const V42_SQUASH = { playerMax: 0.075, bossMax: 0.095, dur: 0.14, kneelBoss: 0.08 };
 /** Elastic impulse envelope: 1 at the hit → zero-crossing → small stretch rebound (-0.12) → 0 at u = 1. */
 function squashShape(u) {
   if (u <= 0) return 1;
@@ -128,8 +129,11 @@ export class Game {
 
     this.playerRig = createPlayerRig(tex, scene);
     this.bossRig = createBossRig(tex);
-    scene.add(this.playerRig.root, this.playerRig.shadow, this.playerRig.capeMesh);
+    scene.add(this.playerRig.root, this.playerRig.shadow);
     scene.add(this.bossRig.root, this.bossRig.shadow);
+    this.bossSweepSecond = false;      // v5: sweep2_tele → the next sweep_hit plays the L→R backhand clip
+    this.camSide = 0; this.camSideVel = 0;   // v5 dynamic camera: subtle side-angle offset during swings / parries / slams
+    this._v3 = new THREE.Vector3();
     // v2.1 camera occlusion: amber x-ray echo of the Fallen, shown only while the sight line is blocked
     this.silhouette = createPlayerSilhouette(this.playerRig);
     // v4: GLB knights mount asynchronously (Game.attachModels); dodge afterimage pool + camera feel state
@@ -139,7 +143,7 @@ export class Game {
     this.camFxPunchDir = { x: 0, z: 0 };
     this.oneshotSaved = 0;
     // ---- v4.2: squash & stretch · boss recoil / kneel buckle · motion blur envelope · sheen feedback
-    this.v42 = { squashCount: 0, reelCount: 0, kneelCount: 0, blurPeak: 0 };
+    this.v42 = { squashCount: 0, reelCount: 0, kneelCount: 0, blurPeak: 0, crossfades: 0 };
     this.motionBlur = { k: 0, target: 0, hold: 0, holdK: 0, peak: 0, count: 0, activeFrames: 0, tag: '', counted: false };
     this.bossReelShape = 0; this.bossKneelK = 0;
 
@@ -288,8 +292,8 @@ export class Game {
   attachModels(models) {
     if (!models || !models.player || !models.boss) return false;
     this.models = models;
-    attachPlayerModel(this.playerRig, models.player);
-    attachBossModel(this.bossRig, models.boss);
+    attachPlayerModel(this.playerRig, models.player, this.tex);
+    attachBossModel(this.bossRig, models.boss, this.tex);
     // rebuild the X-ray echo so it copies the mounted GLB knight mesh
     this.silhouette = createPlayerSilhouette(this.playerRig);
     if (this.arena && this.arena.attachProps) this.arena.attachProps(models);
@@ -313,7 +317,7 @@ export class Game {
         const m = o.material;
         if (m && !mats.has(m)) { mats.add(m); texMaps += (m.map ? 1 : 0) + (m.normalMap ? 1 : 0) + (m.roughnessMap ? 1 : 0); }
       });
-      return { attached: rig.attached, meshes, triangles: Math.round(tris), textureMaps: texMaps, height: rig.height, scale: rig.scale, swordLine: rig.swordLine };
+      return { attached: rig.attached, meshes, triangles: Math.round(tris), armorTriangles: Math.round(rig.armorTris || 0), textureMaps: texMaps, height: rig.height, scale: rig.scale, swordLine: rig.swordLine, clips: rig.clips ? rig.clips.length : 0, bones: rig.skeleton ? rig.skeleton.bones.length : 0 };
     };
     return {
       ready: this.modelsReady,
@@ -417,18 +421,20 @@ export class Game {
     b.kneelCount = (b.kneelCount || 0) + 1; this.v42.kneelCount++;
   }
 
-  /** v4.2 floor-clearance clamp: no sample of the static GLB (robe hem, cape, boots, sword tip) may sink below
-   *  `floorY + clearance`. Raises the hip pivot by the measured penetration (the kneel then bottoms out on the floor). */
+  /** v5 floor-clearance clamp: the lowest tracked bone (soles, toes, knees, hands, helm) of the skinned rig may
+   *  never sink below `floorY + clearance`. Raises the whole body wrapper by the measured penetration. */
   _floorClampRig(rig, floorY, clearance = 0.03) {
-    if (!rig.floorSamples || !rig.model) return 0;
+    if (!rig || !rig.attached || !rig.bones || !rig.floorBones) return 0;
     rig.root.updateMatrixWorld(true);
-    const e = rig.model.matrixWorld.elements;
-    const s = rig.floorSamples;
+    const S = rig.scale, off = rig.floorOffsets || {};
     let minY = 1e9;
-    for (let i = 0; i < s.length; i += 3) {
-      const y = e[1] * s[i] + e[5] * s[i + 1] + e[9] * s[i + 2] + e[13];
+    for (const n of rig.floorBones) {
+      const bone = rig.bones[n];
+      if (!bone) continue;
+      const y = bone.matrixWorld.elements[13] - (off[n] || 0) * S;
       if (y < minY) minY = y;
     }
+    if (minY > 1e8) return 0;
     rig.floorPenRaw = floorY - minY;
     const pen = floorY + clearance - minY;
     if (pen > 0.0005) {
@@ -591,10 +597,13 @@ export class Game {
     // reticle
     if (this.lockOn && this.started && !this.overview && b.state !== 'dead') {
       this.reticle.visible = true;
-      this.reticle.position.set(b.pos.x, 3.3 + Math.sin(t * 2.6) * 0.1, b.pos.z);
-      const s = 0.95 + 0.1 * Math.sin(t * 5);
+      const broken = b.state === 'stagger' || b.state === 'stunned';
+      this.reticle.position.set(b.pos.x, (broken ? 2.6 : 3.3) + Math.sin(t * 2.6) * 0.1, b.pos.z);
+      const s = broken ? (1.35 + 0.22 * Math.sin(t * 9)) : (0.95 + 0.1 * Math.sin(t * 5));
       this.reticle.scale.set(s, s, 1);
-      this.reticle.material.rotation += dt * 0.8;
+      this.reticle.material.color.setHex(broken ? 0xffd24a : 0xf5d68c);
+      this.reticle.material.opacity = broken ? (0.8 + 0.2 * Math.sin(t * 12)) : 0.85;
+      this.reticle.material.rotation += dt * (broken ? 2.2 : 0.8);
     } else {
       this.reticle.visible = false;
     }
@@ -957,7 +966,7 @@ export class Game {
   _resetActorTransient() {
     const p = this.player, b = this.boss;
     this.hitstop = 0; this.autoParryT = 0;
-    p.state = 'idle'; p.stateT = 0; p.y = 0; p.vy = 0; p.velX = 0; p.velZ = 0;
+    p.state = 'idle'; p.stateT = 0; p.y = 0; p.vy = 0; p.velX = 0; p.velZ = 0; this.bossSweepSecond = false;
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.iframe = false; p.parryActive = false;
     p.speedBoost = 0; p.healLeft = 0; p.vault = null; p.leapPillar = null;
     p.rollSlashWindow = 0; p.attackMult = 1; p.chainFrom = null; p.chainT = 0; p.ripStep = null; p.dashDist = 0;
@@ -1078,6 +1087,7 @@ export class Game {
     p.dur = LIGHT_DUR[idx - 1]; p.hitTime = LIGHT_HIT_T[idx - 1]; p.attackHitDone = false;
     p.combo = idx; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0;
     this.counters.lightCount++;
+    this.addCamFx(idx === 3 ? 0.34 : 0.2, idx === 3 ? 0.2 : 0.1);
     this.lastAction = 'attack_light';
     this.audio.swing(idx === 3);
     return true;
@@ -1096,6 +1106,7 @@ export class Game {
     p.dur = 0.62; p.hitTime = 0.32; p.attackHitDone = false;
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0;
     this.counters.heavyCount++;
+    this.addCamFx(0.5, 0.3);
     this.lastAction = chained ? 'chain_heavy' : 'attack_heavy';
     this.audio.swing(true);
     return true;
@@ -1147,6 +1158,7 @@ export class Game {
     p.dashDir = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) }; p.dashDist = 0; p.ghostT = 0;
     p.chainFrom = null; p.chainT = 0;
     this.counters.thrustCount++;
+    this.addCamFx(0.42, 0.26);
     this.lastAction = 'ember_thrust';
     this.audio.thrust();
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
@@ -1166,6 +1178,7 @@ export class Game {
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0;
     p.chainFrom = null; p.chainT = 0;
     this.counters.sunderCount++;
+    this.addCamFx(0.6, 0.4);
     this.lastAction = 'sunder_slam';
     this.audio.swing(true);
     this.audio.telegraph();
@@ -1194,6 +1207,7 @@ export class Game {
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0; p.ghostT = 0;
     p.chainFrom = null; p.chainT = 0;
     this.counters.rollSlashCount++;
+    this.addCamFx(0.3, 0.16);
     this.lastAction = 'roll_slash';
     this.audio.swing(false);
     this.effects.dust(new THREE.Vector3(p.pos.x, 0.2, p.pos.z), { count: 4, spread: 0.3, up: 0.4, size: 0.8, life: 0.4, alpha: 0.3, dir: { x: dx, z: dz }, speed: 1.6 });
@@ -1236,6 +1250,7 @@ export class Game {
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0;
     this._openChain('cinder');
     this.counters.cinderCount++;
+    this.addCamFx(0.5, 0.3);
     this.lastAction = 'cinder_arc';
     this.audio.cinder();
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
@@ -1265,6 +1280,7 @@ export class Game {
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0; p.y = 0; p.vy = 0;
     this._openChain('lance');                               // Q always arms Q → K
     this.counters.lanceCount++;
+    this.addCamFx(0.55, 0.35);
     this.lastAction = chained ? 'chain_lance' : 'lance_dash';
     this.audio.lance();
     this.effects.slashArc({ x: p.pos.x, y: 1.25, z: p.pos.z, yaw: p.yaw, radius: 2.6, color: chained ? 0xffc45a : 0xffa04a, dur: 0.24, sweep: 1.4, w: 0.4, grow: 0.6, opacity: 1 });
@@ -1332,12 +1348,12 @@ export class Game {
     return true;
   }
 
-  /** Spawns one translucent amber/ash afterimage of the mounted GLB knight at its current pose. */
+  /** Spawns one translucent amber/ash afterimage: a frozen skeletal clone of the Fallen at its current pose. */
   _spawnAfterimage(color = 0xc98a3a, life = 0.26, opacity = 0.16) {
     const rig = this.playerRig;
-    if (!this.afterimage || !rig || !rig.modelMesh) return null;
+    if (!this.afterimage || !rig || !rig.model) return null;
     rig.root.updateMatrixWorld(true);
-    const g = this.afterimage.spawn(rig.modelMesh.geometry, rig.modelMesh.matrixWorld, { color, life, opacity });
+    const g = this.afterimage.spawnModel(rig.model, rig.model.matrixWorld, { color, life, opacity });
     if (g) { this.afterimageSpawned++; this.counters.afterimageCount++; this.lastAfterimageAt = this.time; }
     return g;
   }
@@ -1388,6 +1404,7 @@ export class Game {
     p.dur = 0.52; p.hitTime = 0.12; p.attackHitDone = false;
     p.combo = 0; p.buffer = null; p.bufferT = 0; p.rollSlashWindow = 0; p.chainFrom = null; p.chainT = 0;
     this.counters.counterStepCount++;
+    this.addCamFx(0.52, 0.32);
     this.lastAction = 'counter_step_start';
     this.audio.counterStep();
     p.dashDir = { x: dx / d, z: dz / d }; p.ghostT = 0;
@@ -2013,7 +2030,8 @@ export class Game {
         this.effects.glow(cp, { size: heavy ? 2.4 : 1.7 + index * 0.25, life: 0.16, color: 0xffd590, o0: 0.62 });
         // v4 hit-stop tiers: LIGHT 45 / 60 / 75 ms · HEAVY 95 ms (chain heavier still)
         const hs = heavy ? HITSTOP.heavy : HITSTOP.light[index - 1];
-        if (heavy) this.audio.heavyHit(1 + (chained ? 0.08 : 0)); else this.audio.hit(index === 3, 1 + 0.07 * (index - 1));
+        const pitchUp = 0.028 * Math.min(5, this.comboCount);          // v5 juice: the combo climbs → the steel rings higher
+        if (heavy) this.audio.heavyHit(1 + (chained ? 0.08 : 0) + pitchUp); else this.audio.hit(index === 3, 1 + 0.07 * (index - 1) + pitchUp);
         this.hitstop = Math.max(this.hitstop, hs);
         this.effects.shake(heavy ? 0.3 : 0.12 + index * 0.03);
         this.effects.shakeDir(fx, fz, heavy ? 0.55 : 0.26 + index * 0.05, heavy ? 0.22 : 0.16);
@@ -2546,6 +2564,7 @@ export class Game {
     this.effects.sparks(new THREE.Vector3(ix, 0.4, iz), { count: 26, color: 0xffc46a, speed: 9, life: 0.5, size: 0.24, up: 3.5 });
     this.effects.glow(new THREE.Vector3(ix, 0.8, iz), { size: 7, life: 0.3, color: 0xffc880, o0: 0.9 });
     this.effects.shake(0.55);
+    this.addCamFx(0.6, 0.42);
     this.hitstop = Math.max(this.hitstop, 0.035);
     this.lastAction = 'boss_slam';
     // direct hit
@@ -2644,13 +2663,10 @@ export class Game {
     // blade point: 42 % down the greatsword line measured on the GLB (hilt → planted tip), taken through the
     // mounted model's own matrix so it rides every swing / coil; chest point: the ember sigil on the breastplate
     // (v4.2: `modelHilt/modelTip` are the raw model-space line — localToWorld already adds the footY lift)
-    const sl = rig.swordLine || { hilt: [0, 0.5, 0.4], tip: [0, -1, 0.5] };
-    const sh = sl.modelHilt || sl.hilt, st = sl.modelTip || sl.tip;
-    const blade = new THREE.Vector3(
-      sh[0] + (st[0] - sh[0]) * 0.42,
-      sh[1] + (st[1] - sh[1]) * 0.42,
-      sh[2] + (st[2] - sh[2]) * 0.42);
-    if (rig.model) rig.model.localToWorld(blade); else rig.sword.getWorldPosition(blade);
+    // v5: 42 % down the real sword mesh (child of hand_r) — rides every swing / coil through the skeleton
+    const b0 = rig.swordBase.clone().applyMatrix4(rig.sword.matrixWorld);
+    const b1 = rig.swordTip.clone().applyMatrix4(rig.sword.matrixWorld);
+    const blade = b0.lerp(b1, 0.42);
     const chest = rig.coreGlow.getWorldPosition(new THREE.Vector3());
     // ① sharp cross glint: long cold-white flare on the greatsword blade, gold echo inside it, cool diamond on the chest rune
     this.effects.glint(blade, { size: 3.3, life: 0.20, color: 0xe6f3ff, o0: 0.95, rot: 0.05 });
@@ -3411,6 +3427,19 @@ export class Game {
     if (this.camZoom > 0) this.camZoom = Math.max(0, this.camZoom - dt * 2.2);
     // v4: dodge FOV snap decays fast (+2.6°..+3.4° kick that springs back)
     if (this.dodgeFovKick > 0) this.dodgeFovKick = Math.max(0, this.dodgeFovKick - dt * 13);
+    // v5 dynamic camera: spring-damped lateral (side-angle) offset for swings, parry, boss slams
+    {
+      let sideT = 0;
+      const sst = p.state;
+      if (['attack', 'heavy', 'sunder', 'thrust', 'roll_slash', 'riposte', 'cinder', 'lance', 'counter_step'].includes(sst)) {
+        const k = clamp(1 - p.stateT / Math.max(0.05, p.dur), 0, 1);
+        sideT = (p.attackIndex === 2 ? -1 : 1) * (0.55 + 0.35 * k) * (sst === 'riposte' || sst === 'sunder' ? 1.25 : 1);
+      } else if (sst === 'parry' || sst === 'parry_success') sideT = 0.75;
+      else if (sst === 'hurt' || sst === 'knock') sideT = -0.45;
+      if (['slam_tele', 'slam_hold', 'slam_hit', 'whirl_tele', 'whirl_spin', 'charge_go', 'sweep_tele'].includes(b.state)) sideT = -0.62;
+      if (b.state === 'stagger' || b.state === 'stunned') sideT = 0.38;
+      [this.camSide, this.camSideVel] = this._spring2(this.camSide, this.camSideVel, sideT, 6.5, 0.8, dt);
+    }
 
     if (this.overview) {
       // wide establishing shot: shows all six pillars, four braziers and the warden
@@ -3460,6 +3489,9 @@ export class Game {
     const vh = Math.sin(cp) * dist + 0.8;
     let cx = ax + Math.sin(this.camYaw) * hd;
     let cz = az + Math.cos(this.camYaw) * hd;
+    // lateral orbit for the dynamic side angle (camera-right vector)
+    cx += Math.cos(this.camYaw) * this.camSide;
+    cz += -Math.sin(this.camYaw) * this.camSide;
     let cy = ay + vh;
     const cr = Math.hypot(cx, cz);
     if (cr > 18.0) { cx *= 18.0 / cr; cz *= 18.0 / cr; cy += Math.min(1.4, (cr - 18.0) * 0.4); }
@@ -3547,6 +3579,37 @@ export class Game {
     return this.arena.floorHeight ? this.arena.floorHeight(x, z) : 0;
   }
 
+  /** v5 crossfade helper: switch a rig's AnimationMixer to a clip (0.04-0.22 s crossfade). */
+  _anim(rig, name, { timeScale = 1, once = false, fade = 0.10, restart = false } = {}) {
+    const A = rig.anim;
+    const act = rig.actions[name];
+    if (!act) return null;
+    if (A.clip === name && !restart) {
+      act.timeScale = timeScale;
+      if (once && act.paused) act.paused = false;
+      A.timeScale = timeScale;
+      return act;
+    }
+    const sameClip = A.clip === name;
+    const prev = (A.clip && !sameClip) ? rig.actions[A.clip] : null;
+    // silence every other action so no stale clip keeps blending into the pose
+    for (const k in rig.actions) { const o = rig.actions[k]; if (o !== act && o.isRunning()) o.fadeOut(sameClip ? 0.02 : fade); }
+    act.stop(); act.reset();
+    act.enabled = true; act.setEffectiveWeight(1);
+    act.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+    act.clampWhenFinished = once;
+    act.timeScale = timeScale;
+    if (prev) {
+      act.play(); act.crossFadeFrom(prev, fade, false);
+      A.fades++; A.fade = fade; this.v42.crossfades++;
+    } else {
+      act.play();
+      if (sameClip) { A.fades++; A.fade = 0.02; }
+    }
+    A.prev = A.clip; A.clip = name; A.timeScale = timeScale; A.once = once;
+    return act;
+  }
+
   _posePlayer(dt) {
     const rig = this.playerRig, p = this.player, t = this.time;
     const gy = this._floorY(p.pos.x, p.pos.z);
@@ -3557,378 +3620,61 @@ export class Game {
     rig.shadow.scale.set(shScale, shScale, 1);
     rig.shadow.material.opacity = 0.62 * clamp(1 - p.y * 0.25, 0.2, 1);
 
-    // ---------------- pose targets (v3.1: knee / elbow / spine / wrist channels, gait-blended idle↔run)
-    const g = clamp(p.gait, 0, 1), ph = p.gaitPhase, s = Math.sin(ph), c = Math.cos(ph);
-    const br = Math.sin(t * 1.7);                    // breathing wave (idle)
-    // relaxed guard: sword low on the right, elbow softly bent, tip angled forward; breathing rocks the grip
-    let armRx = lerp(-0.34 + br * 0.025, -0.5 + s * 0.16, g), armRy = 0, armRz = lerp(-0.12, -0.2, g);
-    let elbowRx = lerp(-0.5 + br * 0.02, -0.62, g), elbowRz = 0, handRx = lerp(-0.34 + Math.sin(t * 1.3) * 0.04, -0.3, g);
-    let armLx = lerp(-0.14 - br * 0.025, -0.12 - s * 0.6, g), armLy = 0, armLz = -0.15;
-    let elbowLx = lerp(-0.26, -0.5 - Math.max(0, -s) * 0.55, g), elbowLz = 0;
-    let bodyX = lerp(0.02 + br * 0.006, 0.17, g), bodyY = 0.92, bodyTwist = lerp(0, s * 0.10, g), bodyRoll = p.bank;
-    let spineX = lerp(0.015 + br * 0.004, 0.06, g), spineY = lerp(Math.sin(t * 0.43) * 0.035, -s * 0.22, g), spineZ = 0;
-    let chestY = lerp(br * 0.011, 0, g), chestX = lerp(br * 0.008, 0.03, g);
-    let headX = lerp(0.02 + br * 0.012, 0.05, g), headY = lerp(Math.sin(t * 0.31) * 0.07, -s * 0.07, g);
-    // stride: hips swing the thighs, knees fold on the recovering leg → the foot lifts in an arc (never digs in)
-    let legLx = lerp(0.03, s * 0.78, g), legRx = lerp(-0.03, -s * 0.78, g), legLz = -0.03, legRz = 0.03;
-    let kneeLx = lerp(0.06 + br * 0.015, 0.08 + Math.max(0, -Math.sin(ph + 0.55)) * 1.02, g);
-    let kneeRx = lerp(0.06 + br * 0.015, 0.08 + Math.max(0, Math.sin(ph + 0.55)) * 1.02, g);
-    bodyRoll += lerp(Math.sin(t * 0.52) * 0.022, 0, g);                        // idle weight sways hip to hip
-    bodyY += lerp(br * 0.008, -0.012 + Math.abs(c) * 0.055, g);               // two bounces per stride
-    if (p.state === 'idle' && p.settleT > 0) {                                 // arriving from a run: weight sinks into the knees
-      const sk = Math.sin(clamp(1 - p.settleT / 0.3, 0, 1) * Math.PI);
-      bodyY -= 0.035 * sk; kneeLx += 0.16 * sk; kneeRx += 0.16 * sk; spineX += 0.05 * sk;
-    }
-    bodyX += g * clamp(Math.hypot(p.velX, p.velZ) / PLAYER_SPEED - 0.6, 0, 0.45) * 0.24;   // sprint leans harder
+    // additive wrappers reset every frame — the skeletal clip is the motion
+    rig.body.position.set(0, 0, 0); rig.body.rotation.set(0, 0, 0);
+    rig.modelPivot.position.set(0, 0, 0); rig.modelPivot.rotation.set(0, 0, 0);
 
-    let lambda = 20;
-    let directBody = false;
-
-    switch (p.state) {
-      case 'idle':
-      case 'run': break;      // fully handled by the gait blend above
-      case 'roll': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        directBody = true;
-        bodyX = k * TAU;
-        bodyY = 0.92 - Math.sin(k * Math.PI) * 0.28;
-        legLx = 1.05; legRx = 1.05; kneeLx = 1.5; kneeRx = 1.5;
-        armRx = -1.35; armRz = -0.35; elbowRx = -1.2; armLx = -1.25; armLz = 0.35; elbowLx = -1.2;
-        headX = 0.35; spineX = 0.35; spineY = 0;
-        lambda = 30;
-        break;
+    if (rig.mixer) {
+      const A = rig.anim, st = p.state;
+      const dur = Math.max(0.05, p.dur || (st === 'vault' && p.vault ? p.vault.dur : 0.42));
+      const CD = rig.clipDur;
+      let name = 'p_idle', ts = 1, once = false, fade = 0.10;
+      switch (st) {
+        case 'idle': name = 'p_idle'; fade = 0.14; break;
+        case 'run': name = p.gait > 0.62 ? 'Sprint_Loop' : 'Jog_Fwd_Loop'; ts = p.gait > 0.62 ? 1.12 : 1.22; fade = 0.12; break;
+        case 'roll': name = 'p_roll'; once = true; ts = CD.p_roll / dur; fade = 0.06; break;
+        case 'attack': name = ['p_combo1', 'p_combo2', 'p_combo3'][clamp(p.attackIndex, 1, 3) - 1]; once = true; ts = CD[name] / dur; fade = 0.05; break;
+        case 'heavy': name = 'p_heavy'; once = true; ts = CD.p_heavy / dur; fade = 0.06; break;
+        case 'thrust': name = 'p_thrust'; once = true; ts = CD.p_thrust / dur; fade = 0.04; break;
+        case 'sunder': name = 'p_sunder'; once = true; ts = CD.p_sunder / dur; fade = 0.06; break;
+        case 'roll_slash': name = 'p_roll_slash'; once = true; ts = CD.p_roll_slash / dur; fade = 0.05; break;
+        case 'riposte': name = 'p_riposte'; once = true; ts = CD.p_riposte / dur; fade = 0.06; break;
+        case 'cinder': name = 'p_cinder'; once = true; ts = CD.p_cinder / dur; fade = 0.05; break;
+        case 'lance': name = 'p_lance'; once = true; ts = CD.p_lance / dur; fade = 0.04; break;
+        case 'parry': name = 'p_parry'; once = true; ts = CD.p_parry / dur; fade = 0.05; break;
+        case 'parry_success': name = 'p_parry_success'; once = true; ts = CD.p_parry_success / dur; fade = 0.05; break;
+        case 'hurt': name = 'p_hurt'; once = true; ts = CD.p_hurt / dur; fade = 0.04; break;
+        case 'knock': name = 'p_knock'; once = true; ts = CD.p_knock / dur; fade = 0.05; break;
+        case 'quickstep': name = 'p_quickstep'; once = true; ts = CD.p_quickstep / dur; fade = 0.05; break;
+        case 'estus': name = 'p_estus'; once = true; ts = CD.p_estus / dur; fade = 0.10; break;
+        case 'mend': name = 'p_mend'; once = true; ts = CD.p_mend / dur; fade = 0.10; break;
+        case 'leap': name = 'p_leap'; fade = 0.08; break;
+        case 'plunge': name = 'p_plunge'; once = true; ts = CD.p_plunge / 0.42; fade = 0.06; break;
+        case 'vault': name = 'p_vault'; once = true; ts = CD.p_vault / dur; fade = 0.06; break;
+        case 'counter_step': name = 'p_counter_step'; once = true; ts = CD.p_counter_step / dur; fade = 0.05; break;
+        case 'recover': name = 'p_recover'; once = true; ts = CD.p_recover / dur; fade = 0.08; break;
+        case 'dead': name = 'Death01'; once = true; ts = 1.05; fade = 0.12; break;
+        default: name = 'p_idle';
       }
-      case 'attack': {
-        const idx = p.attackIndex;
-        const ht = p.hitTime, dur = p.dur;
-        const wind = p.stateT < ht ? easeOutCubic(clamp(p.stateT / ht, 0, 1)) : 1;
-        const rel = p.stateT < ht ? 0 : easeInOutQuad(clamp((p.stateT - ht) / (dur - ht), 0, 1));
-        lambda = 40;
-        if (idx === 1) {
-          // right-to-left cut: the shoulder winds back, the elbow folds, then both whip out (elbow trails the shoulder)
-          if (p.stateT < ht) {
-            armRx = lerp(-0.34, -2.3, wind); armRz = lerp(-0.12, 0.98, wind); elbowRx = lerp(-0.5, -1.25, wind); elbowRz = 0.25 * wind;
-            handRx = lerp(-0.34, -0.1, wind);
-            bodyTwist = lerp(0, 0.42, wind); spineY = lerp(0, 0.4, wind); bodyX = -0.06; bodyRoll = lerp(-0.02, 0.05, wind);
-            legLx = lerp(0.03, -0.15, wind); legRx = lerp(-0.03, 0.2, wind); kneeLx = 0.18;
-          } else {
-            armRx = lerp(-2.3, -0.72, rel); armRz = lerp(0.98, -0.55, rel); elbowRx = lerp(-1.25, -0.12, rel); elbowRz = lerp(0.25, -0.2, rel);
-            handRx = lerp(-0.1, -0.6, rel);
-            bodyTwist = lerp(0.42, -0.5, rel); spineY = lerp(0.4, -0.55, rel); bodyX = lerp(-0.06, 0.24, rel); bodyRoll = lerp(0.05, -0.06, rel);
-            legLx = lerp(-0.15, 0.3, rel); legRx = lerp(0.2, -0.22, rel); kneeLx = 0.25; kneeRx = 0.2;
-          }
-        } else if (idx === 2) {
-          // left-to-right return cut
-          if (p.stateT < ht) {
-            armRx = lerp(-0.34, -1.5, wind); armRz = lerp(-0.12, -0.7, wind); armRy = lerp(0, 0.45, wind);
-            elbowRx = lerp(-0.5, -1.05, wind); elbowRz = -0.35 * wind; handRx = -0.2;
-            bodyTwist = lerp(0, -0.4, wind); spineY = lerp(0, -0.42, wind); bodyX = -0.04; bodyRoll = lerp(0.02, -0.05, wind);
-            legRx = 0.18;
-          } else {
-            armRx = lerp(-1.5, -0.68, rel); armRz = lerp(-0.7, 0.62, rel); armRy = lerp(0.45, -0.2, rel);
-            elbowRx = lerp(-1.05, -0.1, rel); elbowRz = lerp(-0.35, 0.25, rel); handRx = lerp(-0.2, -0.55, rel);
-            bodyTwist = lerp(-0.4, 0.5, rel); spineY = lerp(-0.42, 0.55, rel); bodyX = lerp(-0.04, 0.22, rel); bodyRoll = lerp(-0.05, 0.06, rel);
-            legRx = lerp(0.18, -0.25, rel); legLx = 0.25;
-          }
-        } else {
-          // third beat: both hands rise overhead and come down like a hammer
-          if (p.stateT < ht) {
-            armRx = lerp(-0.34, -2.85, wind); armRz = lerp(-0.12, 0.08, wind); elbowRx = lerp(-0.5, -0.85, wind);
-            armLx = lerp(-0.14, -2.5, wind); armLz = lerp(-0.15, 0.12, wind); elbowLx = lerp(-0.26, -0.8, wind);
-            bodyX = lerp(0.02, -0.24, wind); bodyY = 0.92 + 0.06 * wind; spineX = lerp(0.02, -0.16, wind);
-            kneeLx = 0.12 + 0.2 * wind; kneeRx = 0.12 + 0.2 * wind; legLx = -0.1 * wind; legRx = 0.12 * wind;
-          } else {
-            armRx = lerp(-2.85, -0.72, rel); armLx = lerp(-2.5, -0.68, rel);
-            elbowRx = lerp(-0.85, -0.08, rel); elbowLx = lerp(-0.8, -0.1, rel);
-            bodyX = lerp(-0.24, 0.36, rel); bodyY = 0.92 - 0.13 * rel; spineX = lerp(-0.16, 0.2, rel);
-            kneeLx = 0.32 + 0.3 * rel; kneeRx = 0.32 + 0.3 * rel; legLx = -0.1 + 0.35 * rel; legRx = 0.12 - 0.3 * rel;
-          }
-        }
-        break;
-      }
-      case 'heavy': {
-        const ht = p.hitTime, dur = p.dur;
-        const wind = p.stateT < ht ? easeOutCubic(clamp(p.stateT / ht, 0, 1)) : 1;
-        const rel = p.stateT < ht ? 0 : easeOutCubic(clamp((p.stateT - ht) / (dur - ht), 0, 1));
-        lambda = 42;
-        if (p.stateT < ht) {
-          armRx = lerp(-0.34, -2.95, wind); armRz = lerp(-0.12, 0.05, wind); elbowRx = lerp(-0.5, -0.95, wind);
-          armLx = lerp(-0.14, -2.6, wind); armLz = lerp(-0.15, 0.12, wind); elbowLx = lerp(-0.26, -0.85, wind);
-          bodyX = lerp(0.02, -0.24, wind); bodyY = 0.92 + 0.05 * wind; spineX = lerp(0.02, -0.17, wind);
-          kneeLx = 0.12 + 0.22 * wind; kneeRx = 0.12 + 0.22 * wind;
-        } else {
-          armRx = lerp(-2.95, -0.6, rel); armRz = -0.05; elbowRx = lerp(-0.95, -0.06, rel);
-          armLx = lerp(-2.6, -0.55, rel); armLz = 0.05; elbowLx = lerp(-0.85, -0.08, rel);
-          bodyX = lerp(-0.24, 0.42, rel); bodyY = 0.92 - 0.12 * rel; spineX = lerp(-0.17, 0.26, rel);
-          kneeLx = 0.34 + 0.3 * rel; kneeRx = 0.34 + 0.3 * rel; legLx = 0.2 * rel; legRx = -0.2 * rel;
-        }
-        break;
-      }
-      case 'parry': {
-        armRx = -1.72; armRz = 0.32; armRy = 0.1; elbowRx = -0.95; elbowRz = 0.2; handRx = -0.15;
-        armLx = -0.5; armLz = -0.42; elbowLx = -0.7;
-        bodyX = -0.06; bodyTwist = 0.18; spineY = 0.2; legLx = 0.15; legRx = -0.15; kneeLx = 0.25; kneeRx = 0.25;
-        lambda = 36;
-        break;
-      }
-      case 'parry_success': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        armRx = -1.95; armRz = 0.55 + 0.12 * Math.sin(k * Math.PI); elbowRx = -1.05; handRx = -0.25;
-        armLx = -0.4; armLz = -0.5; elbowLx = -0.6;
-        bodyX = -0.1; bodyTwist = -0.15 * Math.sin(k * Math.PI); spineY = -0.2 * Math.sin(k * Math.PI);
-        kneeLx = 0.3; kneeRx = 0.3;
-        lambda = 36;
-        break;
-      }
-      case 'hurt': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        bodyX = -0.38 * (1 - k * 0.5); spineX = -0.2 * (1 - k * 0.5);
-        armRx = -0.9 * (1 - k * 0.4); armRz = 0.45; elbowRx = -0.6;
-        armLx = -0.5; armLz = -0.6; elbowLx = -0.5;
-        headX = -0.25 * (1 - k); kneeLx = 0.25; kneeRx = 0.25;
-        lambda = 26;
-        break;
-      }
-      case 'knock': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        bodyX = -1.1 * Math.sin(Math.min(1, k * 2.2) * Math.PI / 2) * (1 - Math.max(0, (k - 0.55) / 0.45) * 0.75);
-        bodyY = 0.92 - 0.35 * Math.sin(Math.min(1, k * 2) * Math.PI) * (1 - k * 0.4);
-        armRx = -1.2; armRz = 0.8; armLx = -1.1; armLz = -0.8; elbowRx = -0.5; elbowLx = -0.5;
-        legLx = -0.4; legRx = 0.3; kneeLx = 0.5; kneeRx = 0.4; spineX = -0.25;
-        lambda = 20;
-        break;
-      }
-      case 'estus': {
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        const lift = Math.sin(Math.min(1, k * 1.6) * Math.PI * 0.5) * (1 - Math.max(0, (k - 0.7) / 0.3));
-        armLx = lerp(-0.14, -2.15, lift); armLz = lerp(-0.15, 0.42, lift); elbowLx = lerp(-0.26, -1.1, lift);
-        bodyX = -0.08 * lift; headX = -0.28 * lift; spineX = -0.05 * lift;
-        armRx = -0.35; armRz = -0.2; elbowRx = -0.55;
-        kneeLx = 0.15; kneeRx = 0.15;
-        lambda = 26;
-        break;
-      }
-      case 'mend': {
-        // v4.4 #8: a short planted kneel — both hands gather the ember at the chest, knees bend, sword kept low
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        const lift = Math.sin(Math.min(1, k * 1.5) * Math.PI * 0.5) * (1 - Math.max(0, (k - 0.72) / 0.28));
-        armLx = lerp(-0.14, -1.72, lift); armLz = lerp(-0.15, 0.24, lift); elbowLx = lerp(-0.26, -1.28, lift);
-        armRx = lerp(-0.34, -0.82, lift); armRz = lerp(-0.12, 0.3, lift); elbowRx = lerp(-0.5, -0.95, lift);
-        bodyX = 0.09 * lift; bodyY = 0.92 - 0.11 * lift; headX = 0.2 * lift; spineX = 0.07 * lift;
-        kneeLx = 0.42 * lift; kneeRx = 0.42 * lift; legLx = 0.1 * lift; legRx = -0.1 * lift;
-        lambda = 24;
-        break;
-      }
-      case 'leap': {
-        bodyX = -0.18; bodyY = 0.98; spineX = -0.1;
-        armRx = -2.5; armRz = 0.3; elbowRx = -0.9; armLx = -1.05; armLz = -0.55; elbowLx = -0.8;
-        legLx = 0.85; legRx = 0.45; kneeLx = 1.1; kneeRx = 0.7; headX = -0.15;
-        lambda = 20;
-        break;
-      }
-      case 'plunge': {
-        bodyX = 0.5; bodyY = 0.98; spineX = 0.25;
-        armRx = -0.28; armRz = 0.0; armRy = 0.05; elbowRx = -0.12; handRx = -0.2;
-        armLx = -0.62; armLz = -0.35; elbowLx = -0.7;
-        legLx = 0.55; legRx = 0.25; kneeLx = 0.85; kneeRx = 0.55; headX = 0.25;
-        lambda = 30;
-        break;
-      }
-      case 'vault': {
-        const k = clamp(p.stateT / p.vault.dur, 0, 1);
-        directBody = true;
-        bodyX = Math.sin(k * Math.PI) * 1.08;
-        bodyY = 0.92 + Math.sin(k * Math.PI) * 0.12;
-        armLx = -1.15 * Math.sin(k * Math.PI); armLz = -0.2; elbowLx = -0.9 * Math.sin(k * Math.PI);
-        armRx = -0.7; armRz = 0.35; elbowRx = -0.6;
-        legLx = -0.95 * Math.sin(k * Math.PI); legRx = -0.55 * Math.sin(k * Math.PI);
-        kneeLx = 1.2 * Math.sin(k * Math.PI); kneeRx = 1.0 * Math.sin(k * Math.PI);
-        headX = 0.2;
-        lambda = 30;
-        break;
-      }
-      case 'quickstep': {
-        // v4 snap quickstep: deep crouch, hard forward lean, long low slide
-        const k = clamp(p.stateT / p.dur, 0, 1);
-        const dig = Math.sin(Math.min(1, k * 3) * Math.PI * 0.5) * (1 - 0.55 * k);
-        bodyX = 0.26 + 0.12 * (1 - k); bodyY = 0.92 - 0.24 * dig; bodyTwist = 0; bodyRoll = 0;
-        spineX = 0.12; spineY = 0; headX = -0.2;
-        legLx = 0.7 * dig; legRx = -0.5 * dig; kneeLx = 0.75 * dig + 0.12; kneeRx = 0.85 * dig + 0.12;
-        armRx = -0.5; armRz = -0.28; elbowRx = -0.75; armLx = 0.3 * dig; armLz = -0.42; elbowLx = -0.7;
-        lambda = 48;
-        break;
-      }
-      case 'counter_step': {
-        const ht = p.hitTime;
-        if (p.stateT < ht) {
-          const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          bodyTwist = lerp(0.35, -0.85, k); spineY = lerp(0.3, -0.75, k); bodyX = 0.42; bodyY = 0.78;
-          armRx = -1.05; armRz = lerp(0.9, -0.8, k); elbowRx = lerp(-0.9, -0.08, k); armLx = -0.5; armLz = -0.4; elbowLx = -0.6;
-          legLx = 0.7; legRx = -0.6; kneeLx = 0.72; kneeRx = 0.6; headX = -0.2;
-        } else {
-          const rel = easeOutCubic(clamp((p.stateT - ht) / 0.26, 0, 1));
-          bodyTwist = lerp(-0.85, -0.1, rel); spineY = lerp(-0.75, 0, rel); bodyX = lerp(0.42, 0.1, rel); bodyY = lerp(0.78, 0.92, rel);
-          armRx = -0.75; armRz = -0.5; elbowRx = -0.3; armLx = -0.3; legLx = 0.3; legRx = -0.2; kneeLx = 0.35; kneeRx = 0.25;
-        }
-        lambda = 40;
-        break;
-      }
-      case 'recover': {
-        armRx = -0.7; armRz = 0.1; elbowRx = -0.5; armLx = -0.35; elbowLx = -0.4; bodyX = 0.25; bodyY = 0.86;
-        kneeLx = 0.4; kneeRx = 0.4; spineX = 0.14;
-        lambda = 22;
-        break;
-      }
-      case 'dead': {
-        const k = clamp(p.stateT / 0.75, 0, 1);
-        bodyX = -1.45 * easeOutCubic(k);
-        bodyY = 0.92 - easeOutCubic(k) * 0.42;
-        armRx = -0.7; armRz = 0.7; armLx = -0.4; armLz = -0.75; elbowRx = -0.3; elbowLx = -0.4;
-        legLx = 0.25; legRx = -0.2; kneeLx = 0.25; kneeRx = 0.15;
-        lambda = 18;
-        break;
-      }
-      // ---------------- v2 combo arts
-      case 'thrust': {
-        const lunge = p.stateT < 0.34;
-        bodyX = lunge ? 0.5 : 0.22; bodyY = lunge ? 0.86 : 0.9; bodyTwist = lunge ? 0.28 : 0.1; spineY = lunge ? 0.3 : 0.08;
-        armRx = lunge ? -1.52 : -0.9; armRz = 0.08; armRy = 0.1; elbowRx = lunge ? -0.06 : -0.6; handRx = -0.1;
-        armLx = lunge ? 0.5 : -0.2; armLz = -0.42; elbowLx = -0.4;
-        legLx = lunge ? 0.82 : 0.3; legRx = lunge ? -0.72 : -0.25; kneeLx = lunge ? 0.5 : 0.2; kneeRx = lunge ? 0.7 : 0.25;
-        headX = lunge ? -0.3 : 0;
-        lambda = 38;
-        break;
-      }
-      case 'sunder': {
-        const ht = p.hitTime;
-        if (p.stateT < ht) {
-          const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          armRx = lerp(-0.34, -3.05, k); armRz = lerp(-0.12, 0.06, k); elbowRx = lerp(-0.5, -0.8, k);
-          armLx = lerp(-0.14, -2.72, k); armLz = 0.08; elbowLx = lerp(-0.26, -0.75, k);
-          bodyX = lerp(0.02, -0.3, k); bodyY = 0.92 + 0.1 * k; spineX = lerp(0.02, -0.2, k);
-          headX = -0.2 * k; kneeLx = 0.12 + 0.25 * k; kneeRx = 0.12 + 0.25 * k;
-        } else {
-          armRx = -0.45; armRz = -0.06; elbowRx = -0.08; armLx = -0.42; armLz = 0.06; elbowLx = -0.1;
-          bodyX = 0.54; bodyY = 0.8; headX = 0.3; spineX = 0.3;
-          legLx = -0.32; legRx = 0.34; kneeLx = 0.65; kneeRx = 0.55;
-        }
-        lambda = 44;
-        break;
-      }
-      case 'roll_slash': {
-        const wind = p.stateT < p.hitTime ? easeOutCubic(clamp(p.stateT / p.hitTime, 0, 1)) : 1;
-        const rel = p.stateT < p.hitTime ? 0 : easeOutCubic(clamp((p.stateT - p.hitTime) / 0.24, 0, 1));
-        bodyX = 0.34; bodyY = 0.78 + 0.06 * rel;
-        bodyTwist = lerp(0.55 * wind, -0.85, rel); spineY = lerp(0.5 * wind, -0.8, rel);
-        armRx = -1.05; armRz = lerp(0.95, -0.85, rel); armRy = lerp(0.35, -0.25, rel); elbowRx = lerp(-0.9, -0.1, rel);
-        armLx = -0.5; armLz = -0.4; elbowLx = -0.6;
-        legLx = lerp(0.7, 0.3, rel); legRx = lerp(-0.6, -0.3, rel); kneeLx = 0.75; kneeRx = 0.65;
-        lambda = 36;
-        break;
-      }
-      case 'riposte': {
-        const ht = p.hitTime;
-        if (p.stateT < ht) {
-          const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          bodyX = lerp(0.1, -0.16, k); bodyY = lerp(0.9, 0.96, k); bodyTwist = lerp(0, 0.5, k); spineY = lerp(0, 0.5, k);
-          armRx = lerp(-0.6, -2.7, k); armRz = lerp(-0.1, 0.55, k); elbowRx = lerp(-0.6, -0.8, k);
-          armLx = lerp(-0.2, -2.3, k); armLz = 0.2; elbowLx = lerp(-0.3, -0.7, k);
-          legLx = 0.45 * k; legRx = -0.4 * k; kneeLx = 0.2 + 0.3 * k; kneeRx = 0.2 + 0.3 * k;
-        } else {
-          const rel = easeOutCubic(clamp((p.stateT - ht) / 0.26, 0, 1));
-          bodyX = lerp(-0.16, 0.5, rel); bodyY = lerp(0.96, 0.84, rel); bodyTwist = lerp(0.5, -0.7, rel); spineY = lerp(0.5, -0.65, rel);
-          armRx = lerp(-2.7, -0.55, rel); armRz = lerp(0.55, -0.55, rel); elbowRx = lerp(-0.8, -0.08, rel);
-          armLx = lerp(-2.3, -0.5, rel); armLz = 0.1; elbowLx = lerp(-0.7, -0.1, rel);
-          legLx = lerp(0.45, -0.25, rel); legRx = lerp(-0.4, 0.45, rel); kneeLx = 0.5; kneeRx = 0.55;
-        }
-        lambda = 46;
-        break;
-      }
-      case 'cinder': {
-        const ht = p.hitTime;
-        if (p.stateT < ht) {
-          const k = easeOutCubic(clamp(p.stateT / ht, 0, 1));
-          bodyTwist = 0.72 * k; spineY = 0.68 * k; bodyX = 0.06; bodyY = 0.92 - 0.04 * k;
-          armRx = lerp(-0.34, -1.35, k); armRz = lerp(-0.12, 1.15, k); armRy = 0.3 * k; elbowRx = lerp(-0.5, -0.75, k);
-          armLx = -0.45 * k; armLz = -0.4; elbowLx = -0.5;
-          kneeLx = 0.2; kneeRx = 0.2;
-        } else {
-          const rel = easeOutCubic(clamp((p.stateT - ht) / 0.3, 0, 1));
-          bodyTwist = lerp(0.72, -0.95, rel); spineY = lerp(0.68, -0.9, rel); bodyX = 0.22; bodyY = 0.88;
-          armRx = -1.2; armRz = lerp(1.15, -0.9, rel); armRy = lerp(0.3, -0.35, rel); elbowRx = lerp(-0.75, -0.08, rel);
-          armLx = lerp(-0.45, -0.75, rel); armLz = -0.3; elbowLx = -0.4;
-          legLx = 0.25; legRx = -0.2; kneeLx = 0.3; kneeRx = 0.28;
-        }
-        lambda = 38;
-        break;
-      }
-      case 'lance': {
-        const dash = p.stateT <= 0.3;
-        bodyX = dash ? 0.74 : 0.4; bodyY = dash ? 0.82 : 0.88; bodyTwist = 0.15; spineY = 0.22;
-        armRx = -1.52; armRz = 0.04; armRy = 0.12; elbowRx = -0.04; handRx = -0.05;
-        armLx = dash ? 0.72 : 0.1; armLz = -0.3; elbowLx = -0.5;
-        legLx = dash ? 0.9 : 0.4; legRx = dash ? -0.8 : -0.3; kneeLx = dash ? 0.5 : 0.25; kneeRx = dash ? 0.75 : 0.3;
-        headX = -0.34;
-        lambda = 44;
-        break;
-      }
-      default: break;
+      const token = st + '|' + (st === 'attack' ? p.attackIndex + '|' + p.attackKind : '');
+      const isNew = A.token !== token || p.stateT + 1e-4 < A.lastStateT;
+      A.token = token; A.lastStateT = p.stateT;
+      const act = this._anim(rig, name, { timeScale: ts, once, fade, restart: isNew });
+      const frozen = this.hitstop > 0;
+      rig.mixer.timeScale = frozen ? 0 : 1;
+      rig.mixer.update(dt);
+      A.frozen = frozen;
+      A.time = act ? +act.time.toFixed(3) : 0;
+      rig.root.updateMatrixWorld(true);
     }
 
-    // ---------------- spring chain (v3.1): hips lead → spine → shoulder → elbow → wrist, each slower & looser
-    const S = this.pPose, d = dt;
-    if (directBody) {
-      // tumble / vault: the torso spins directly; the limbs still spring into their tuck
-      rig.body.rotation.x = bodyX; rig.body.rotation.y = 0; rig.body.rotation.z = 0; rig.body.position.y = bodyY;
-      S.bodyX.v = bodyX; S.bodyX.vel = 0; S.bodyY.v = bodyY; S.bodyY.vel = 0;
-    } else {
-      rig.body.rotation.x = this._spring(S.bodyX, bodyX, 30, 0.9, d);
-      rig.body.rotation.y = this._spring(S.bodyTwist, bodyTwist, 26, 0.86, d);
-      rig.body.rotation.z = this._spring(S.bodyRoll, bodyRoll, 22, 0.82, d);
-      rig.body.position.y = this._spring(S.bodyY, bodyY, 30, 0.86, d);
-    }
-    rig.spine.rotation.x = this._spring(S.spineX, spineX, 24, 0.86, d);
-    rig.spine.rotation.y = this._spring(S.spineY, spineY, 21, 0.8, d);
-    rig.spine.rotation.z = this._spring(S.spineZ, spineZ, 18, 0.8, d);
-    rig.chest.position.y = 1.44 + this._spring(S.chestY, chestY, 20, 0.9, d);
-    rig.chest.rotation.x = this._spring(S.chestX, chestX, 18, 0.86, d);
-    rig.head.rotation.x = this._spring(S.headX, headX, 16, 0.84, d);
-    rig.head.rotation.y = this._spring(S.headY, headY, 14, 0.8, d);
-    rig.armR.rotation.x = this._spring(S.armRx, armRx, 20, 0.72, d);
-    rig.armR.rotation.y = this._spring(S.armRy, armRy, 20, 0.72, d);
-    rig.armR.rotation.z = this._spring(S.armRz, armRz, 20, 0.72, d);
-    rig.elbowR.rotation.x = this._spring(S.elbowRx, elbowRx, 16, 0.66, d);
-    rig.elbowR.rotation.z = this._spring(S.elbowRz, elbowRz, 16, 0.66, d);
-    rig.handR.rotation.x = this._spring(S.handRx, handRx, 12, 0.62, d);
-    rig.armL.rotation.x = this._spring(S.armLx, armLx, 18, 0.78, d);
-    rig.armL.rotation.y = this._spring(S.armLy, armLy, 18, 0.78, d);
-    rig.armL.rotation.z = this._spring(S.armLz, armLz, 18, 0.78, d);
-    rig.elbowL.rotation.x = this._spring(S.elbowLx, elbowLx, 14, 0.7, d);
-    rig.elbowL.rotation.z = this._spring(S.elbowLz, elbowLz, 14, 0.7, d);
-    rig.legL.rotation.x = this._spring(S.legLx, legLx, 28, 0.86, d);
-    rig.legL.rotation.z = this._spring(S.legLz, legLz, 20, 0.86, d);
-    rig.legR.rotation.x = this._spring(S.legRx, legRx, 28, 0.86, d);
-    rig.legR.rotation.z = this._spring(S.legRz, legRz, 20, 0.86, d);
-    rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 24, 0.82, d);
-    rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 24, 0.82, d);
+    const hitK = clamp(p.flashT / 0.30, 0, 1);
+    const perfK = clamp(p.perfectFlashT / 0.34, 0, 1);
+    const flK = Math.max(hitK * 0.95, perfK * 0.34);
+    rig.setFlash(flK, perfK > hitK ? 0xffd27a : 0xff5a3a);
+    if (perfK > 0.8 && p.counterWindow > COUNTER_WINDOW - 0.02 && p.counterWindow > 0) this._spawnAfterimage(0xe0a860, 0.36, 0.3);
 
-    // ---- v4 GLB pose layer: the spine / chest springs are folded back onto the mounted knight (the hip pivot
-    //      `body` already carries the whole model), then the hit flash tints the PBR materials.
-    if (rig.attached) {
-      rig.modelPivot.rotation.x = rig.spine.rotation.x * 0.85 + rig.chest.rotation.x * 0.55;
-      rig.modelPivot.rotation.y = rig.spine.rotation.y * 0.8 + rig.body.rotation.y * 0.22;
-      rig.modelPivot.rotation.z = rig.spine.rotation.z * 0.8;
-      rig.modelPivot.position.y = (rig.spine.position.y - 1.04) * 0.5 + (rig.chest.position.y - 1.44) * 0.55;
-      const hitK = clamp(p.flashT / 0.30, 0, 1);
-      const perfK = clamp(p.perfectFlashT / 0.34, 0, 1);
-      const flK = Math.max(hitK * 0.95, perfK * 0.34);
-      rig.setFlash(flK, perfK > hitK ? 0xffd27a : 0xff5a3a);
-      // afterimage ghost for the hit frame / perfect dodge flash
-      if (perfK > 0.8 && p.counterWindow > COUNTER_WINDOW - 0.02 && p.counterWindow > 0) this._spawnAfterimage(0xe0a860, 0.36, 0.3);
-    }
-
-    // ---- v4.2: elastic squash & stretch on the mounted knight + floor-clearance clamp (a roll tumble or a
-    //      quickstep lean may never push the helmet / cape through the flagstones) + warm back-lit sheen
+    // v4.2 elastic squash & stretch + floor-clearance clamp + warm sheen
     this._applySquash(rig, this.hitstop > 0 ? 0 : dt);
     this._floorClampRig(rig, gy, 0.004);
     {
@@ -3937,21 +3683,14 @@ export class Game {
       this._updateSheen(rig, wl, 0.15 + 0.12 * prox + (p.perfectFlashT > 0 ? 0.08 : 0));
     }
 
-    // v2: physics cape, plume lag, glowing visor, blade ribbon trail
-    rig.cape.update(rig, dt, t, { floorY: gy });
-    const rush = (p.state === 'run' ? 0.9 : 0) + (p.state === 'roll' || p.state === 'lance' || p.state === 'thrust' || p.state === 'roll_slash' ? 1.5 : 0) + (p.state === 'leap' ? 1.2 : 0);
-    for (let i = 0; i < rig.plumeSegs.length; i++) {
-      const seg = rig.plumeSegs[i];
-      seg.rotation.x = damp(seg.rotation.x, seg.userData.base + rush * 0.24 + Math.sin(t * 3.4 + i * 0.85) * 0.07, 10, dt);
-      seg.rotation.z = Math.sin(t * 2.6 + i * 0.7) * 0.05;
-    }
+    // visor glow, blade glow, blade ribbon trail (anchored to the real hand_r bone / sword mesh)
     rig.visorGlow.material.opacity = 0.4 + 0.14 * Math.sin(t * 5.2) + (p.state === 'riposte' ? 0.3 : 0) + (p.state === 'cinder' || p.state === 'thrust' || p.state === 'sunder' ? 0.2 : 0);
     rig.bladeGlow.material.opacity = 0.3 + 0.1 * Math.sin(t * 5) + (this._trailSlot === 0 ? 0.25 : 0);
     rig.bladeGlow.material.color.setHex(this._trailSlot === 0 ? 0xffb060 : 0xffd590);
     this._updateBladeTrail(p);
   }
 
-  /** Pushes blade base/tip world samples into the ribbon trail while a swing is in its active arc. */
+  /** Pushes blade base/tip world samples (real sword mesh on hand_r) into the ribbon trail while a swing is active. */
   _updateBladeTrail(p) {
     const color = TRAIL_COLORS[p.state];
     let want = false;
@@ -3960,19 +3699,31 @@ export class Game {
       const k1 = p.hitTime + 0.14;
       if (p.stateT >= k0 && p.stateT <= k1) want = true;
     }
+    const rig = this.playerRig;
+    const comboK = clamp(this.comboCount, 0, 8) / 8;        // dopamine: the longer the combo, the fatter / hotter the smear
+    const trail = this.effects.trails && this.effects.trails[0];
+    if (!rig.attached) { this._trailSlot = -1; return; }
     if (want) {
       if (this._trailSlot !== 0) { this.effects.trailStart(0, color); this._trailSlot = 0; }
-      const rig = this.playerRig;
       rig.root.updateMatrixWorld(true);
-      const base = this._v1.set(0, -0.2, 0).applyMatrix4(rig.sword.matrixWorld);
-      const tip = this._v2.set(0, -1.25, 0).applyMatrix4(rig.sword.matrixWorld);
+      const base = this._v1.copy(rig.swordBase).applyMatrix4(rig.sword.matrixWorld);
+      const tip = this._v2.copy(rig.swordTip).applyMatrix4(rig.sword.matrixWorld);
+      // fatten the ribbon backward off the blade as the combo climbs (never touches the helm/face)
+      const fat = 0.10 + comboK * 0.55;
+      base.x += (base.x - tip.x) * fat; base.y += (base.y - tip.y) * fat * 0.35; base.z += (base.z - tip.z) * fat;
+      const life = 0.22 + comboK * 0.10;
       if (this._trailTip.distanceToSquared(tip) > 0.0004) {
         this._trailTip.copy(tip);
-        this.effects.trailPush(0, base.x, base.y, base.z, tip.x, tip.y, tip.z, 0.24);
+        this.effects.trailPush(0, base.x, base.y, base.z, tip.x, tip.y, tip.z, life);
+      }
+      if (trail && trail.gain) trail.gain(1.0 + comboK * 1.15);
+      if (comboK > 0.25 && Math.random() < 0.55) {
+        this.effects.embers(new THREE.Vector3(tip.x, tip.y, tip.z), { count: 1, spread: 0.25, up: 0.6, size: 0.12, life: 0.45, color: p.state === 'cinder' || p.state === 'lance' || p.state === 'thrust' ? 0xff8a3a : 0xffd27a });
       }
     } else if (this._trailSlot === 0) {
       this.effects.trailStop(0);
       this._trailSlot = -1;
+      if (trail && trail.gain) trail.gain(1);
     }
   }
 
@@ -3983,216 +3734,52 @@ export class Game {
     rig.root.rotation.y = b.yaw;
     rig.shadow.position.set(b.pos.x, bgy + 0.03, b.pos.z);
 
-    // v3.1 defaults: the Warden breathes — shoulders heave, weight rocks with each stride, the greatsword hangs
-    // heavy in the right hand and sways a beat behind the body.
-    const walk = b.moveAmt, ws = Math.sin(b.walkPhase), wc = Math.cos(b.walkPhase);
-    let armRx = -1.0 + Math.sin(t * 1.6) * 0.045, armRy = 0, armRz = 0.22 + Math.sin(t * 0.8) * 0.025;
-    let elbowRx = -0.22 + Math.sin(t * 1.6 + 0.6) * 0.03;
-    let armLx = -0.06 - ws * 0.2 * walk, armLy = 0, armLz = -0.26, elbowLx = -0.2;
-    let bodyX = 0.03 + 0.05 * walk + Math.sin(t * 1.6 + 0.5) * 0.012;
-    let bodyY = 2.15 + Math.sin(t * 1.6) * 0.05 + Math.abs(wc) * 0.14 * walk;
-    let bodyTwist = ws * 0.06 * walk, bodyRoll = ws * 0.03 * walk;
-    let spineX = Math.sin(t * 1.6 + 0.3) * 0.02, spineY = -ws * 0.12 * walk + Math.sin(t * 0.6) * 0.02, spineZ = ws * 0.05 * walk;
-    let spineYpos = 2.45 + Math.sin(t * 1.6 + 0.2) * 0.035;          // shoulder heave
-    let headX = 0.06 + Math.sin(t * 1.6 + 0.8) * 0.02, headY = -ws * 0.08 * walk;
-    let legLx = ws * 0.4 * walk, legRx = -ws * 0.4 * walk;
-    let kneeLx = 0.05 + Math.max(0, -ws) * 0.5 * walk, kneeRx = 0.05 + Math.max(0, ws) * 0.5 * walk;
-    let lambda = 10;
-    const deadK = b.state === 'dead' ? clamp(b.stateT / 1.8, 0, 1) : 0;
+    // additive wrappers reset every frame — the skeletal clip is the motion
+    rig.body.position.set(0, 0, 0); rig.body.rotation.set(0, 0, 0);
+    rig.modelPivot.position.set(0, 0, 0); rig.modelPivot.rotation.set(0, 0, 0);
 
-    switch (b.state) {
-      case 'idle': break;     // defaults above already carry the idle breathing + walk
-      case 'sweep_tele': {
-        // anticipation: the whole torso coils back, shoulders load, knees sink
-        const k = easeOutCubic(clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1));
-        bodyTwist = 0.75 * k; bodyX = 0.05; bodyY = 2.15 - 0.12 * k;
-        spineY = 0.52 * k; spineZ = -0.06 * k; spineYpos = 2.45 - 0.06 * k;
-        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.95, k);
-        armLx = -0.35 * k; armLz = -0.6 * k; elbowLx = -0.4 * k;
-        legRx = -0.12 * k; kneeLx = 0.2 * k + 0.05; kneeRx = 0.34 * k + 0.05; headY = 0.16 * k;
-        lambda = 14;
-        break;
+    const stateKneel = (b.state === 'stagger' || b.state === 'stunned' || b.state === 'last_stand') ? 1
+      : (b.state === 'phase_shift' ? Math.sin(Math.PI * clamp(b.stateT / Math.max(0.01, b.stateDur) * 1.15, 0, 1)) : 0);
+
+    if (rig.mixer) {
+      const A = rig.anim, st = b.state, CD = rig.clipDur;
+      const dur = Math.max(0.05, b.stateDur || 0.5);
+      let name = 'b_idle', ts = 1, once = false, fade = 0.16, rs = false;
+      switch (st) {
+        case 'idle': name = b.moveAmt > 0.12 ? 'b_walk' : 'b_idle'; ts = b.moveAmt > 0.12 ? 0.95 : 1; fade = 0.22; break;
+        case 'sweep_tele': name = 'b_sweep_tele'; once = true; ts = CD.b_sweep_tele / dur; fade = 0.12; this.bossSweepSecond = false; break;
+        case 'sweep_hit': name = this.bossSweepSecond ? 'b_sweep_hit2' : 'b_sweep_hit'; once = true; ts = CD[name] / dur; fade = 0.05; break;
+        case 'sweep2_tele': name = 'b_sweep2_tele'; once = true; ts = CD.b_sweep2_tele / dur; fade = 0.08; this.bossSweepSecond = true; break;
+        case 'slam_tele': name = 'b_slam_tele'; once = true; ts = CD.b_slam_tele / dur; fade = 0.12; break;
+        case 'slam_hold': name = 'b_slam_hold'; ts = CD.b_slam_hold / dur; fade = 0.06; break;
+        case 'slam_hit': name = 'b_slam_hit'; once = true; ts = CD.b_slam_hit / dur; fade = 0.04; break;
+        case 'charge_tele': name = 'b_charge_tele'; once = true; ts = CD.b_charge_tele / dur; fade = 0.12; break;
+        case 'charge_go': name = 'b_charge_go'; ts = 1.15; fade = 0.10; break;
+        case 'whirl_tele': name = 'b_whirl_tele'; once = true; ts = CD.b_whirl_tele / dur; fade = 0.12; break;
+        case 'whirl_spin': name = 'b_whirl_spin'; ts = 1.65; fade = 0.08; break;
+        case 'phase_shift': name = 'b_phase_shift'; once = true; ts = CD.b_phase_shift / dur; fade = 0.10; break;
+        case 'stagger': name = 'b_stagger'; ts = 0.85; fade = 0.12; break;
+        case 'stunned': name = 'b_stagger'; ts = 1.08; fade = 0.12; break;
+        case 'last_stand': name = 'b_stagger'; ts = 0.70; fade = 0.2; break;
+        case 'recover': name = 'b_recover'; once = true; ts = CD.b_recover / dur; fade = 0.12; break;
+        case 'dead': name = 'Death01'; once = true; ts = 0.88; fade = 0.14; break;
+        default: name = 'b_idle';
       }
-      case 'sweep_hit': {
-        // explosive release — the hips fire first, the shoulder and elbow whip after (spring lag gives the trail)
-        const k = easeOutCubic(clamp(b.stateT / 0.3, 0, 1));
-        bodyTwist = lerp(0.75, -0.9, k); bodyX = 0.12; bodyRoll = -0.04 * k;
-        spineY = lerp(0.52, -0.82, k); spineZ = 0.07 * k;
-        armRx = lerp(-0.3, -0.85, k); armRz = 1.38; elbowRx = lerp(-0.95, 0.14, k);
-        armLx = -0.35; armLz = -0.6; elbowLx = -0.35;
-        legRx = 0.16 * k; kneeRx = 0.3 * k + 0.05; kneeLx = 0.2 * k + 0.05;
-        lambda = 34;
-        break;
-      }
-      case 'slam_tele': {
-        const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        armRx = lerp(-1.0, -2.95, k); armRz = lerp(0.22, 0.06, k); elbowRx = lerp(-0.22, -0.7, k);
-        armLx = lerp(-0.06, -2.55, k); armLz = lerp(-0.26, -0.05, k); elbowLx = lerp(-0.2, -0.62, k);
-        bodyX = lerp(0, -0.22, k); bodyY = 2.15 + 0.1 * k; spineX = -0.16 * k; spineYpos = 2.45 + 0.15 * k;
-        headX = -0.05 * k; kneeLx = 0.05 + 0.24 * k; kneeRx = 0.05 + 0.24 * k;
-        lambda = 12;
-        break;
-      }
-      case 'slam_hit': {
-        // the blade crashes down: the spine folds, shoulders drop, knees absorb the weight
-        armRx = -0.62; armRz = 0.04; elbowRx = -0.06; armLx = -0.55; armLz = -0.05; elbowLx = -0.06;
-        bodyX = 0.46; bodyY = 2.15 - 0.38; headX = 0.25; spineX = 0.3; spineYpos = 2.45 - 0.2;
-        legLx = -0.25; legRx = 0.22; kneeLx = 0.6; kneeRx = 0.48;
-        lambda = 34;
-        break;
-      }
-      case 'charge_tele': {
-        const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        bodyX = 0.32 * k; bodyY = 2.15 - 0.45 * k; spineX = 0.16 * k; spineYpos = 2.45 - 0.12 * k;
-        armRx = lerp(-1.0, -1.32, k); armRz = lerp(0.22, 0.05, k); elbowRx = lerp(-0.22, -0.6, k);
-        armLx = -0.65 * k; armLz = -0.45 * k; elbowLx = -0.5 * k;
-        legLx = 0.35 * k; legRx = -0.3 * k; kneeLx = 0.05 + 0.55 * k; kneeRx = 0.05 + 0.45 * k;
-        headX = -0.12 * k;
-        lambda = 14;
-        break;
-      }
-      case 'charge_go': {
-        const s = Math.sin(b.walkPhase);
-        bodyX = 0.36; bodyY = 2.15 - 0.42 + Math.abs(s) * 0.1; spineX = 0.18;
-        armRx = -1.32; armRz = 0.05; elbowRx = -0.6; armLx = -0.65; armLz = -0.45; elbowLx = -0.5;
-        legLx = s * 0.75; legRx = -s * 0.75; kneeLx = 0.3 + Math.max(0, -s) * 0.6; kneeRx = 0.3 + Math.max(0, s) * 0.6;
-        headX = -0.12; lambda = 30;
-        break;
-      }
-      case 'whirl_tele': {
-        const k = easeOutCubic(clamp(b.stateT / b.stateDur, 0, 1));
-        armRx = lerp(-1.0, 0, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.1, k);
-        armLx = lerp(-0.06, 0, k); armLz = lerp(-0.26, -1.45, k); elbowLx = lerp(-0.2, -0.1, k);
-        bodyX = -0.08 * k; bodyY = 2.15 + 0.15 * k; spineX = -0.06 * k; spineYpos = 2.45 + 0.12 * k;
-        kneeLx = 0.05 + 0.2 * k; kneeRx = 0.05 + 0.2 * k;
-        lambda = 12;
-        break;
-      }
-      case 'whirl_spin': {
-        armRx = 0; armRz = 1.45; elbowRx = -0.1; armLx = 0; armLz = -1.45; elbowLx = -0.1;
-        bodyX = 0.05; bodyY = 2.15 + 0.12; spineYpos = 2.45 + 0.1; spineX = 0.04;
-        legLx = 0.15; legRx = -0.15; kneeLx = 0.25; kneeRx = 0.25;
-        lambda = 26;
-        break;
-      }
-      case 'sweep2_tele': {
-        const k = easeOutCubic(clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1));
-        bodyTwist = 0.75 * k; bodyX = 0.05; bodyY = 2.15 - 0.12 * k;
-        spineY = 0.52 * k; spineZ = -0.06 * k;
-        armRx = lerp(-1.0, -0.3, k); armRz = lerp(0.22, 1.45, k); elbowRx = lerp(-0.22, -0.95, k);
-        armLx = -0.35 * k; armLz = -0.6 * k; elbowLx = -0.4 * k;
-        legRx = -0.12 * k; kneeLx = 0.2 * k + 0.05; kneeRx = 0.34 * k + 0.05;
-        lambda = 20;
-        break;
-      }
-      case 'slam_hold': {
-        const shake = Math.sin(t * 42) * 0.02;
-        armRx = -2.95; armRz = 0.06; elbowRx = -0.7; armLx = -2.55; armLz = -0.05; elbowLx = -0.62;
-        bodyX = -0.26 + shake; bodyY = 2.15 + 0.12; headX = -0.08; spineX = -0.18; spineYpos = 2.45 + 0.16;
-        kneeLx = 0.28; kneeRx = 0.28;
-        lambda = 16;
-        break;
-      }
-      case 'phase_shift': {
-        const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
-        const kneel = Math.sin(Math.PI * clamp(k * 1.15, 0, 1));
-        // v4.2: a full knee-drop — the silhouette compresses down from the soles (see _applySquash kneelComp), bows & tilts
-        bodyX = 0.16 + 0.12 * kneel; bodyY = 2.15; spineX = 0.14 * kneel; spineZ = Math.sin(t * 1.8 + 0.3) * 0.14 * kneel; spineYpos = 2.45 - 0.1 * kneel;
-        bodyRoll = (0.08 + Math.sin(t * 1.5 + 0.7) * 0.05) * kneel;
-        armRx = lerp(-1.0, -0.5, kneel); armRz = lerp(0.22, 0.04, kneel); elbowRx = lerp(-0.22, -0.05, kneel);
-        armLx = lerp(-0.06, -0.5, kneel); armLz = lerp(-0.26, -0.05, kneel); elbowLx = lerp(-0.2, -0.1, kneel);
-        legLx = 0.55 * kneel; legRx = -0.38 * kneel; kneeLx = 0.05 + 1.05 * kneel; kneeRx = 0.05 + 0.8 * kneel; headX = 0.4 * kneel;
-        lambda = 14;
-        break;
-      }
-      case 'last_stand': {
-        const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
-        const sway = Math.sin(t * 1.4) * 0.02;
-        bodyX = 0.14 + sway; bodyY = 2.15; spineX = 0.14; spineYpos = 2.45 - 0.12;
-        bodyRoll = 0.075 + Math.sin(t * 1.3) * 0.045;
-        armRx = 0.5; armRz = -0.2; elbowRx = 0.1; armLx = 0.45; armLz = 0.25; elbowLx = 0.1;
-        headX = 0.45; legLx = 0.58 * (1 - k * 0.4); legRx = -0.4; kneeLx = 0.9; kneeRx = 0.8;
-        lambda = 10;
-        break;
-      }
-      case 'stagger': {
-        // v4.2 knee-drop: the wide-hemmed static colossus compresses down from its soles (kneelComp 22 %), bows a
-        // little, hangs its head and lets the torso tilt/sway — the hem stays planted on the flagstones
-        const sway = Math.sin(t * 2.4) * 0.022;
-        bodyX = 0.12 + sway; bodyY = 2.15; spineX = 0.14; spineY = Math.sin(t * 1.9) * 0.06; spineZ = Math.sin(t * 1.7 + 0.4) * 0.16; spineYpos = 2.45 - 0.12;
-        bodyRoll = 0.085 + Math.sin(t * 1.7 + 0.4) * 0.06;
-        armRx = 0.55; armRz = -0.15; elbowRx = 0.14; armLx = 0.45; armLz = 0.2; elbowLx = 0.1;
-        headX = 0.45; legLx = 0.62; legRx = -0.42; kneeLx = 1.15; kneeRx = 0.85;
-        lambda = 16;
-        break;
-      }
-      case 'stunned': {
-        const sway = Math.sin(t * 1.7) * 0.028;
-        bodyX = 0.13 + sway; bodyY = 2.15; spineX = 0.14; spineY = Math.sin(t * 1.3) * 0.07; spineZ = Math.sin(t * 1.4 + 1.1) * 0.14; spineYpos = 2.45 - 0.12;
-        bodyRoll = 0.075 + Math.sin(t * 1.4 + 1.1) * 0.055;
-        armRx = 0.6; armRz = -0.22; elbowRx = 0.12; armLx = 0.55; armLz = 0.26; elbowLx = 0.1;
-        headX = 0.48; legLx = 0.6; legRx = -0.45; kneeLx = 1.1; kneeRx = 0.9;
-        lambda = 14;
-        break;
-      }
-      case 'recover': {
-        // v3.1: the swing carries through — the blade drags out wide and the body slowly straightens (weight returning)
-        const k = clamp(b.stateT / Math.max(0.01, b.stateDur), 0, 1);
-        const e = easeOutCubic(k);
-        bodyX = 0.28 * (1 - e); bodyY = 2.15 - 0.22 * (1 - e); bodyTwist = -0.25 * (1 - e);
-        spineX = 0.1 * (1 - e); spineY = -0.3 * (1 - e); spineYpos = 2.45 - 0.08 * (1 - e);
-        armRx = lerp(-0.7, -1.0, e); armRz = lerp(1.2, 0.22, e); elbowRx = lerp(0.1, -0.22, e);
-        armLx = -0.2; armLz = -0.3; elbowLx = -0.25;
-        kneeLx = 0.05 + 0.2 * (1 - e); kneeRx = 0.05 + 0.2 * (1 - e);
-        lambda = 12;
-        break;
-      }
-      case 'dead': {
-        bodyX = easeOutCubic(deadK) * 1.2;
-        bodyY = 2.15 - easeOutCubic(deadK) * 1.55; spineX = 0.3 * deadK; spineYpos = 2.45 - 0.2 * deadK;
-        armRx = 0.35; armRz = 0.35; elbowRx = 0.05; armLx = 0.3; armLz = -0.4; elbowLx = 0.05;
-        headX = 0.55; legLx = 0.4; legRx = -0.3; kneeLx = 0.6; kneeRx = 0.5;
-        lambda = 6;
-        break;
-      }
-      default: break;
+      const token = st + '|' + (st === 'idle' ? name : '');
+      const isNew = A.token !== token || b.stateT + 1e-4 < A.lastStateT;
+      A.token = token; A.lastStateT = b.stateT;
+      const act = this._anim(rig, name, { timeScale: ts, once, fade, restart: isNew });
+      const frozen = this.hitstop > 0;
+      rig.mixer.timeScale = frozen ? 0 : 1;
+      rig.mixer.update(dt);
+      A.frozen = frozen;
+      A.time = act ? +act.time.toFixed(3) : 0;
+      rig.root.updateMatrixWorld(true);
     }
 
-    // ---------------- spring chain: heavy, slightly under-damped so the greatsword trails and settles on its own
-    const S = this.bPose, d = dt;
-    rig.body.rotation.x = this._spring(S.bodyX, bodyX, 14, 0.86, d);
-    rig.body.rotation.y = this._spring(S.bodyTwist, bodyTwist, 12, 0.8, d);
-    rig.body.rotation.z = this._spring(S.bodyRoll, bodyRoll, 10, 0.8, d);
-    rig.body.position.y = this._spring(S.bodyY, bodyY, 14, 0.8, d);
-    rig.spine.rotation.x = this._spring(S.spineX, spineX, 11, 0.82, d);
-    rig.spine.rotation.y = this._spring(S.spineY, spineY, 10, 0.72, d);
-    rig.spine.rotation.z = this._spring(S.spineZ, spineZ, 9, 0.72, d);
-    rig.spine.position.y = this._spring(S.spineYpos, spineYpos, 10, 0.78, d);
-    rig.head.rotation.x = this._spring(S.headX, headX, 8, 0.8, d);
-    rig.head.rotation.y = this._spring(S.headY, headY, 8, 0.78, d);
-    rig.armR.rotation.x = this._spring(S.armRx, armRx, 10, 0.66, d);
-    rig.armR.rotation.y = this._spring(S.armRy, armRy, 10, 0.66, d);
-    rig.armR.rotation.z = this._spring(S.armRz, armRz, 10, 0.66, d);
-    rig.elbowR.rotation.x = this._spring(S.elbowRx, elbowRx, 8.5, 0.62, d);
-    rig.armL.rotation.x = this._spring(S.armLx, armLx, 9, 0.7, d);
-    rig.armL.rotation.y = this._spring(S.armLy, armLy, 9, 0.7, d);
-    rig.armL.rotation.z = this._spring(S.armLz, armLz, 9, 0.7, d);
-    rig.elbowL.rotation.x = this._spring(S.elbowLx, elbowLx, 8, 0.64, d);
-    rig.legL.rotation.x = this._spring(S.legLx, legLx, 13, 0.86, d);
-    rig.legR.rotation.x = this._spring(S.legRx, legRx, 13, 0.86, d);
-    rig.kneeL.rotation.x = this._spring(S.kneeLx, kneeLx, 12, 0.84, d);
-    rig.kneeR.rotation.x = this._spring(S.kneeRx, kneeRx, 12, 0.84, d);
+    rig.setFlash(clamp(b.hitFlash, 0, 1) * 0.95, p2 ? 0xffb070 : 0xffd9a6);
 
-    // ---- v4 GLB pose layer: spine springs folded into the mounted colossus + hit flash on the PBR armour
-    if (rig.attached) {
-      rig.modelPivot.rotation.x = rig.spine.rotation.x * 0.9;
-      rig.modelPivot.rotation.y = rig.spine.rotation.y * 0.8 + rig.body.rotation.y * 0.15;
-      rig.modelPivot.rotation.z = rig.spine.rotation.z * 0.9;
-      rig.modelPivot.position.y = (rig.spine.position.y - 2.45) * 0.7;
-      rig.setFlash(clamp(b.hitFlash, 0, 1) * 0.95, p2 ? 0xffb070 : 0xffd9a6);
-    }
-
-    // ---- v4.2 hit reaction: backward reel impulse (heavy / parry / art) + forced kneel-buckle overlay
+    // ---- hit reaction: backward reel impulse (heavy / parry / art) + forced kneel-buckle overlay (additive on top of the clip)
     const rt = Math.min(b.reelT, b.reelDur);
     const reelK = b.reelDur > 0 && rt < b.reelDur ? b.reel * Math.exp(-rt * 9.5) * Math.cos(rt * 14) : 0;
     let buckleK = 0;
@@ -4200,30 +3787,18 @@ export class Game {
       const u = clamp(b.kneelT / b.kneelDur, 0, 1);
       buckleK = b.kneelAmp * Math.sin(Math.PI * Math.pow(u, 0.72));
     }
-    const stateKneel = (b.state === 'stagger' || b.state === 'stunned') ? 1
-      : (b.state === 'last_stand' ? 0.92
-      : (b.state === 'phase_shift' ? Math.sin(Math.PI * clamp(b.stateT / Math.max(0.01, b.stateDur) * 1.15, 0, 1)) : 0));
     this.bossReelShape = reelK; this.bossKneelK = Math.max(stateKneel, buckleK);
-    if (rig.attached) {
-      if (Math.abs(reelK) > 0.001) {
-        // the upper body snaps backwards from the hip and the torso — never from the feet (the robe stays planted)
-        rig.body.rotation.x -= 0.115 * reelK;
-        rig.modelPivot.rotation.x -= 0.135 * reelK;
-        rig.body.position.y += 0.03 * Math.max(0, reelK);
-      }
-      if (buckleK > 0.001) {
-        // knee-buckle: slight bow + torso tilt & sway; the silhouette compression comes from _applySquash(kneelK)
-        const tilt = 0.10 + Math.sin(t * 2.1) * 0.06;
-        rig.body.rotation.x += 0.12 * buckleK;
-        rig.body.rotation.z += tilt * buckleK;
-        rig.modelPivot.rotation.x += 0.06 * buckleK;
-        rig.modelPivot.rotation.z += 0.08 * buckleK * Math.sin(t * 1.6 + 0.5);
-        rig.spine.rotation.x += 0.05 * buckleK;
-        rig.head.rotation.x += 0.10 * buckleK;
-      }
-      // ---- v4.2 elastic squash & stretch + knee compression + floor-clearance clamp (robe hem / sword tip never sink)
-      this._applySquash(rig, this.hitstop > 0 ? 0 : dt, Math.max(stateKneel, buckleK));
-      this._floorClampRig(rig, bgy, 0.004);
+    const sway = Math.sin(t * 2.0) * 0.02 * (this.bossKneelK || 0);
+    rig.body.rotation.x = -0.115 * reelK + 0.12 * buckleK + 0.06 * stateKneel + sway * 0.5;
+    rig.body.rotation.z = (0.10 + Math.sin(t * 2.1) * 0.06) * buckleK + 0.05 * stateKneel + Math.sin(t * 1.7 + 0.4) * 0.03 * stateKneel;
+    rig.body.position.y = 0.03 * Math.max(0, reelK);
+    rig.modelPivot.rotation.x = -0.135 * reelK + 0.06 * buckleK;
+    rig.modelPivot.rotation.z = 0.08 * buckleK * Math.sin(t * 1.6 + 0.5);
+
+    // elastic squash & stretch + knee compression + floor clamp + warm sheen
+    this._applySquash(rig, this.hitstop > 0 ? 0 : dt, Math.max(stateKneel, buckleK));
+    this._floorClampRig(rig, bgy, 0.004);
+    {
       const wl = this._nearestWarmLight(b.pos.x, b.pos.z, false);
       const prox = clamp(1 - wl.d / 7.5, 0, 1);
       this._updateSheen(rig, wl, 0.17 + (p2 ? 0.10 : 0) + (stateKneel > 0.5 ? 0.08 : 0) + 0.08 * prox);
@@ -4240,8 +3815,10 @@ export class Game {
       rim.intensity = rimBase * (p2 ? 1.25 : 1) * (b.state === 'dead' ? 0.2 : 1);
     }
 
-    // ---- emissive states: eyes, blade, seams
+    if (!rig.attached || !rig.mats || !rig.shards) return;   // menu / pre-mount: nothing to light up yet
+    // ---- emissive states: eyes, blade, core sigil, shards, vents
     const mats = rig.mats;
+    const S = rig.scale || 2.9;
     const fl = b.hitFlash;
     const em = fl > 0 ? 0.075 * fl : 0;
     mats.stone.emissive.setRGB(em, em * 0.55, em * 0.28);
@@ -4249,7 +3826,6 @@ export class Game {
     mats.stoneLight.emissive.setRGB(em, em * 0.55, em * 0.28);
     mats.swordStone.emissive.setRGB(em, em * 0.55, em * 0.28);
 
-    // telegraph eye boil
     let eyeBoost = 1;
     if (['sweep_tele', 'sweep2_tele', 'slam_tele', 'slam_hold', 'charge_tele', 'whirl_tele'].includes(b.state)) eyeBoost = 1.2 + 0.45 * Math.sin(t * 24);
     if (b.state === 'stagger' || b.state === 'stunned' || b.state === 'last_stand' || b.state === 'phase_shift') eyeBoost = 0.45;
@@ -4257,11 +3833,10 @@ export class Game {
     const eyeCol = p2 ? 0xffa040 : 0xff3a1e;
     mats.eye.color.setHex(eyeCol);
     mats.eyeGlow.color.setHex(p2 ? 0xffa040 : 0xff4422);
-    rig.eyeGlowL.scale.setScalar(0.42 * eyeBoost);
-    rig.eyeGlowR.scale.setScalar(0.42 * eyeBoost);
+    rig.eyeGlowL.scale.setScalar(0.42 * eyeBoost / S);
+    rig.eyeGlowR.scale.setScalar(0.42 * eyeBoost / S);
     mats.eyeGlow.opacity = 0.62 * clamp(eyeBoost, 0.2, 1.5);
 
-    // blade fire in phase 2
     const edgeCol = p2 ? 0xff7a2a : 0xffc27a;
     mats.swordEdge.color.setHex(edgeCol);
     let bladeGlow = p2 ? 0.42 + 0.14 * Math.sin(t * 6) : 0.0;
@@ -4271,11 +3846,9 @@ export class Game {
     rig.swordGlow.material.opacity = bladeGlow;
     rig.swordGlow.material.color.setHex(p2 ? 0xff7a2a : 0xffb060);
 
-    // core sigil pulse
     const coreBoost = (p2 ? 1.2 : 0.8) + 0.18 * Math.sin(t * 3.4);
     mats.core.color.setRGB(clamp(coreBoost, 0, 2), clamp(coreBoost * 0.62, 0, 2), clamp(coreBoost * 0.2, 0, 2));
-    rig.coreGlow.scale.setScalar(1.4 * coreBoost + 0.2 * Math.sin(t * 7));
-    // v2: rotating ember core rings, shoulder vent glow, rune-etched blade
+    rig.coreGlow.scale.setScalar((1.4 * coreBoost + 0.2 * Math.sin(t * 7)) / S);
     rig.coreRingA.rotation.z += dt * 0.8;
     rig.coreRingB.rotation.z -= dt * 1.25;
     rig.coreRingC.rotation.z += dt * 1.9;
@@ -4288,27 +3861,23 @@ export class Game {
     if (b.state === 'dead' || b.state === 'stagger' || b.state === 'stunned' || b.state === 'last_stand' || b.state === 'phase_shift') gapK *= 0.25;
     mats.gapGlow.opacity = gapK;
     mats.gapGlow.color.setHex(0xff7a2a);
-    // vent glow sprites follow the shoulder gaps
     for (const sh of rig.shards) sh.glow.material.opacity = (p2 ? 0.55 : 0.45) + gapK * 0.3;
 
-    // floating shoulder shards orbit
+    // floating shoulder shards orbit the chest anchor (rig units)
     for (const sh of rig.shards) {
       const a = t * (p2 ? 1.6 : 0.9) + sh.phase + sh.k * 2.1;
       const rr = 0.55 + 0.2 * Math.sin(t * 1.3 + sh.phase);
-      sh.glow.position.set(sh.side * (1.28 + Math.cos(a) * rr * 0.5), 4.05 + Math.sin(a) * 0.38, Math.sin(a) * rr);
+      sh.glow.position.set(sh.side * (0.44 + Math.cos(a) * rr * 0.17), Math.sin(a) * 0.13, -0.18 + Math.sin(a) * rr * 0.22);
       sh.mesh.position.copy(sh.glow.position);
       sh.mesh.rotation.y = t * 1.4 + sh.phase;
       sh.glow.material.color.setHex(p2 ? 0xff8a3a : 0xffc060);
     }
-    // banners sway
     rig.bannerL.rotation.x = 0.12 + Math.sin(t * 1.8) * 0.06 + (b.state === 'charge_go' ? 0.5 : 0);
     rig.bannerR.rotation.x = 0.16 + Math.sin(t * 2.1 + 1) * 0.07 + (b.state === 'charge_go' ? 0.55 : 0);
 
-    // phase-2 burning embers aura
     if (p2 && b.state !== 'dead' && Math.random() < dt * 8) {
       this.effects.embers(new THREE.Vector3(b.pos.x, 1.0 + Math.random() * 3.5, b.pos.z), { count: 1, spread: 1.2, up: 1.4, size: 0.18, life: 0.8 });
     }
-    // stunned: dizzy sparks
     if (b.state === 'stunned' && Math.random() < dt * 10) {
       this.effects.sparks(new THREE.Vector3(b.pos.x + rand(-0.5, 0.5), 4.0, b.pos.z + rand(-0.5, 0.5)), { count: 2, color: 0xffd27a, speed: 2, life: 0.5, size: 0.14, up: 1, gravity: 2 });
     }
@@ -4475,22 +4044,46 @@ export class Game {
     };
   }
 
+  /** v5 skeletal diagnostics: live bone world quaternions, active clip, crossfade + freeze state. */
+  getSkeletal() {
+    const q = (rig, n) => { const b = rig.bones && rig.bones[n]; if (!b) return null; const Q = new THREE.Quaternion(); b.getWorldQuaternion(Q); return [+Q.x.toFixed(4), +Q.y.toFixed(4), +Q.z.toFixed(4), +Q.w.toFixed(4)]; };
+    const p = (rig, n) => { const b = rig.bones && rig.bones[n]; if (!b) return null; const V = new THREE.Vector3(); b.getWorldPosition(V); return [+V.x.toFixed(3), +V.y.toFixed(3), +V.z.toFixed(3)]; };
+    const info = (rig) => {
+      if (!rig || !rig.attached) return { attached: false };
+      let skinned = 0, bones = 0, tris = 0, armorSkinned = 0;
+      rig.model.traverse((o) => {
+        if (o.isSkinnedMesh) skinned++;
+        if (o.isBone) bones++;
+        if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+        if (o.isSkinnedMesh && /^v5armor_/.test(o.name || '')) armorSkinned++;
+      });
+      const tip = rig.swordTip.clone().applyMatrix4(rig.sword.matrixWorld);
+      const hand = p(rig, 'hand_r');
+      const sw = new THREE.Vector3(); rig.sword.getWorldPosition(sw);
+      return {
+        attached: true, skinnedMeshes: skinned, armorSkinnedMeshes: armorSkinned, bones, skeletons: rig.skeleton ? 1 : 0, triangles: Math.round(tris),
+        clips: rig.clips.length, actionNames: Object.keys(rig.actions),
+        clip: rig.anim.clip, prevClip: rig.anim.prev, fades: rig.anim.fades, lastFade: rig.anim.fade, frozen: rig.anim.frozen,
+        mixerTimeScale: rig.mixer ? +rig.mixer.timeScale.toFixed(2) : null, actionTime: rig.anim.time, actionTimeScale: +rig.anim.timeScale.toFixed(3),
+        quats: { upperarm_r: q(rig, 'upperarm_r'), lowerarm_r: q(rig, 'lowerarm_r'), spine_03: q(rig, 'spine_03'), thigh_r: q(rig, 'thigh_r'), Head: q(rig, 'Head'), hand_r: q(rig, 'hand_r'), pelvis: q(rig, 'pelvis') },
+        pos: { hand_r: hand, sword: [+sw.x.toFixed(3), +sw.y.toFixed(3), +sw.z.toFixed(3)], swordTip: [+tip.x.toFixed(3), +tip.y.toFixed(3), +tip.z.toFixed(3)] },
+        swordParent: rig.sword.parent ? rig.sword.parent.name : '', swordLocalPos: +rig.sword.position.length().toFixed(4),
+      };
+    };
+    return { player: info(this.playerRig), boss: info(this.bossRig) };
+  }
+
   /** v3.1 motion diagnostics for verification: joint angles + spring-chain state. */
   getPoseDebug() {
     const r = this.playerRig, br = this.bossRig, p = this.player, b = this.boss;
+    const sk = this.getSkeletal();
     return {
       bodyX: r.body.rotation.x, bodyY: r.body.position.y, bodyTwist: r.body.rotation.y, bodyRoll: r.body.rotation.z,
-      spineX: r.spine.rotation.x, spineY: r.spine.rotation.y, spineZ: r.spine.rotation.z,
-      chestY: r.chest.position.y, chestX: r.chest.rotation.x, headX: r.head.rotation.x, headY: r.head.rotation.y,
-      armRx: r.armR.rotation.x, armRz: r.armR.rotation.z, elbowRx: r.elbowR.rotation.x, handRx: r.handR.rotation.x,
-      armLx: r.armL.rotation.x, elbowLx: r.elbowL.rotation.x, legLx: r.legL.rotation.x, legRx: r.legR.rotation.x,
-      kneeLx: r.kneeL.rotation.x, kneeRx: r.kneeR.rotation.x,
       gait: p.gait, gaitPhase: p.gaitPhase, bank: p.bank, turnRate: p.turnRate, settleT: p.settleT,
       velX: p.velX, velZ: p.velZ, speed: Math.hypot(p.velX, p.velZ),
-      boss: { bodyX: br.body.rotation.x, bodyY: br.body.position.y, bodyTwist: br.body.rotation.y, spineY: br.spine.rotation.y, spineX: br.spine.rotation.x,
-        spineYpos: br.spine.position.y, armRx: br.armR.rotation.x, armRz: br.armR.rotation.z, elbowRx: br.elbowR.rotation.x,
-        legLx: br.legL.rotation.x, kneeLx: br.kneeL.rotation.x, kneeRx: br.kneeR.rotation.x, state: b.state, stateT: b.stateT },
-      cam: { fov: this.camera.fov, roll: this.camRollK, px: this.camera.position.x, py: this.camera.position.y, pz: this.camera.position.z, fovVel: this.camFovVel },
+      skeletal: sk,
+      boss: { bodyX: br.body.rotation.x, bodyY: br.body.position.y, bodyTwist: br.body.rotation.y, state: b.state, stateT: b.stateT, clip: br.anim.clip },
+      cam: { fov: this.camera.fov, roll: this.camRollK, px: this.camera.position.x, py: this.camera.position.y, pz: this.camera.position.z, fovVel: this.camFovVel, side: +this.camSide.toFixed(3) },
     };
   }
 
@@ -4761,7 +4354,7 @@ export class Game {
       cinderCount: c.cinderCount, lanceCount: c.lanceCount, chainCount: c.chainCount, vaultCleaveCount: c.vaultCleaveCount,
       lanceGhosts: c.lanceGhostCount,
       ribbonsActive: this.effects.ribbonActiveCount(), trailSamples: this.effects.trailSampleCount(),
-      capeNodes: this.playerRig.cape.count, capeTip: [this.playerRig.cape.pos[(this.playerRig.cape.count - 1) * 3], this.playerRig.cape.pos[(this.playerRig.cape.count - 1) * 3 + 1], this.playerRig.cape.pos[(this.playerRig.cape.count - 1) * 3 + 2]].map((v) => +v.toFixed(2)),
+      capeNodes: this.playerRig.cape.count, capeTip: [0, 1, 2].map((i) => +(this.playerRig.cape.pos[Math.max(0, this.playerRig.cape.count - 1) * 3 + i] || 0).toFixed(2)), capeSkinnedMeshes: (() => { let n = 0; if (this.playerRig && this.playerRig.capeMesh) n = 1; return n; })(),
       camZoom: +this.camZoom.toFixed(2), camPunch: +this.camPunch.toFixed(2), slowmo: +this.slowmoT.toFixed(2),
       arenaPhase: arena.phase, dashDist: +(p.dashDist || 0).toFixed(2),
       victory: this.victory, defeat: this.defeat, endShown: !!this.endShown, overview: this.overview, camYaw: +this.camYaw.toFixed(3),
@@ -4827,7 +4420,7 @@ export class Game {
       parryGlintCount: this.parryGlintCount || 0, parryGlintPos: [this.parryGlint.x, this.parryGlint.y, this.parryGlint.z],
       glintsActive: this.effects.glintActiveCount ? this.effects.glintActiveCount() : 0,
       bossGlintFired: !!b.glintFired,
-      playerModelTri: this.playerRig.modelMesh ? Math.round((this.playerRig.modelMesh.geometry.index ? this.playerRig.modelMesh.geometry.index.count : this.playerRig.modelMesh.geometry.attributes.position.count) / 3) : 0,
+      playerModelTri: Math.round((this.playerRig.skinnedTris || 0) + (this.playerRig.armorTris || 0)),
       bossModelAttached: !!this.bossRig.attached, playerModelAttached: !!this.playerRig.attached,
       // ---- v4.2 graphical / hit-feel telemetry (full readout in getV42 / __SOULS_DEBUG__.v42())
       motionBlurK: +this.motionBlur.k.toFixed(3), motionBlurTag: this.motionBlur.tag,
@@ -4849,15 +4442,19 @@ export class Game {
       count: rg.squash.count, peak: +rg.squash.peak.toFixed(4), lastAmt: +rg.squash.lastAmt.toFixed(4),
     });
     const anchorCheck = (rig) => {
-      if (!rig || !rig.model || !rig.swordLine || !rig.sword) return null;
-      const md = rig.swordLine;
-      const want = new THREE.Vector3(md.modelHilt[0], md.modelHilt[1] + md.footY, md.modelHilt[2]);
-      const holderErr = rig.sword.position.distanceTo(want) * rig.scale;
+      if (!rig || !rig.model || !rig.sword || !rig.bones || !rig.bones.hand_r) return null;
       const wa = rig.sword.getWorldPosition(new THREE.Vector3());
-      const wb = rig.model.localToWorld(new THREE.Vector3(md.modelHilt[0], md.modelHilt[1], md.modelHilt[2]));
-      return { holderLocalErrM: +holderErr.toFixed(4), worldErrM: +wa.distanceTo(wb).toFixed(4), anchorWorld: [wa.x, wa.y, wa.z].map((v) => +v.toFixed(3)), bladeWorld: [wb.x, wb.y, wb.z].map((v) => +v.toFixed(3)), footY: md.footY };
+      const wh = rig.bones.hand_r.getWorldPosition(new THREE.Vector3());
+      const tip = rig.swordTip.clone().applyMatrix4(rig.sword.matrixWorld);
+      return {
+        holderLocalErrM: +rig.sword.position.length().toFixed(4), worldErrM: +wa.distanceTo(wh).toFixed(4),
+        anchorWorld: [wa.x, wa.y, wa.z].map((v) => +v.toFixed(3)), bladeWorld: [wh.x, wh.y, wh.z].map((v) => +v.toFixed(3)),
+        tipWorld: [tip.x, tip.y, tip.z].map((v) => +v.toFixed(3)), gripParent: rig.sword.parent ? rig.sword.parent.name : '', footY: 0,
+      };
     };
-    const capeTipIdx = (cape.count - 1) * 3;
+    const Q_ = new THREE.Quaternion();
+    const worldEulerX = (rig, n) => { const bn = rig.bones && rig.bones[n]; if (!bn) return 0; bn.getWorldQuaternion(Q_); return +new THREE.Euler().setFromQuaternion(Q_, 'YXZ').x.toFixed(3); };
+    const capeTipIdx = Math.max(0, cape.count - 1) * 3;
     return {
       squash: {
         boss: sqInfo(br), player: sqInfo(pr),
@@ -4870,7 +4467,7 @@ export class Game {
         reelShape: +this.bossReelShape.toFixed(4), kneelK: +this.bossKneelK.toFixed(3), kneelT: +b.kneelT.toFixed(3), kneelDur: b.kneelDur, kneelAmp: b.kneelAmp,
         bodyX: +br.body.rotation.x.toFixed(3), bodyY: +br.body.position.y.toFixed(3), bodyZ: +br.body.rotation.z.toFixed(3),
         modelPivotX: +br.modelPivot.rotation.x.toFixed(3), modelPivotZ: +br.modelPivot.rotation.z.toFixed(3),
-        headX: +br.head.rotation.x.toFixed(3), spineX: +br.spine.rotation.x.toFixed(3), spineZ: +br.spine.rotation.z.toFixed(3),
+        headX: worldEulerX(br, 'Head'), spineX: worldEulerX(br, 'spine_03'), spineZ: +new THREE.Euler().setFromQuaternion((br.bones.spine_03.getWorldQuaternion(Q_), Q_), 'YXZ').z.toFixed(3),
         sink: +(2.15 - br.body.position.y).toFixed(3), kneelRaised: +br.floorClampRaised.toFixed(3), kneelPenRaw: +br.floorPenRaw.toFixed(3),
         hipY: +br.body.position.y.toFixed(3), reelCount: b.reelCount || 0, kneelCount: b.kneelCount || 0, totalReel: this.v42.reelCount, totalKneel: this.v42.kneelCount,
       },

@@ -1,4 +1,4 @@
-# The Pillar Warden — 기둥의 파수꾼 (v4.4 · PC 전용 · CC0 GLB 리메이크 · 비주얼 폴리시 패스 · 중독 트릭 패스)
+# The Pillar Warden — 기둥의 파수꾼 (v5.0 · PC 전용 · 65본 스켈레탈 모션 리빌드 · CC0)
 
 **3D 소울류 1룸 보스 아레나 v4.4 — PC 전용(키보드·마우스) · CC0 PBR `.glb` 기사/보스 · 평면 반사·웜 셰인·모션 블러 · 스쿼시&스트레치 + 피격 리액션 + 천/바닥 클리핑 방지 · 중독 트릭 4종(#13·#14·#4·#8).**
 
@@ -6,6 +6,59 @@
 - 원본: `work/souls-arena/` · 배포: `portfolio/docs/souls-arena/`
 - 스택: 순수 HTML5 + ES Modules + **Three.js r160 로컬 번들**(`vendor/three.module.min.js`, MIT) + `GLTFLoader`/`BufferGeometryUtils`/`ShaderPass`(MIT, `vendor/three/addons/`)
 - 외부 요청 0 — 모델 10.3 MB(CC0 GLB 9개) + PBR 텍스처 4.7 MB(Poly Haven CC0 6장) + 절차 텍스처/오디오. 출처·라이선스 전문은 [`CREDITS.md`](./CREDITS.md).
+
+
+## v5.0 — 스켈레탈 모션 리빌드 (2027-01-01) — "캐릭터가 모션이 없어 ㅈ간지 모션" → 진짜 뼈대 + 클립
+
+v4.5의 정적 단일 메시(통짜 rigid GLB를 통째로 기울이기/돌리기만 하던 것)를 버리고 **65관절 `THREE.Skeleton` + `SkinnedMesh` + `AnimationMixer`** 로 근본 리빌드했다. 선지출 **$0**. 2027-01-01 GitHub Pages(`docs/souls-arena`)·itch.io HTML5 ZIP 배포 완료.
+
+### 에셋 (전부 CC0 · 상세 `CREDITS.md`)
+- **`assets/models/v5-knight.glb` (2.54 MB)** — Quaternius CC0 *Universal Base Characters* 65본 스켈레톤 + *Modular Character Outfits Fantasy*(Male_Ranger, 스키닝 9메시 26,082 tris) + *Universal Animation Library*(UAL1) 13클립(Idle_Loop, Sword_Idle, Jog_Fwd_Loop, Sprint_Loop, Roll, Death01, Hit_Chest, Walk_Loop, Jump_Loop, Sword_Attack, Attack_Windup/Strike/Recover). 기사·보스가 각각 `SkeletonUtils.clone` 으로 따로 사용(체급·팔레트·판금·스케일 1.06 / 2.90).
+- **`src/v5armor.js`** — 런타임 절차 다크 판타지 판금(헬름·큐이러스·폴드론·건틀릿·그리브·케이프)을 **같은 스켈레톤에 바인딩한 SkinnedMesh 6장(기사)/7장(보스)** 으로 생성(케이프는 spine_03→spine_02→pelvis→thigh 블렌드 웨이트). 대검·원형 방패만 `hand_r`·`lowerarm_l` 뼈에 리지드 부착. 팔레트: Fallen 강철/푸른 엠버 · Warden 흑철/호박.
+- **`src/v5anim.js`** — **기사 24클립 + 보스 16클립**을 65관절 쿼터니언/위치 키프레임 `THREE.AnimationClip` 으로 직접 제작(`ClipBuilder`: 캐릭터 공간 오일러 → 본 로컬 쿼터니언, `pelvis` 이동, `sword:[x,y,z]` 로 `hand_r` 손목을 풀어 **검끝 방향을 지정**). 손가락은 UAL `Sword_Idle` 그립을 복사해 고정.
+  - 기사: `p_idle` · `p_combo1/2/3`(횡베기→역횡베기→양손 오버헤드) · `p_heavy` · `p_thrust` · `p_sunder`(도약+수직 찌르기) · `p_roll_slash` · `p_riposte`(깊은 코일→0.10~0.13 s 스냅 찌르기→0.26 s 잔심) · `p_cinder` · `p_lance`(저자세 돌진) · `p_parry`/`p_parry_success` · `p_hurt` · `p_knock` · `p_quickstep` · `p_estus` · `p_mend` · `p_roll`(pelvis 360° 전방 텀블) · `p_leap` · `p_plunge` · `p_vault` · `p_counter_step` · `p_recover` (+ UAL Sprint/Jog/Death01).
+  - 보스: `b_idle` · `b_walk` · `b_sweep_tele`/`b_sweep_hit` · `b_sweep2_tele`/`b_sweep_hit2`(2연속 백핸드) · `b_slam_tele`(대검 높이 치켜들고 고정)/`b_slam_hold`(떨림 루프)/`b_slam_hit` · `b_charge_tele`/`b_charge_go` · `b_whirl_tele`/`b_whirl_spin` · `b_phase_shift`(무릎→`EMBER UNBOUND` 포효→기립) · `b_stagger`(한쪽 무릎+검 지면, 검은 그로기/스턴/최후의 불씨 공용) · `b_recover` (+ UAL Death01).
+- **`src/v5rig.js`** + **`src/rigs.js`** — 리그 빌더·`AnimationMixer`·X-ray 실루엣(SkinnedMesh가 같은 스켈레톤 공유)·잔상(고정 포즈 `SkeletonUtils.clone`).
+
+### 게임플레이 연결 (`src/game.js`)
+- `_posePlayer`/`_poseBoss` 전면 교체: 상태 → 클립 매핑, **크로스페이드 0.04~0.22 s**(`_anim` 가 이전 액션을 가중치 0으로 페이드), 상태 지속에 맞춘 `action.timeScale`, 원샷 클립 `clampWhenFinished`.
+- **히트스톱 중 `mixer.timeScale = 0`** → 타격 프레임에서 뼈가 그대로 얼었다가 이어서 재생.
+- `body`/`modelPivot` 래퍼는 보스 히트 릴·버클·스쿼시의 소형 additive 전용(메인 모션은 전부 클립).
+- **검 궤적 리본·블레이드 글로우·패링 글린트**가 하드코딩 좌표가 아니라 **`hand_r` 에 붙은 실제 `rig.sword` 월드 행렬**(`swordBase`/`swordTip`)을 따라간다.
+- **`_floorClampRig`** 를 본 월드 높이(foot/ball/calf/hand/Head) 기반으로 재작성.
+- `style.css` **HUD 비침 버그 수정**: 숨김 선택자 목록이 `.screen.end { background… }` 와 이어 붙어 규칙이 깨져 있던 것을 `{ opacity:0; visibility:hidden }` 로 분리 → intro/killcam/epilogue/ended 에서 HUD가 확실히 숨는다.
+- **도파민 추가**: 콤보가 이어질수록 궤적 리본 두께·밝기(`uGain`)·불씨·타격음 피치 상승, 공격/패링/보스 슬램 시 **다이나믹 사이드 앵글 카메라**(`camSide` 스프링)+FOV 펀치, 그로기 시 **황금 락온 링**(0xffd24a, 맥동 확대), 퍼펙트 패링 골드 링·`PERFECT`·리포스트 220 팝업·SLAYED 킬캠 유지.
+
+### v5.0 검증 — **182/182 PASS** (`python3 tools/verify.py`) · 콘솔/페이지 에러 0
+v5 실측(리포트 `reports/evidence-2026-12-28/souls-arena-v42-verify-local.json` → `v5`):
+- 스킨: 기사 SkinnedMesh 45(판금 6)·보스 16(판금 7), 본 65, 스켈레톤 1, 클립 37/29, 검 부모 `hand_r`, 부착 오차 0.
+- p_combo1 공격 1회 중 **본 월드 회전 스윙**: `upperarm_r` 최대 **179.8°**, `lowerarm_r` 156.6°, `spine_03` 91.8°, `thigh_r` 9.6°, 검끝 이동 **2.24 m**, 검-손 worldErr **0.0**, 크로스페이드 `p_idle→p_combo1` **0.05 s**.
+- 히트스톱(heavy 95 ms): `mixer.timeScale = 0`, actionTime 0.317→0.317 고정(본 쿼트 변화 0), 종료 후 0.367 로 재개.
+- 구르기: `p_roll`(fade 0.06 s) 중 `pelvis` 월드 회전 **179.5°**(전방 텀블) → `p_idle` 복귀.
+- 보스 상태→클립: 17종 전부 일치, `sweep_tele` 팔 108.1°·`sweep_hit` 166.1°·`slam_tele` 171.2°(t=0.67 s 고정)·`slam_hit` 척추 32°, 그로기 `pelvis` Y 2.44→1.46 m·머리 56.3°, 페이즈 무릎 `pelvis` 1.48 m·포효 척추 55.7°.
+- HUD: `body.ended` 에서 `.hud-player` opacity 0 / visibility hidden.
+- 필: 궤적 샘플 12·`camSide` 0.56·스태거 락온 링 색 0xffd24a·스케일 1.26.
+- 기존 165체크(중독 트릭 4종 포함) 전부 유지, v4.2 리그 내부 체크(Verlet 망토/천 콜라이더/스쿼시/니포 등)는 v5 스키닝 등가(스키닝 케이프·본 회전·히트스톱 동결·바닥 클램프)로 **정직하게 교체**.
+
+### 증거 (전부 `read_file` 육안 검수)
+- `reports/evidence-2027-01-01/souls-v50-action-sheet.png` — 25컷 컨택트 시트(기사 15·보스 9·킬캠 1)
+- 대표 컷: `souls-v50-01-combo3-impact.png` · `souls-v50-02-perfect-parry.png` · `souls-v50-03-boss-slam-telegraph.png`
+- 도파민: `souls-v50-04-riposte-220.png`(220·PERFECT 팝업) · `souls-v50-05-stagger-gold-lockon.png`(황금 락온)
+- 비교: `souls-v50-compare-v45-vs-v50.png`(v4.5 통짜 정적 vs v5.0 스켈레탈 선더 슬램 히트 프레임)
+- 원본 프레임 `reports/evidence-2027-01-01/v5-frames/*.png` · 캡처 스크립트 `tools/v5_evidence.py` · 리그 빌더 `tools/prep_v5_rigs.py` · 프로브 `tools/v5_probe.py`
+
+### v5.0 UI 수정 — `J — RIPOSTE` 프롬프트와 보스 이름 겹침 (2027-01-01)
+- `style.css` `.prompt` 의 `bottom: 118px` 이 보스 HUD(`.hud-boss`, bottom 26/30px, 높이 ~103px)의 첫 줄 `THE PILLAR WARDEN — KEEPER OF THE BROKEN HALL` 위에 걸쳐 있던 것을 분리했다. `.prompt { bottom: 156px }`(기본), `@media (min-width: 1200px)` 에서 `.prompt { bottom: 160px }`.
+- 실측(1280×720): 프롬프트 533–560, 보스 머리 587–609 → **겹침 0, 간격 27px** (1920×1080 25px · 1024×640 31px). 수정 전에는 프롬프트 575–602 가 보스 이름 587–609 와 15px 겹쳤다.
+- 증거: `reports/evidence-2027-01-01/souls-v50-05-stagger-gold-lockon.png`(수정 전) → `souls-v50-riposte-ui-fixed.png`(수정 후). 다른 모션·로직·카메라는 변경 없음, `python3 tools/verify.py` **182/182 PASS** 재확인.
+
+### 솔직한 한계
+- 전투 클립은 절차 키프레임이라 손가락은 고정 그립(개별 손가락 애니메이션 없음), 얼굴/시선은 헬름이라 없음.
+- `p_roll` 중간 약 0.15 s 는 몸이 바닥에서 ~0.15 m 뜨는 다이빙 텀블 구간(스크린샷상 자연스럽지만 완전한 지면 밀착은 아님).
+- `b_walk`·`b_charge_go`·`Jog/Sprint` 는 루트 모션이 없는 in-place 루프 → 발이 약간 미끄러질 수 있음(이동은 게임 코드가 위치를 옮김).
+- 스키닝 케이프는 뼈 블렌드(물리 시뮬 아님) — v4.2 Verlet 망토 시뮬은 v5에서 은퇴.
+- v4.5 정적 GLB 3종(`player-knight/boss-warden/knight-echo.glb`)은 비교·롤백용으로 `assets/models/` 에 남아 있음(게임은 로드하지 않음, 약 3.4 MB).
+
 
 ## v4.4 — 중독 트릭 패스 (2026-12-31) — #13 아슬아슬한 실패 · #14 즉시 재도전 · #4 완벽한 타이밍 · #8 하나의 자원 두 용도
 
